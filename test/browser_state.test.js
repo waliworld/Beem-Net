@@ -57,3 +57,21 @@ test('content blocking defaults off while existing explicit preferences survive'
         assert.equal(new BrowserState(dir).data.blockAds,false,'Malformed old data does not opt into blocking');
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('the passenger acknowledgement requires an explicit saved opt-in',()=>{
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mgu-browser-passenger-state-'));
+    try{
+        const settings=new BrowserState(dir);
+        assert.equal(settings.data.passengerVideo,false);
+        assert.equal(settings.setPassengerVideo('true'),false);
+        fs.mkdirSync(settings.file+'.partial');
+        assert.equal(settings.setPassengerVideo(true),false);
+        assert.equal(settings.data.passengerVideo,false);
+        fs.rmdirSync(settings.file+'.partial');
+        assert.equal(settings.setPassengerVideo(true),true);
+        assert.equal(new BrowserState(dir).data.passengerVideo,true);
+        assert.equal(settings.setPassengerVideo(false),true);
+        assert.equal(new BrowserState(dir).data.passengerVideo,false);
+        fs.writeFileSync(settings.file,JSON.stringify({passengerVideo:1}));
+        assert.equal(new BrowserState(dir).data.passengerVideo,false);
+    }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

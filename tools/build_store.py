@@ -155,9 +155,9 @@ def main():
             shutil.copyfile(source / name, target / name)
         if (source / 'icon.png').is_file():        # (the app's own icon: the kit uses it in place of a drawn glyph)
             shutil.copyfile(source / 'icon.png', target / 'icon.png')
-        legacy = {'native_reader.js', 'http_reader.js', 'html_page.js', 'html5_parser.js', 'park_gate.js', 'vehicle_signals.js'}
+        excluded = {'native_reader.js', 'http_reader.js', 'html_page.js', 'html5_parser.js', 'native_movie.js'}
         for module in (ROOT / 'src').glob('*.js'):
-            if module.name not in legacy:
+            if module.name not in excluded:
                 shutil.copyfile(module, target / module.name)
         tool = work / 'kit' / 'tools' / 'build.py'
         sys.path.insert(0, str(tool.parent))

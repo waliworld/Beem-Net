@@ -11,7 +11,7 @@ class BrowserClient extends EventEmitter {
         const socket=net.createConnection(this.socketPath);let connected=false;
         socket.on('error',e=>{this.emit('diagnostic','Browser-Verbindung: '+e.code);});socket.on('connect',()=>{connected=true;this.cancelController();this.surface=null;this.channel=new Channel(socket);this.channel.on('json',m=>this.receive(m));this.channel.on('frame',b=>this.frame(b));this.state();});
         socket.once('close',()=>{
-            this.cancelController();this.channel=null;this.child=null;this.surface=null;this.controllerFullscreen=undefined;this.scrollRest=0;
+            this.cancelController();this.channel=null;this.preferences=null;this.child=null;this.surface=null;this.controllerFullscreen=undefined;this.scrollRest=0;
             this.pending.forEach(p=>{clearTimeout(p.timer);p.reject(new Error('Browser-Dienst getrennt'));});this.pending.clear();
             // An established backend disappearing must clear its picture and
             // release the frontend's owned vehicle audio route immediately.
@@ -136,7 +136,7 @@ class BrowserClient extends EventEmitter {
         if(!this.channel)return Promise.reject(new Error(require('./browser_service_status').explain()||'Browser-Dienst noch nicht bereit'));
         if(op!=='stop'&&!this.gate.check().allowed)return Promise.reject(new Error(this.gate.check().reason||'Browser nicht freigegeben'));
         this.state();const id=++this.next;
-        return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error('Browser-Dienst: Zeitlimit'));},['start','navigate','mediaDemo','wifiScan','vaultUnlock'].includes(op)?30000:15000);this.pending.set(id,{resolve,reject,timer});this.channel.json(Object.assign({},args||{},{id,op}));});
+        return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error('Browser-Dienst: Zeitlimit'));},['start','navigate','mediaDemo','wifiScan','vaultUnlock','moviePrepare','movieStop'].includes(op)?30000:15000);this.pending.set(id,{resolve,reject,timer});this.channel.json(Object.assign({},args||{},{id,op}));});
     }
     start(url,options){this.cancelController();return this.request('start',{url,options});}navigate(url){this.cancelController();return this.request('navigate',{url});}tap(x,y,options){this.cancelController();return this.request('tap',{x,y,options});}
     hover(x,y,modifiers){return this.request('hover',{x,y,modifiers});}drag(points,options){this.cancelController();return this.request('drag',{points,options});}
@@ -148,6 +148,32 @@ class BrowserClient extends EventEmitter {
     focusMedia(delta){return this.controller('mediaFocus',delta,'media');}pressMedia(){return this.controller('mediaPress',null,'media');}
     mediaAction(action){if(action==='fullscreen'||action==='exit')this.cancelController();return this.request('mediaAction',{action});}
     setLocale(locale){return this.request('locale',{locale});}
+    syncPreferences(locale,blockAds){
+        const channel=this.channel;
+        if(!channel)return Promise.reject(new Error('Browser-Dienst noch nicht bereit'));
+        // New connections may reach a fresh backend. A warm backend keeps
+        // these settings and applies them when attaching each new tab.
+        if(!this.preferences||this.preferences.channel!==channel){
+            this.preferences={channel,queue:Promise.resolve()};
+        }
+        const prefs=this.preferences;
+        const check=()=>{if(this.channel!==channel)throw new Error('Browser-Dienst getrennt');};
+        const apply=async()=>{
+            check();
+            if(prefs.locale!==locale){
+                await this.setLocale(locale);
+                prefs.locale=locale;
+            }
+            check();
+            if(prefs.blockAds!==blockAds){
+                await this.request('contentBlocking',{enabled:blockAds});
+                prefs.blockAds=blockAds;
+            }
+        };
+        const work=prefs.queue.then(apply);
+        prefs.queue=work.catch(()=>{});
+        return work;
+    }
     wifiStatus(){return this.request('wifiStatus');}wifiConnect(ssid,password){return this.request('wifiConnect',{ssid,password});}wifiReconnect(){return this.request('wifiReconnect');}
     wifiScan(){return this.request('wifiScan');}
     stop(reason){this.cancelController();this.child=null;this.emit('blocked',reason||'Browser geschlossen');return this.request('stop').catch(()=>{});}

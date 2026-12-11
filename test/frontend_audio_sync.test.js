@@ -39,7 +39,7 @@ function fixture(options){
         return options.status?options.status(state.statusRequests):status;
     }};
     const context=vm.createContext({vehicleAudio:audio,browser,gate:{check:()=>({allowed:true})},clearTimeout,module:{exports:{}}});
-    vm.runInContext('let audioWanted=false,audioSync=null,audioUnknownTimer=null,audioKnownUntil=0;\n'+synchronize+'\nmodule.exports={sync:syncVehicleAudio,wanted:()=>audioWanted,inFlight:()=>audioSync};',context);
+    vm.runInContext('let audioWanted=false,audioSync=null,audioUnknownTimer=null,audioKnownUntil=0,audioRetryTimer=null,audioRetries=0;\n'+synchronize+'\nmodule.exports={sync:syncVehicleAudio,wanted:()=>audioWanted,inFlight:()=>audioSync};',context);
     return Object.assign({audio,state,status},context.module.exports);
 }
 
@@ -79,4 +79,30 @@ test('Completing stale status work cannot clear or duplicate a fresh pending acq
     newStatus.resolve(f.status);await fresh;
     assert.equal(f.audio.status.connected,true);assert.equal(f.state.calls.filter(call=>call.method==='connect').length,1);
     await f.sync(false);
+});
+
+test('PCM activity overrides the HTML guess and a transient failure retries without a media event',async t=>{
+    t.mock.timers.enable({apis:['setTimeout','Date']});
+    const start=frontend.indexOf('    const syncAudio=()=>{');
+    const end=frontend.indexOf('    shutdown.register(',start);
+    const calls=[];
+    const context=vm.createContext({
+        Date,setTimeout,clearTimeout,gate:{check:()=>({allowed:true})},
+        syncVehicleAudio:async wanted=>{
+            calls.push(wanted);
+            if(wanted&&calls.filter(value=>value).length===1)throw Error('audio-source-busy');
+        },
+        audioError:()=>'',note(){},log:{warn(){}},module:{exports:{}}
+    });
+    vm.runInContext(`let media={},movie=null,movieClosing=null,audioUnknownTimer=null,audioWanted=false,audioKnownUntil=0,audioBusy=false,audioRetryTimer=null,audioRetries=0,audioNote='';
+        ${frontend.slice(start,end)}
+        module.exports=state=>{media=state;syncAudio();};`,context);
+    context.module.exports({audible:true,pcmActive:false});
+    assert.deepEqual(calls,[false]);
+    vm.runInContext('audioWanted=true;',context);
+    context.module.exports({audible:false,pcmActive:true});
+    await Promise.resolve();await Promise.resolve();
+    assert.deepEqual(calls,[false,true]);
+    t.mock.timers.tick(2000);
+    assert.deepEqual(calls,[false,true,true]);
 });

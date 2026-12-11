@@ -20,6 +20,8 @@ test('audio route readiness follows helper acknowledgements and fixed error code
     const bridge=new Bridge({});assert.equal(bridge.status().bridgeReady,false);assert.equal(bridge.status().speakerVerified,false);
     await assert.rejects(()=>bridge.route(true),/nicht vorbereitet/);
     const commands=[];bridge.child={stdin:{write:data=>commands.push(data)}};bridge.message('READY');assert.equal(bridge.status().bridgeReady,true);assert.equal(bridge.status().routeAvailable,false);
+    bridge.message('ACTIVITY 0');assert.equal(bridge.status().pcmActive,false);
+    bridge.message('ACTIVITY 1');assert.equal(bridge.status().pcmActive,true);assert.equal(bridge.status().routeAvailable,false);
     const turn=()=>new Promise(resolve=>setImmediate(resolve));
     const enabled=bridge.route(true);await turn();bridge.message('OPEN');await enabled;assert.equal(bridge.status().routeAvailable,true);
     const disabled=bridge.route(false);await turn();bridge.message('STATS 192000 4096 0');bridge.message('CLOSED');await disabled;assert.equal(bridge.status().routeAvailable,false);assert.equal(bridge.stats.dropped,4096);assert.deepEqual(commands,['1\n','0\n']);

@@ -3,15 +3,15 @@
 Store installs.
 
   the app      built here from this repository (tools/build_store.py, the public kit that knows iDrive 8)
-  the runtime  upstream's published package (pllanaio/mgu-browser 0.16.1: its tested files and native helpers,
-               byte for byte) with this repository's runtime/setup.js - how the app's uid is found on iDrive 8 -
+  the runtime  upstream's published package (pllanaio/mgu-browser 0.16.1) with this repository's JavaScript,
+               audio bridge and runtime/setup.js - how the app's uid is found on iDrive 8 -
                "mguHmi": ["ID7", "ID8"] and Beem-Net's own version number (in component.json and build-provenance.json,
                the two places the runtime reads it)
   the engine   upstream's published Chromium package, byte for byte, with "mguHmi": ["ID7", "ID8"]. Its version stays
                0.1.0: its Chromium is linked to the folder of that version
 
-Upstream's packages say "ID7" only in their own component.json, which the head unit's installer refuses on iDrive 8;
-nothing else about them is changed. Each is fetched by its address and checked by its sha256 first.
+Upstream's packages say "ID7" only in their own component.json, which the head unit's installer refuses on iDrive 8.
+Each upstream archive is checked against its pinned SHA-256 first.
 
   python3 tools/release.py --kit <checkout of the public kit at build_store.KIT_COMMIT> [--base <url/>] [--cache <dir>]
 """
@@ -26,18 +26,20 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'release'))
+from native_build import build_audio_bridge
 UPSTREAM = 'https://github.com/pllanaio/mgu-browser/releases/download/'
 RUNTIME = ('v0.16.1/mgu-browser%400.16.1.tgz', 'dac91634fe5ff877913b66add4205895a86f90800d48e8a9897c6cd75cf157aa')
 ENGINE = ('v0.10.0/mgu-browser-engine%400.1.0.tgz', '0b6a73c964354214262d01f2d9bec2d0ab253cac8d27de04708912e804ef0874')
 # The runtime's files this repository may change (the package's folder -> the repository's): each file of the package
-# there is compared with the repository's and replaced where it differs; the release prints which. Everything else in
-# the package - the native helpers above all - stays upstream's.
+# there is compared with the repository's and replaced where it differs; the release prints which.
 RUNTIME_OURS = {'runtime/': 'runtime/', 'backend/': 'src/'}
 # Beem-Net's own version line for the app and the runtime (upstream's are 0.x under the same ids)
-VERSION = '1.2.1'
+VERSION = '1.2.2'
 HMI = ['ID7', 'ID8']
 REQUIRES_APP = {'mgu-browser': VERSION, 'mgu-browser-engine': '0.1.0', 'mgu-uplink': '0.7.3', 'mgu-render': '0.6.11', 'mgu-deploy': '0.7.17'}
 
@@ -57,10 +59,11 @@ def fetch(item, cache):
     return target
 
 
-def repack(source, target, change, replace=None):
+def repack(source, target, change, replace=None, add=None):
     """Copy a component package member by member (names, modes, order kept), with component.json rewritten by
-    change(dict) and the files named in replace ({package path: bytes}) swapped, their sha256 in it updated."""
+    change(dict), replace existing files by path and add the declared local JS modules."""
     replace = replace or {}
+    add = add or {}
     seen = set()
     with tarfile.open(source, 'r:gz') as old, target.open('wb') as raw, \
             gzip.GzipFile(fileobj=raw, filename='', mode='wb', mtime=0) as zipped, tarfile.open(fileobj=zipped, mode='w', format=old.format) as new:
@@ -75,6 +78,10 @@ def repack(source, target, change, replace=None):
             if callable(data):       # (made from the package's own file)
                 data = replace[path] = data(old.extractfile('files/' + path).read())
             listed[path]['sha256'] = sha(data)
+        for path, data in add.items():
+            if path in listed:
+                raise SystemExit(source.name + ': already has file ' + path)
+            component['files'].append({'path': path, 'mode': '0644', 'sha256': sha(data)})
         change(component)
         text = (json.dumps(component, indent=2) + '\n').encode('utf-8')
         for member in members:
@@ -96,6 +103,11 @@ def repack(source, target, change, replace=None):
                 new.addfile(member, io.BytesIO(data))
             else:
                 new.addfile(member)
+        for path, data in add.items():
+            member = tarfile.TarInfo('files/' + path)
+            member.mode = 0o644
+            member.size = len(data)
+            new.addfile(member, io.BytesIO(data))
     if seen != set(replace):
         raise SystemExit(source.name + ': not every file to replace was in the package')
     return component
@@ -134,7 +146,9 @@ def main():
     def provenance(data):
         made = json.loads(data.decode('utf-8'))
         made['version'] = VERSION
-        made['beemNet'] = 'upstream 0.16.1 with runtime/setup.js of waliworld/Beem-Net'
+        made['nativeSources']['audio_bridge.c'] = bridge_record['sourceSha256']
+        made['builtNative']['helpers']['audio-bridge'] = bridge_record
+        made['beemNet'] = {'upstream': '0.16.1', 'rebuiltHelpers': ['audio-bridge']}
         return (json.dumps(made, indent=2) + '\n').encode('utf-8')
 
     changed = {}
@@ -146,10 +160,19 @@ def main():
                     mine = ROOT / local / name[len(folder):]
                     if mine.is_file() and mine.read_bytes() != package.extractfile(member).read():
                         changed[name] = mine.read_bytes()
+    with tempfile.TemporaryDirectory() as temporary:
+        bridge = Path(temporary) / 'audio-bridge'
+        bridge_record = build_audio_bridge(ROOT, bridge)
+        bridge_record['compiler'] = subprocess.check_output(['gcc', '--version'], text=True).splitlines()[0]
+        bridge_record['binutils'] = subprocess.check_output(['readelf', '--version'], text=True).splitlines()[0]
+        changed['audio-bridge'] = bridge.read_bytes()
     print('the runtime\'s files that are this repository\'s: ' + ', '.join(sorted(changed)))
     changed['build-provenance.json'] = provenance
+    changed['backend/server.js'] = (ROOT / 'backend/server.js').read_bytes()
+    added_modules = {'backend/' + name: (ROOT / 'src' / name).read_bytes()
+                     for name in ('native_movie.js', 'movie_surface.js', 'cluster_video_source.js', 'remove_profile.js')}
     runtime_file = out / ('mgu-browser@' + VERSION + '.tgz')
-    runtime = repack(fetch(RUNTIME, cache), runtime_file, ours('Beem-Net service', VERSION), changed)
+    runtime = repack(fetch(RUNTIME, cache), runtime_file, ours('Beem-Net service', VERSION), changed, added_modules)
     engine = repack(fetch(ENGINE, cache), out / 'mgu-browser-engine@0.1.0.tgz', ours('Beem-Net engine'))
 
     spec = json.loads((ROOT / 'apps' / 'mgu_browser' / 'app.json').read_text(encoding='utf-8'))

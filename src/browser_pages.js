@@ -172,7 +172,16 @@ module.exports={
     async _initializeTabSession(tab,pipe,epoch){
         const check=()=>{if(this.pipe!==pipe||this.epoch!==epoch||this.tabs.indexOf(tab)<0)throw Error('Tabstart abgebrochen');this.requireAllowed();};
         const send=async(method,params)=>{check();const result=await pipe.send(method,params,tab.session);check();return result;};
-        await send('Page.enable');await send('Page.setInterceptFileChooserDialog',{enabled:true});await send('Runtime.enable');await send('Network.enable');await send('Log.enable');await send('WebAudio.enable').catch(()=>{});
+        // Enable independent Chromium domains together. File chooser handling
+        // still waits for Page.enable and navigation waits for all setup.
+        await Promise.all([
+            send('Page.enable').then(()=>send('Page.setInterceptFileChooserDialog',{enabled:true})),
+            send('Runtime.enable'),
+            send('Network.enable',{maxPostDataSize:1}),
+            send('Log.enable'),
+            send('WebAudio.enable').catch(()=>{})
+        ]);
+        check();
         if(this.installPermissions){await this.installPermissions(tab.session,pipe);check();}
         await this.applyLocale(tab.session,pipe);check();await this.applyPagePerformance(tab.session,pipe);check();await this.installVideoFit(tab.session);check();
     },

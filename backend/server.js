@@ -21,9 +21,14 @@ const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>g
 const audioGid=Number(process.env.MGU_BROWSER_AUDIO_GID);
 const vehicleAudio=Number.isInteger(audioGid)&&audioGid>0&&audioGid<=65535?{binary:'/var/opt/mgu-browser/current/audio-bridge',gid:audioGid}:null;
 const browser=new Browser({gate,frameReady:()=>frameSender.canSend(),mediaDisabled:false,cdmConfig:'/var/opt/mgu-browser/cdm.json',binary:'/var/opt/mgu-browser/current/browser-launch',profileRoot:'/var/opt/mgu-browser/work/profiles',fileRoot:'/var/opt/mgu-browser/data/files',profileStore,viewport:{width:1280,height:384},vehicleAudio,env:{FONTCONFIG_FILE:ENGINE+'/fonts.conf',CHROME_DEVEL_SANDBOX:ENGINE+'/chrome-sandbox'}});
-function stop(reason){allowed=false;browser.stop(reason);phase='idle';status();}
+function stop(reason){allowed=false;movie.stop();browser.stop(reason);phase='idle';status();}
 const {RemoteControl}=require('./remote_control');
 const remote=new RemoteControl({browser});
+const NativeMovie=require('./native_movie'),AudioBridge=require('./browser_audio_bridge');
+const movie=new NativeMovie({uid:APP_UID,decoders:'/var/opt/mgu-browser/native-codecs',work:'/var/opt/mgu-browser/work',
+    allowed:()=>gate.check().allowed,openDownload:id=>browser.openDownload(id),audio:vehicleAudio?new AudioBridge(vehicleAudio):null,
+    takeOver:async()=>{remote.stop('movie');browser.stop('Native movie');await browser.closing;if(browser.shutdownFault)throw browser.shutdownFault;phase='movie';status();},
+    ended:value=>{if(phase==='movie'){phase='idle';status();}if(owner)owner.json({event:'movieEnded',value});}});
 remote.on('remote',value=>{if(owner)owner.json({event:'remote',value});});
 browser.on('frame',frame=>frameSender.send(frame));
 ['started','blocked','fault','version','navigation','navigationState','loading','input','tabs','tabSelected','media','dialog','files','fileChooser','permission','privacy','find','findOpen','auth','viewport'].forEach(event=>browser.on(event,value=>{if(['navigation','tabSelected','blocked'].includes(event))frameSender.reset();if(owner)owner.json({event,value:event==='fault'?String(value&&value.message||value):value});}));
@@ -60,7 +65,7 @@ const server=net.createServer(socket=>{
             let result;
             switch(message.op){
                 case 'network':result=await networkProbe();break;
-                case 'start':result=await browser.start(message.url,message.options);break;
+                case 'start':if(movie.active)throw new Error('Close the native movie first');result=await browser.start(message.url,message.options);break;
                 case 'navigate':result=await browser.navigate(message.url);break;
                 case 'tap':result=await browser.tap(message.x,message.y,message.options);break;
                 case 'hover':result=await browser.hover(message.x,message.y,message.modifiers);break;
@@ -74,6 +79,12 @@ const server=net.createServer(socket=>{
                 case 'authReply':try{result=await browser.authReply(message.authId,{username:message.username,password:message.password,cancel:message.cancel});}finally{message.password=null;}break;
                 case 'dialogReply':result=await browser.dialogReply(message.dialogId,message.accept,message.promptText);break;
                 case 'files':result=browser.fileStatus();break;
+                case 'moviePrepare':result=await movie.prepare(message.downloadId,message.token);break;
+                case 'moviePlay':movie.play(message.token);break;
+                case 'movieAudio':result=await movie.route(message.token,message.enabled);break;
+                case 'movieStop':
+                    if(typeof message.token!=='string')throw new Error('Invalid movie surface');
+                    await movie.stop(message.token);break;
                 case 'cancelDownload':result=await browser.cancelDownload(message.downloadId);break;
                 case 'deleteDownload':result=await browser.deleteDownload(message.downloadId);break;
                 case 'cancelFileChooser':result=await browser.cancelFileChooser(message.chooserId);break;
@@ -98,6 +109,7 @@ const server=net.createServer(socket=>{
                 case 'mediaFocus':result=await browser.focusMediaControl(message.delta);break;
                 case 'mediaPress':result=await browser.pressMediaControl();break;
                 case 'mediaCapabilities':result=await browser.mediaCapabilities();break;
+                case 'clusterVideoFrame':if(!movie.active)result=await browser.clusterVideoFrame();break;
                 case 'audioTest':result=await browser.audioTest();break;
                 case 'audioStatus':result=browser.audioStatus();break;
                 case 'audioRoute':result=await browser.audioRoute(message.enabled);break;
@@ -114,11 +126,11 @@ const server=net.createServer(socket=>{
                 case 'wifiConnect':result=await wifi({op:'connect',ssid:message.ssid,password:message.password});message.password=null;break;
                 case 'wifiReconnect':result=await wifi({op:'reconnect'});break;
                 case 'wifiScan':result=await wifi({op:'scan'});break;
-                case 'remoteStart':result=await remote.start();break;
+                case 'remoteStart':if(movie.active)throw new Error('Close the native movie first');result=await remote.start();break;
                 case 'remoteStop':result=remote.stop('user');break;
                 case 'remoteStatus':result=remote.status();break;
                 case 'contentBlocking':result=await browser.setContentBlocking(message.enabled===true);break;
-                case 'stop':browser.stop('Browser geschlossen');break;
+                case 'stop':movie.stop();browser.stop('Browser geschlossen');break;
                 default:throw new Error('Unbekannter Browser-Befehl');
             }
             channel.json({id:message.id,result:result||{}});
@@ -131,10 +143,10 @@ server.listen(SOCKET,()=>{
     console.log('Browser backend ready for the registered Browser frontend');
     networkProbe().then(result=>{lastNetwork=result;fs.writeFileSync('/var/opt/mgu-browser/data/network-status.json',JSON.stringify(result));if(owner)owner.json({event:'network',value:result});});
 });
-setInterval(()=>{if(allowed&&!gate.check().allowed)stop('Browser-App antwortet nicht');},100);
+setInterval(()=>{if(allowed&&!gate.check().allowed)stop('Browser-App antwortet nicht');else movie.watch();},100);
 setInterval(()=>{
     let state;try{state=JSON.parse(fs.readFileSync('/var/opt/mgu-browser/network-status.json','utf8'));}catch(e){return;}
     if(state.connected&&(state.updated!==lastNetworkStamp||((!lastNetwork||!lastNetwork.https)&&now()-lastNetworkProbe>15000))){lastNetworkStamp=state.updated;lastNetworkProbe=now();networkProbe().then(result=>{lastNetwork=result;fs.writeFileSync('/var/opt/mgu-browser/data/network-status.json',JSON.stringify(result));if(owner)owner.json({event:'network',value:result});});}
 },2000);
 let shuttingDown=false;
-for(const sig of ['SIGTERM','SIGINT'])process.on(sig,async()=>{if(shuttingDown)return;shuttingDown=true;remote.destroy();stop('Backend beendet');if(owner)owner.socket.destroy();server.close();const timeout=setTimeout(()=>process.exit(0),18000);timeout.unref();await browser.closing;process.exit(0);});
+for(const sig of ['SIGTERM','SIGINT'])process.on(sig,async()=>{if(shuttingDown)return;shuttingDown=true;remote.destroy();stop('Backend beendet');if(owner)owner.socket.destroy();server.close();const timeout=setTimeout(()=>process.exit(0),18000);timeout.unref();await Promise.all([browser.closing,movie.stop()]);process.exit(0);});

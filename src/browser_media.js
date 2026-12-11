@@ -1,6 +1,7 @@
 'use strict';
 const DRM=require('./browser_drm');
 const Viewport=require('./browser_viewport');
+const {captureScript,youtubeVideoURL,ATLAS_BYTES}=require('./cluster_video_source');
 // Fixed expressions only: no page-provided scripts, selectors or input values.
 // Search open shadow roots and same-origin frames with a fixed work budget.
 const playerLocate=`
@@ -57,13 +58,25 @@ for(let i=0;!f&&!customRoot&&root&&root!==document.body&&i<16&&deep(root,control
 const controls=root?deep(root,controlSelector).filter(e=>e!==v&&enabled(e)&&!(e.tagName==="INPUT"&&e.type!=="range")&&(e.matches("button,[role=button],input[type=range]")||e.tabIndex>=0)):[];
 const domPlayerAccessible=!!v&&(!customRoot||customRoot.contains(v)||(()=>{let node=v;for(let i=0;node&&i<8;i++){node=node.getRootNode().host;if(node===customRoot)return true;}return false;})());
 `;
+// A video can be unmuted without having an audio track. The decoded-audio
+// counter is the fallback on Chromium when a vehicle PCM bridge is unavailable.
+function elementAudible(element) {
+    if(element.paused||element.ended||element.muted||!(element.volume>0))return false;
+    const stream=element.srcObject;
+    if(stream&&typeof stream.getAudioTracks==='function')return stream.getAudioTracks().some(track=>track.enabled&&track.readyState==='live'&&!track.muted);
+    if(element.tagName!=='VIDEO')return true;
+    if(element.audioTracks)return Array.prototype.some.call(element.audioTracks,track=>track.enabled);
+    return typeof element.webkitAudioDecodedByteCount!=='number'||element.webkitAudioDecodedByteCount>0;
+}
+const audibleSource=elementAudible.toString();
 // Inspect only activity in background tabs; retain no page text or addresses.
 const activityScript=`JSON.stringify((()=>{
+    ${audibleSource}
     const queue=[document],seen=new Set();let budget=6000,roots=0,playing=false,audible=false;
     while(queue.length&&roots++<16){
         const root=queue.shift();if(!root||seen.has(root))continue;seen.add(root);
         const media=root.querySelectorAll("video,audio");
-        for(let i=0;i<media.length&&i<64;i++){const e=media[i],active=!e.paused&&!e.ended;playing=playing||active;audible=audible||active&&!e.muted&&e.volume>0;}
+        for(let i=0;i<media.length&&i<64;i++){const e=media[i];playing=playing||!e.paused&&!e.ended;audible=audible||elementAudible(e);}
         if(playing&&audible)return {playing,audible};
         const frames=root.querySelectorAll("iframe");for(let i=0;i<frames.length&&i<16;i++){try{if(frames[i].contentDocument)queue.push(frames[i].contentDocument);}catch(ignore){}}
         const walker=(root.ownerDocument||root).createTreeWalker(root,1);let e;
@@ -73,8 +86,8 @@ const activityScript=`JSON.stringify((()=>{
     }
     return {playing,audible};
 })())`;
-const snapshot='JSON.stringify((()=>{'+playerLocate+'const media=v||customRoot,rect=media&&media.getBoundingClientRect(),playerMode=!!media&&(!!f||rect.width*rect.height>innerWidth*innerHeight*0.3),buttons=controls,mediaButtons=buttons.filter(b=>/play|pause|wiederg|abspiel|mute|stumm|fullscreen|vollbild|seek|rewind|forward/i.test([b.getAttribute("aria-label"),b.title,b.getAttribute("data-testid")].join(" "))),dedicatedPlayer=!!root&&root!==v&&!/^(BODY|HTML)$/.test(root.tagName),customSiteControls=!!media&&((dedicatedPlayer&&buttons.length>=2)||mediaButtons.length>=2||(mediaButtons.length>0&&!!root.querySelector("input[type=range],[role=slider]"))),hasSiteControls=!!media&&((v&&v.controls)||customSiteControls),elements=deep(document,"video,audio"),playing=elements.some(e=>!e.paused&&!e.ended),audible=elements.some(e=>!e.paused&&!e.ended&&!e.muted&&e.volume>0);return {hasMedia:elements.length>0||!!customRoot,domPlayerAccessible:domPlayerAccessible,playing,audible,fullscreen:!!f,fullscreenFrame:!!f&&/^(IFRAME|FRAME)$/.test(f.tagName),customPlayer:!!customRoot,rootTag:root&&root.tagName||"",playerMode,hasSiteControls,customSiteControls,controlCount:buttons.length,paused:v?!!v.paused:true,muted:v?!!v.muted:false,currentTime:v&&Number.isFinite(v.currentTime)?v.currentTime:0,duration:v&&Number.isFinite(v.duration)?v.duration:0};})())';
-const ownMediaState='function(){if(!this.isConnected||!/^(VIDEO|AUDIO)$/.test(this.tagName))return null;const playing=!this.paused&&!this.ended;let node=this,customPlayer=false;for(let i=0;node&&i<8;i++){node=node.getRootNode().host;if(node&&/^(DISNEY-WEB-PLAYER|DISNEY-WEB-PLAYER-UI|HIVE-VIDEO)$/.test(node.tagName)){customPlayer=true;break;}}return {playing,audible:playing&&!this.muted&&this.volume>0,paused:!!this.paused,muted:!!this.muted,customPlayer,currentTime:Number.isFinite(this.currentTime)?this.currentTime:0,duration:Number.isFinite(this.duration)?this.duration:0};}';
+const snapshot='JSON.stringify((()=>{'+audibleSource+';'+playerLocate+'const media=v||customRoot,rect=media&&media.getBoundingClientRect(),playerMode=!!media&&(!!f||rect.width*rect.height>innerWidth*innerHeight*0.3),buttons=controls,mediaButtons=buttons.filter(b=>/play|pause|wiederg|abspiel|mute|stumm|fullscreen|vollbild|seek|rewind|forward/i.test([b.getAttribute("aria-label"),b.title,b.getAttribute("data-testid")].join(" "))),dedicatedPlayer=!!root&&root!==v&&!/^(BODY|HTML)$/.test(root.tagName),customSiteControls=!!media&&((dedicatedPlayer&&buttons.length>=2)||mediaButtons.length>=2||(mediaButtons.length>0&&!!root.querySelector("input[type=range],[role=slider]"))),hasSiteControls=!!media&&((v&&v.controls)||customSiteControls),elements=deep(document,"video,audio"),playing=elements.some(e=>!e.paused&&!e.ended),audible=elements.some(elementAudible);return {hasMedia:elements.length>0||!!customRoot,domPlayerAccessible:domPlayerAccessible,playing,audible,fullscreen:!!f,fullscreenFrame:!!f&&/^(IFRAME|FRAME)$/.test(f.tagName),customPlayer:!!customRoot,rootTag:root&&root.tagName||"",playerMode,hasSiteControls,customSiteControls,controlCount:buttons.length,paused:v?!!v.paused:true,muted:v?!!v.muted:false,currentTime:v&&Number.isFinite(v.currentTime)?v.currentTime:0,duration:v&&Number.isFinite(v.duration)?v.duration:0};})())';
+const ownMediaState='function(){'+audibleSource+';if(!this.isConnected||!/^(VIDEO|AUDIO)$/.test(this.tagName))return null;const playing=!this.paused&&!this.ended;let node=this,customPlayer=false;for(let i=0;node&&i<8;i++){node=node.getRootNode().host;if(node&&/^(DISNEY-WEB-PLAYER|DISNEY-WEB-PLAYER-UI|HIVE-VIDEO)$/.test(node.tagName)){customPlayer=true;break;}}return {playing,audible:elementAudible(this),paused:!!this.paused,muted:!!this.muted,customPlayer,currentTime:Number.isFinite(this.currentTime)?this.currentTime:0,duration:Number.isFinite(this.duration)?this.duration:0};}';
 // Keep a site's own video/container geometry. Forcing every nested video to
 // absolute 100% dimensions can collapse its zero-height inner layout in native
 // player fullscreen. Only a video which is itself fullscreen needs viewport fit.
@@ -202,6 +215,16 @@ module.exports={
         const result=JSON.parse(r.result.value);result.drm=DRM.status(this.drm,result.drm);
         return Object.assign(result,{mediaEnabled:!this.options.mediaDisabled,audio:typeof this.audioStatus==='function'?this.audioStatus():{configured:false}});
     },
+    async clusterVideoFrame(){
+        this.requireAllowed();
+        const tab=this.tabs.find(item=>item.id===this.activeTab);
+        if(this.options.mediaDisabled||!tab||!youtubeVideoURL(tab.url))return {};
+        const context=this.mediaContext(true);
+        const reply=await context.send('Runtime.evaluate',{expression:captureScript,returnByValue:true},700);
+        const atlas=reply.result&&reply.result.value;
+        if(!context.valid()||reply.exceptionDetails||typeof atlas!=='string'||atlas.length!==ATLAS_BYTES*4/3)return {};
+        return {atlas};
+    },
     async inspectMedia(){
         if(!this.session||this.mediaQuery)return;
         const view=this.pageGeneration,session=this.session,pipe=this.pipe,context=this.mediaContext(true);this.mediaQuery=true;if(this.mediaAXGeneration!==view){this.mediaAXGeneration=view;this.mediaAXStamp=0;this.mediaAXCache=[];}
@@ -235,7 +258,8 @@ module.exports={
             this.mediaWasFullscreen=!!state.fullscreen;
             this.mediaHadCustomControls=!!state.playerMode&&(this.mediaHadCustomControls||!!state.customSiteControls);
             state.hasSiteControls=!!state.hasSiteControls||this.mediaHadCustomControls;
-            this.mediaActivityState={playing:state.playing,audible:state.audible,webAudioRunning:state.webAudioRunning};
+            if(this.vehicleAudio&&typeof this.vehicleAudio.pcmActive==='boolean')state.pcmActive=this.vehicleAudio.pcmActive;
+            this.mediaActivityState={playing:state.playing,audible:state.audible,webAudioRunning:state.webAudioRunning,pcmActive:state.pcmActive};
             this.lastMediaSession=session;this.lastMediaView=view;this.lastMediaPipe=pipe;
             const key=JSON.stringify(state);
             if(key!==this.lastMedia){this.lastMedia=key;this.emit('media',state);}
@@ -247,7 +271,8 @@ module.exports={
                 let previous={};
                 if(this.lastMediaSession===session&&this.lastMediaView===view&&this.lastMediaPipe===pipe&&this.lastMedia){try{previous=JSON.parse(this.lastMedia)||{};}catch(ignored){}}
                 const state=Object.assign({fullscreen:false,hasMedia:false,playerMode:false,paused:true,muted:false},previous,{playing:previous.playing===true,audible:false,webAudioRunning:0,activityUnknown:true});
-                this.mediaActivityState={playing:state.playing,audible:false,webAudioRunning:0,activityUnknown:true};
+                if(this.vehicleAudio&&typeof this.vehicleAudio.pcmActive==='boolean')state.pcmActive=this.vehicleAudio.pcmActive;else delete state.pcmActive;
+                this.mediaActivityState={playing:state.playing,audible:false,webAudioRunning:0,activityUnknown:true,pcmActive:state.pcmActive};
                 this.lastMediaSession=session;this.lastMediaView=view;this.lastMediaPipe=pipe;
                 const key=JSON.stringify(state);if(key!==this.lastMedia){this.lastMedia=key;this.emit('media',state);}
             }

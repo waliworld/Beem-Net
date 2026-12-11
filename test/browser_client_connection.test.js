@@ -35,3 +35,26 @@ test('Intentional client destruction stays quiet and does not schedule reconnect
     try{const closed=bounded('close',c.channel.socket);c.destroy();await closed;await turn();assert.deepEqual(events,[]);assert.equal(c.channel,null);assert.equal(c.child,null);assert.equal(c.retry,undefined);}
     finally{await f.close();}
 });
+
+test('Warm navigation reapplies only changed preferences and retries failures on the live connection',async()=>{
+    const c=Object.create(Client.prototype),calls=[];
+    let fail=false;
+    c.channel={};
+    c.request=async(op,args)=>{calls.push([op,args]);if(op==='contentBlocking'&&fail)throw Error('interrupted');};
+    await Promise.all([c.syncPreferences('en-GB',false),c.syncPreferences('en-GB',false)]);
+    assert.deepEqual(calls.map(c=>c[0]),['locale','contentBlocking']);
+    calls.length=0;
+    await c.syncPreferences('en-GB',false);
+    assert.equal(calls.length,0);
+    fail=true;
+    await assert.rejects(c.syncPreferences('de',true),/interrupted/);
+    fail=false;
+    await c.syncPreferences('de',true);
+    assert.deepEqual(calls.map(c=>c[0]),['locale','contentBlocking','contentBlocking']);
+    calls.length=0;
+    const stale=c.syncPreferences('fr',true);
+    c.channel={};
+    await assert.rejects(stale,/getrennt/);
+    await c.syncPreferences('de',true);
+    assert.deepEqual(calls,[['locale',{locale:'de'}],['contentBlocking',{enabled:true}]]);
+});

@@ -1,0 +1,61 @@
+'use strict';
+
+const {URL}=require('url');
+const WIDTH=320,HEIGHT=180,FPS=10;
+const ATLAS_BYTES=WIDTH*HEIGHT*3/2;
+
+function youtubeVideoURL(value){
+    try{
+        const url=new URL(value);
+        return url.origin==='https://www.youtube.com'&&url.pathname==='/watch'&&url.searchParams.has('v');
+    }catch(error){return false;}
+}
+
+// cluster-render takes the Y plane followed by U and V side by side. The
+// webcam, page chrome and other tabs never take part in this capture.
+function videoAtlas(pixels,width,height){
+    const atlas=new Uint8Array(width*height*3/2);
+    const chroma=width*height,half=width/2;
+    for(let y=0;y<height;y+=2){
+        for(let x=0;x<width;x+=2){
+            const i=y*width+x;
+            let u=0,v=0;
+            for(let sample=0;sample<4;sample++){
+                const p=i+(sample>>1)*width+(sample&1);
+                const r=pixels[p*4],g=pixels[p*4+1],b=pixels[p*4+2];
+                atlas[p]=16+((66*r+129*g+25*b+128)>>8);
+                u+=-38*r-74*g+112*b;
+                v+=112*r-94*g-18*b;
+            }
+            const at=chroma+(y/2)*width+x/2;
+            atlas[at]=128+((u+512)>>10);
+            atlas[at+half]=128+((v+512)>>10);
+        }
+    }
+    return atlas;
+}
+
+const captureScript=`(()=>{
+    if(!(${youtubeVideoURL.toString()})(location.href))return null;
+    const fullscreen=document.fullscreenElement;
+    if(!fullscreen)return null;
+    const video=fullscreen instanceof HTMLVideoElement?fullscreen:fullscreen.querySelector('video');
+    if(!(video instanceof HTMLVideoElement)||video.ownerDocument!==document||!video.isConnected||
+        video.paused||video.ended||video.seeking||video.readyState<2||video.mediaKeys||video.srcObject||!video.videoWidth||!video.videoHeight)return null;
+    const width=${WIDTH},height=${HEIGHT},canvas=document.createElement('canvas');
+    canvas.width=width;canvas.height=height;
+    const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
+    if(!ctx)return null;
+    const scale=Math.min(width/video.videoWidth,height/video.videoHeight);
+    const w=video.videoWidth*scale,h=video.videoHeight*scale;
+    try{
+        ctx.drawImage(video,(width-w)/2,(height-h)/2,w,h);
+        const pixels=ctx.getImageData(0,0,width,height).data;
+        const atlas=(${videoAtlas.toString()})(pixels,width,height);
+        let bytes='';
+        for(let i=0;i<atlas.length;i+=8192)bytes+=String.fromCharCode.apply(null,atlas.subarray(i,i+8192));
+        return btoa(bytes);
+    }catch(error){return null;}
+})()`;
+
+module.exports={WIDTH,HEIGHT,FPS,ATLAS_BYTES,captureScript,youtubeVideoURL};

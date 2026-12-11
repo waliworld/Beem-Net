@@ -57,6 +57,7 @@ int __wrap___libc_start_main(int (*fn)(int, char **, char **), int argc, char **
 #define QUEUE_BYTES (CHUNK * 6U)    /* at most 60 ms of waiting sound */
 #define TICK_NS 10000000LL
 #define MAX_WAIT_NS 60000000LL
+#define AUDIO_HOLD_NS 1500000000LL
 
 typedef struct snd_pcm snd_pcm_t;
 static struct {
@@ -74,6 +75,8 @@ static int input_fd = -1;
 static unsigned char queue[QUEUE_BYTES];
 static size_t queued;
 static int64_t queued_at;
+static int64_t last_audio;
+static int audio_active;
 static uint64_t written_bytes, dropped_bytes, errors;
 
 static void stop_signal(int sig) { (void)sig; stopping = 1; }
@@ -165,6 +168,18 @@ static int open_pcm(const char *device, const char *lock, gid_t gid, int fixture
     return 0;
 }
 
+static void observe_audio(const unsigned char *data, size_t bytes, int64_t now) {
+    for (size_t i = 0; i + 1 < bytes; i += 2) {
+        unsigned sample = (unsigned)data[i] | (unsigned)data[i + 1] << 8;
+        /* Ignore digital silence and the smallest rounding noise. */
+        if (sample > 8 && sample < 65528) {
+            last_audio = now;
+            if (!audio_active) { audio_active = 1; report("ACTIVITY 1"); }
+            break;
+        }
+    }
+}
+
 static void consume_tick(int64_t now) {
     /* Chromium writes atomic 4096-byte blocks into our 4096-byte pipe. Reading
      * only CHUNK here left 256 bytes on every third tick, holding the writer
@@ -177,6 +192,7 @@ static void consume_tick(int64_t now) {
     if (queued && now - queued_at >= MAX_WAIT_NS) { dropped_bytes += queued; queued = 0; }
     if (count > 0) {
         size_t bytes = (size_t)count;
+        observe_audio(chunk, bytes, now);
         if (queued + bytes > sizeof(queue)) {
             size_t dropped = (queued + bytes - sizeof(queue) + 3U) / 4U * 4U;
             memmove(queue, queue + dropped, queued - dropped);
@@ -187,6 +203,10 @@ static void consume_tick(int64_t now) {
         if (!queued) queued_at = now;
         memcpy(queue + queued, chunk, bytes);
         queued += bytes;
+    }
+    if (audio_active && now - last_audio >= AUDIO_HOLD_NS) {
+        audio_active = 0;
+        report("ACTIVITY 0");
     }
     if (queued < 4) return;
     const size_t available = (queued < CHUNK ? queued : CHUNK) / 4U * 4U;
@@ -273,6 +293,7 @@ int main(int argc, char **argv) {
     action.sa_handler = open_timeout; sigaction(SIGALRM, &action, NULL);
     signal(SIGPIPE, SIG_IGN);
     if (prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() == 1) { report("ERROR parent-missing"); return 2; }
+    report("ACTIVITY 0");
     report("READY");
     char line[16]; size_t used = 0;
     int64_t tick = now_ns() + TICK_NS;

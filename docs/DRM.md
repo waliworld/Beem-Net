@@ -97,9 +97,14 @@ node test/drm_engine_probe.js --playback
 Only `--playback` contacts the official public Shaka/Sintel stream and test
 license endpoint named in `test/drm_fixture.html`. It requires advancing playback,
 decoded frames, a successful license response, usable key status and nonblank
-projected pixels before marking that particular test successful. It records no
-license payloads, content keys or provider credentials. It has **not** been run
-with an authorized CDM in this environment; no module is installed here.
+projected pixels before marking that particular test successful. The report
+contains only capability and playback measurements.
+
+On December 11, 2026, the test passed with Widevine 4.10.3112.0 and the Store's
+packaged Chromium 156.0.8078.79 running in a Linux test namespace. Shaka received
+a test license, reported usable keys and decoded 87 frames. Beem-Net captured a
+visible 640 × 272 picture. Netflix and playback on the actual iDrive 7 head unit
+still require verification.
 
 `node test/chromium_drm_smoke.js` verifies local EME diagnostics and HTML/WebAudio
 activity across tabs without a proprietary module or external service. Its
@@ -107,6 +112,19 @@ ClearKey check establishes API support, not protected subscription playback.
 
 ## Sources and remaining compatibility limits
 
+- [chromium-widevine](https://github.com/proprietary/chromium-widevine) documents
+  the Linux x86-64 directory layout. Its standalone script's
+  `dl.google.com/widevine-cdm/versions.txt` endpoint returned HTTP 404 on
+  December 11, 2026. The official Chrome stable Linux package was available and
+  contained a Linux x86-64 Widevine 4.10.3112.0 manifest and library. The
+  accompanying license requires a separate agreement with Google for use or
+  distribution. This module passed the public playback test above after the
+  project owner confirmed the use license.
+- The [EndeavourOS discussion](https://forum.endeavouros.com/t/netflix-in-chromium-endeavoros/1109)
+  describes installing the CDM for desktop Chromium from the Arch User
+  Repository. [QtWebFlix](https://github.com/gort818/qtwebflix) uses Qt WebEngine
+  with a separately installed CDM. On iDrive 7, the Beem-Net configuration
+  above supplies the CDM to the app's packaged Chromium for EME playback.
 - [Google Widevine overview](https://developers.google.com/widevine/drm/overview)
   lists Chromium and Linux Chrome among supported platforms and directs device
   integration/provisioning questions to Google.

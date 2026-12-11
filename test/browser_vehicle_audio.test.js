@@ -92,7 +92,7 @@ test('Provider restart during old-route disconnection cannot reuse IDs for anoth
     assert.equal(f.connections.length,1);assert.equal(f.audio.connection,null);assert.equal(f.calls.filter(c=>c.m==='disconnect').length,1);assert(!f.calls.some(c=>c.m==='connect'));
 });
 test('Takeover waits for acknowledged old-route removal before connecting the new output',async()=>{
-    const f=fixture(),call=f.signals.call;f.connections=[{sourceID:287,sinkID:1024,mainConnectionID:81}];let pending=0,waited=0;
+    const f=fixture({waitMs:250}),call=f.signals.call;f.connections=[{sourceID:287,sinkID:1024,mainConnectionID:81}];let pending=0,waited=0;
     f.signals.call=async(p,m,a)=>{
         if(m==='disconnect'&&a.mainConnectionID===81){f.calls.push({m,a});pending=2;return {amError:'E_OK'};}
         if(m==='getListMainConnections'&&pending){waited++;if(!--pending)f.connections=[];}

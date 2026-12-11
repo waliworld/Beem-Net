@@ -6,7 +6,7 @@ An internet browser for **BMW iDrive 7 and iDrive 8**, installed from the
 [MGU Store](https://github.com/robertnisipeanu/mgu-store). A real Chromium runs on the head unit, out of sight; the
 app shows its picture and sends it your touches.
 
-> **Beta 4 (1.2.1), experimental.** Unofficial: not affiliated with or endorsed by BMW or Google. Use it parked.
+> **Beta 4, experimental.** Unofficial and unaffiliated with BMW or Google.
 
 | | |
 |---|---|
@@ -29,6 +29,17 @@ from a local web server; the scroll and the tap in them were sent as touches.
 New in 1.2.1: the app retries a failed picture stream restart and skips intermediate pictures when the renderer is
 busy. Websites see Chromium's video format support. Quick access confirms a pin or unpin once it has been saved.
 
+The 1.2.2 test build shows the browser picture in Park by default. For passengers, open **Settings → Media &
+Streaming → Passenger video**, then check the acknowledgement while stopped and in Park. Your choice is saved.
+The saved choice allows center-screen playback in Drive, including during a dyno session.
+Clear the checkbox at any time to return to Park-only viewing.
+Its iDrive 7 audio bridge detects sound from Chromium's audio samples and the app retries transient route failures.
+The test tone can also show whether sound reached the bridge. Vehicle speaker output still needs an in-car check.
+
+The performance preview skips unchanged language and blocking settings when opening another URL. It starts
+independent browser services together when opening a tab and compares unchanged screen regions in blocks when
+scrolling or playing video.
+
 New in Beta 4 (1.2.0): **your own Quick access.** The start page opens on six Quick access tiles. Pin any page from
 Bookmarks, History or Frequently visited with its **Pin** button (six at most; **Unpin** takes it off); your pins
 come first and the built-in tiles fill the rest. Pins are kept on the head unit only.
@@ -49,9 +60,33 @@ New in Beta 3:
   one public instance - if it is down, pick another from <https://instances.invidious.io/> and bookmark it),
   PeerTube (through Sepia Search) and the Internet Archive's films, next to Wikipedia, DuckDuckGo and YouTube.
 
-Still true: video is shown as pictures of the page, so it will not be as smooth as an app made for video
-([BeeMTube2](https://github.com/waliworld/iDrive8-RideTube) is that app for YouTube on iDrive 8). Netflix, Disney+
-and the like do not play: no DRM module is shipped.
+Web videos still use Chromium's page image pipeline. [BeeMTube2](https://github.com/waliworld/iDrive8-RideTube)
+is a separate YouTube player for iDrive 8. Netflix and Disney+ require a supported DRM module and device approval.
+
+### Native MP4 playback preview
+
+Open **Settings → Downloads** and choose **Play natively** on a completed, unprotected H.264 MP4 with optional AAC
+audio. The preview uses the existing 32 MiB per-download limit. Playback follows the app's Park and passenger-video
+setting. **Close movie** returns to browsing.
+
+This preview needs head-unit-compatible `ffmpeg` and `ffprobe` in `/var/opt/mgu-browser/native-codecs/`. The
+head-unit administrator supplies these as executable, root-owned regular files in a root-owned directory, with
+group and other write access disabled. The software decoder was tested with FFmpeg 7.1. It delivers I420 video
+up to 960 × 540 at 30 fps to the renderer's shared-memory video layer and stereo PCM to the existing SmartX
+bridge. Vehicle playback performance and speaker output on iDrive 7 still need a test on the head unit.
+
+### Cluster video preview for iDrive 7
+
+Open **Settings → Media & Streaming → Cluster** to select **Waze / Navigation**, **Video in the theme’s map window**,
+or **Video in the standalone map slot**. For video, park the vehicle and play an unprotected YouTube watch video
+in fullscreen. The center head unit continues playback when you choose navigation for the cluster.
+
+This preview uses the single-owner handoff shipped in Faster-ida's Maps on Cluster service 1.16.10. It waits
+for the map service to release its outputs before sending video. Selecting Waze gives its outputs back.
+Leaving Park or losing foreground also returns the cluster source to navigation. Protected streams use
+Chromium on the center screen. The source switch still needs a physical iDrive 7 test.
+
+[Media interface and bench clip](docs/cluster-media-handoff.md)
 
 The previous release is kept as [`beta2`](https://github.com/waliworld/Beem-Net/releases/tag/beta2).
 
@@ -69,10 +104,8 @@ If it does not open a page, a photo of what the screen says is what helps.
 - **The app** is built with the public app kit at the version that knows iDrive 8 - it makes one package with
   each unit's screen description - and places its page for the iDrive 8 screen too
   ([src/browser_layout.js](src/browser_layout.js)); on iDrive 7 the placement is upstream's.
-- **The service** is upstream's published 0.16.1 package with its native parts byte for byte; the JavaScript files
-  that differ from upstream's are the ones in this repository's [src/](src/) and [runtime/](runtime/) (the release
-  tool lists them as it builds): picture stream recovery, picture quality, zoom, English text and how the app's uid
-  is found on a unit where MainApp keeps no `uids.txt`. It carries Beem-Net's own version, 1.2.1.
+- **The service** uses upstream's 0.16.1 package with updates from [src/](src/) and [runtime/](runtime/) and a
+  rebuilt [audio bridge](native/audio_bridge.c). The release builder checks the bridge's ABI before packaging it.
 - **The engine** is upstream's published Chromium package, byte for byte.
 - Both carry `"mguHmi": ["ID7", "ID8"]`: upstream's say iDrive 7 only, which the installer refuses on iDrive 8.
 

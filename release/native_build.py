@@ -92,6 +92,18 @@ def audit_elf(file, static=False):
             'needed': needed, 'glibcVersions': required, 'glibcCeiling': '2.27'}
 
 
+def build_audio_bridge(root, output):
+    root, output = Path(root).resolve(), Path(output)
+    source = root / 'native/audio_bridge.c'
+    flags = ['-O2', '-Wall', '-Wextra', '-Werror', '-ffile-prefix-map=' + str(root) + '=.',
+             '-Wl,--dynamic-linker=' + FIRMWARE_LOADER, '-Wl,--wrap=__libc_start_main']
+    link = ['-Wl,--no-as-needed', '-l:libdl.so.2', '-Wl,--as-needed']
+    run(['gcc'] + flags + [source] + link + ['-o', output])
+    output.chmod(0o755)
+    return dict(audit_elf(output), source='native/audio_bridge.c', sourceSha256=sha(source),
+                compilerFlags=[flag.replace(str(root), '.') for flag in flags + link])
+
+
 def build_additions(root, files, work, sysroot):
     root, files, work = Path(root).resolve(), Path(files), Path(work)
     specs, toolchain = musl_specs(sysroot, work)
@@ -100,15 +112,12 @@ def build_additions(root, files, work, sysroot):
     backend_flags = ['-specs=' + str(specs), '-static'] + common
     run(['gcc'] + backend_flags + [root / 'native/backend_launch.c', '-o', backend])
     backend.chmod(0o755)
-    bridge = files / 'audio-bridge'
-    bridge_flags = common + ['-Wl,--dynamic-linker=' + FIRMWARE_LOADER, '-Wl,--wrap=__libc_start_main']
-    bridge_link = ['-Wl,--no-as-needed', '-l:libdl.so.2', '-Wl,--as-needed']
-    run(['gcc'] + bridge_flags + [root / 'native/audio_bridge.c'] + bridge_link + ['-o', bridge])
-    bridge.chmod(0o755)
-    records = {'backend-launch': audit_elf(backend, static=True), 'audio-bridge': audit_elf(bridge)}
-    for name, source, flags in [('backend-launch', 'backend_launch.c', backend_flags), ('audio-bridge', 'audio_bridge.c', bridge_flags + bridge_link)]:
-        records[name].update({'source': 'native/' + source, 'sourceSha256': sha(root / 'native' / source),
-                              'compilerFlags': [flag.replace(str(specs), '<verified-musl-specs>').replace(str(root), '.') for flag in flags]})
+    records = {'backend-launch': audit_elf(backend, static=True),
+               'audio-bridge': build_audio_bridge(root, files / 'audio-bridge')}
+    records['backend-launch'].update({
+        'source': 'native/backend_launch.c', 'sourceSha256': sha(root / 'native/backend_launch.c'),
+        'compilerFlags': [flag.replace(str(specs), '<verified-musl-specs>').replace(str(root), '.') for flag in backend_flags],
+    })
     return {'compiler': run(['gcc', '--version']).splitlines()[0],
             'binutils': run(['readelf', '--version']).splitlines()[0],
             'muslInput': toolchain, 'helpers': records}

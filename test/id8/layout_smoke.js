@@ -54,6 +54,40 @@ function checkSlowRenderer() {
     assert.equal(latestUpload.bytes[0], 30, 'the next upload contains the latest pixels');
     latestUpload.complete();
 }
+function checkMovieRenderer() {
+    const js = path.join(stage, 'source', 'javascript');
+    const { RenderClient } = require(path.join(js, 'kit', 'renderd'));
+    const { Recorder } = require(path.join(js, 'kit', 'record'));
+    const bridge = require(path.join(js, 'native_image_bridge'));
+    const gpu = new RenderClient('mgu_browser', { info() {} });
+    const writes = [];
+    gpu._write = bytes => { writes.push(bytes); return true; };
+    gpu.connected = true;
+    const display = { gpu };
+    const handshake = Buffer.alloc(44);
+    [0x4d520101,12,1,1,16,101,16,4,1920,720,1].forEach((value, i) => handshake.writeUInt32LE(value, 4*i));
+    gpu._data(handshake.subarray(0, 10));
+    gpu._data(handshake.subarray(10));
+    assert.equal(bridge.movieSupported(display), true);
+    gpu.place({ x:0, y:0, w:1920, h:720, scale:1, ox:0, oy:0 });
+    const movie = '/dev/shm/mgu-video-beem-fixture';
+    const frame = new Recorder(1600, 520);
+    bridge.drawMovie(display, frame, movie, 0, 0, 1600, 520);
+    gpu.frame(frame);
+    gpu.frame(frame);
+    const ofType = type => writes.filter(bytes => bytes.readUInt32LE(0) === type);
+    assert.equal(ofType(13).length, 1, 'register the file only once at each size');
+    assert.equal(ofType(13)[0].subarray(12, 12+movie.length).toString(), movie);
+    assert.equal(ofType(7)[0].readUInt32LE(8), 19);
+    gpu.place({ x:0, y:0, w:1920, h:640, scale:1, ox:0, oy:0 });
+    gpu.frame(frame);
+    assert.equal(ofType(13).length, 2, 'register again after a size change');
+    bridge.dropMovie(display);
+    assert.equal(ofType(14).length, 1);
+    const closed = new Recorder(1600, 520).clear(0);
+    gpu.frame(closed);
+    assert.equal(ofType(13).length, 2, 'a closed movie does not register again');
+}
 (async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beemnet-'));
     process.env.MGU_RENDERD_FILE = path.join(dir, 'stream.bin');
@@ -63,6 +97,17 @@ function checkSlowRenderer() {
     const { headUnit } = require(path.join(keep, 'kit', 'tools', 'hu-stub.js'));
     const hu = headUnit(stage, { dataDir: dir, fresh: true, image: () => Promise.resolve(), log });
     const disp = hu.display;
+    const sources = [];
+    hu.ctx.signals = {
+        watch: async (iface, instance, handlers) => {
+            sources.push(handlers);
+            return { available: true, shutdown: async () => {} };
+        },
+    };
+    let browser;
+    const Client = require(path.join(stage, 'source', 'javascript', 'browser_client'));
+    const connect = Client.prototype.connect;
+    Client.prototype.connect = function () { browser = this; return connect.call(this); };
     process.on('unhandledRejection', (e) => errors.push('unhandled: ' + (e && e.stack || e)));
     hu.start();
     await sleep(300);
@@ -89,7 +134,84 @@ function checkSlowRenderer() {
     }
     assert.deepStrictEqual(errors, [], 'no error logged');
     checkSlowRenderer();
+    checkMovieRenderer();
     console.log('ok   a slow renderer retains queued pixels and resumes with the latest update');
+    assert(browser);
+    browser.emit('navigation', 'https://example.org/');
+    browser.emit('frame', { width: 32, height: 16, rgba: Buffer.alloc(32 * 16 * 4, 200) });
+    const displayedPicture = () => disp.last.frame.images.has(700);
+    await hu.loopFn();
+    assert.equal(displayedPicture(), false, 'vehicle with unknown Park state sees no browser pixels');
+    const [speed, gear] = sources;
+    const stopped = () => speed.statusCarSpeed2({ speedVehicleCentreOfGravity: 0 });
+    const confirmPark = async () => {
+        stopped();
+        gear.DataPowerTrain2({ statusGearSelectionDrive: 3 });
+        await sleep(1500);
+        stopped();
+        await sleep(1550);
+        await hu.loopFn();
+    };
+    const leavePark = async () => {
+        gear.DataPowerTrain2({ statusGearSelectionDrive: 5 });
+        speed.statusCarSpeed2({ speedVehicleCentreOfGravity: 640 });
+        await hu.loopFn();
+    };
+    await confirmPark();
+    assert.equal(displayedPicture(), true, 'vehicle in confirmed Park sees browser pixels');
+    await leavePark();
+    assert.equal(displayedPicture(), false, 'the picture is blank on the first draw outside Park');
+    const request = browser.request;
+    browser.request = function (op) {
+        return op === 'mediaCapabilities' ? Promise.resolve({ mediaEnabled: true }) : request.apply(this, arguments);
+    };
+    const target = key => disp.pageTargets.find(item => item.key === key);
+    const press = async key => {
+        assert(target(key), 'missing control ' + key);
+        await target(key).run();
+        await hu.loopFn();
+    };
+    const passengerSettings = async () => {
+        await press('settings');
+        await press('streaming-settings');
+        await press('passenger-video-settings');
+    };
+    const closePassengerSettings = async () => {
+        await press('passenger-video-back');
+        await press('streaming-back');
+        await press('settings-done');
+    };
+    await press('settings');
+    await press('streaming-settings');
+    await press('cluster-video-toggle');
+    assert(target('source-maps'),'navigation can be selected outside Park');
+    assert.equal(target('source-host'),undefined);
+    assert.equal(target('source-slot'),undefined);
+    await confirmPark();
+    assert(target('source-host')&&target('source-slot'),'both parked cluster placements are selectable');
+    await press('source-slot');
+    await press('cluster-video-toggle');
+    await press('source-maps');
+    await press('streaming-back');
+    await press('settings-done');
+    await leavePark();
+    await passengerSettings();
+    assert.equal(target('passenger-video-ack'), undefined, 'the acknowledgement can only be enabled in Park');
+    await confirmPark();
+    await press('passenger-video-ack');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'browser-state.json'),'utf8')).passengerVideo,true);
+    await closePassengerSettings();
+    await leavePark();
+    assert.equal(displayedPicture(), true, 'the acknowledged passenger picture continues outside Park');
+    await passengerSettings();
+    await press('passenger-video-ack');
+    await closePassengerSettings();
+    assert.equal(displayedPicture(), false, 'revoking acknowledgement hides the picture outside Park');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'browser-state.json'),'utf8')).passengerVideo,false);
+    assert.deepStrictEqual(errors, [], 'Park transitions logged no errors');
+    Client.prototype.connect = connect;
+    browser.destroy();
+    console.log('ok   iDrive 7 defaults to Park-only and remembers or revokes passenger acknowledgement');
     console.log('ok   the app starts and draws without its backend, nothing logged as an error');
     process.exit(0);
 })().catch((e) => { console.error(e && e.stack || e); process.exit(1); });

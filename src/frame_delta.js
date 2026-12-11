@@ -13,9 +13,17 @@ class FrameDelta {
         if(!prev||prev.width!==width||prev.height!==height)return {y:0,rows:height,full:true};
         const b=prev.rgba;
         let top=0;
+        // Skip matching regions in blocks. A cursor on a tall static page
+        // otherwise needs hundreds of JavaScript-to-native row comparisons.
+        const block=32;
+        // Motion across both edges already proves that the whole band is due.
+        const last=(height-1)*stride,end=height*stride;
+        if(a.compare(b,0,stride,0,stride)!==0&&a.compare(b,last,end,last,end)!==0)return {y:0,rows:height,full:true};
+        while(top+block<=height&&a.compare(b,top*stride,(top+block)*stride,top*stride,(top+block)*stride)===0)top+=block;
         while(top<height&&a.compare(b,top*stride,(top+1)*stride,top*stride,(top+1)*stride)===0)top++;
         if(top===height)return null;
         let bottom=height;
+        while(bottom-block>top&&a.compare(b,(bottom-block)*stride,bottom*stride,(bottom-block)*stride,bottom*stride)===0)bottom-=block;
         while(bottom>top&&a.compare(b,(bottom-1)*stride,bottom*stride,(bottom-1)*stride,bottom*stride)===0)bottom--;
         return {y:top,rows:bottom-top,full:top===0&&bottom===height};
     }

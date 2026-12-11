@@ -124,3 +124,13 @@ test('Old and new frontend/runtime combinations both show pictures during a Stor
     const client=make(),seen=[];client.on('frame',f=>seen.push(f));client.frame(parts[0]);
     assert.equal(seen.length,1);assert.deepEqual(seen[0].dirty,{y:0,rows:16});
 });
+
+test('Frame comparison preserves exact dirty rows across block boundaries',()=>{
+    const height=131,width=64,delta=new FrameDelta(),base=frame(width,height,0);
+    delta.commit(base);
+    for(const top of [0,1,31,32,65,130])for(const bottom of [top,Math.min(height-1,top+32),height-1]){
+        const changed=frame(width,height,0);
+        changed.rgba[top*width*4+1]=5;changed.rgba[(bottom+1)*width*4-1]=7;
+        assert.deepEqual(delta.diff(changed),{y:top,rows:bottom-top+1,full:top===0&&bottom===height-1});
+    }
+});

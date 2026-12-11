@@ -2,18 +2,25 @@
 // Adapt this app's pixel images to the repo renderer's documented native pixmap
 // protocol. Keeps the framework's native touch, layout and controller handling.
 let controllerHandler=null;
+const MOVIE=702, MOVIE_MARKER=0xffffffff;
 const fixed={1:2,2:6,4:7,5:8,7:9,8:12,9:7,12:4,13:5,14:1,15:10,16:2,17:4,18:7};
-function convert(words) {
-    const out=new Uint32Array(words);let i=0;
+function convert(words,video=false) {
+    const out=new Uint32Array(words);let i=0,write=0;
     while(i<out.length){
         const op=words[i];let size=fixed[op];
         if(op===3)size=6+2*words[i+5];else if(op===6)size=7+2*words[i+6];
         else if(op===10)size=2+9*words[i+1];else if(op===11)size=4+8*words[i+3];
         if(!size||i+size>words.length)throw new Error('Invalid renderer recording');
-        if(op===18){out[i+1]=words[i+3];out[i+2]=words[i+4];out[i+3]=words[i+5];out[i+4]=words[i+6];out[i+5]=0;out[i+6]=words[i+1];}
-        i+=size;
+        const movie=op===18&&words[i+1]===MOVIE&&words[i+2]===MOVIE_MARKER;
+        // A recording can outlive its movie and replay after the surface drops.
+        if(movie&&!video){i+=size;continue;}
+        if(op===18){
+            out[write]=movie?19:18;
+            out[write+1]=words[i+3];out[write+2]=words[i+4];out[write+3]=words[i+5];out[write+4]=words[i+6];out[write+5]=0;out[write+6]=words[i+1];
+        }else if(i!==write)out.set(words.subarray(i,i+size),write);
+        i+=size;write+=size;
     }
-    return out;
+    return write===out.length?out:out.subarray(0,write);
 }
 function packet(type,payload){const head=Buffer.alloc(8);head.writeUInt32LE(type);head.writeUInt32LE(payload.length,4);return Buffer.concat([head,payload]);}
 function ints(values){const b=Buffer.alloc(values.length*4);values.forEach((v,i)=>b.writeUInt32LE(v>>>0,i*4));return b;}
@@ -25,6 +32,25 @@ const DIRTY_LOG=24;
 const uploads=new WeakMap();
 function frameInFlight(data){return uploads.has(data);}
 function rendererBusy(client){return client.native&&client.sock&&client.sock.bufferSize>0;}
+function movieSupported(display){const client=display&&display.gpu;return !!(client&&client.ready&&client.native&&client.movieCap);}
+function drawMovie(display,cv,path,x,y,w,h){
+    if(!movieSupported(display)||typeof cv._grow!=='function')return false;
+    display.gpu.moviePath=path;
+    // The pinned kit preserves IMAGE words across composition, snapshots and
+    // software replay. Reserve an unbound IMAGE as a movie placeholder there.
+    const i=cv.n;
+    cv._grow(7);
+    cv.u[i]=18;cv.u[i+1]=MOVIE;cv.u[i+2]=MOVIE_MARKER;
+    cv.f[i+3]=x;cv.f[i+4]=y;cv.f[i+5]=w;cv.f[i+6]=h;cv.n+=7;
+    return true;
+}
+function dropMovie(display){
+    const client=display&&display.gpu;
+    if(!client)return;
+    client.moviePath=null;
+    if(client.registeredMovie&&client.connected&&client.native)client._write(packet(14,ints([MOVIE])));
+    client.registeredMovie=null;
+}
 function markDirty(id,dirty){
     const rec=require('./kit/record'),im=rec.imageById.get(id);if(!im)return;
     const log=im.dirtyLog||(im.dirtyLog=[]);
@@ -47,6 +73,21 @@ function dirtySince(im,sentVer){
 function install(){
     const rec=require('./kit/record'),{RenderClient}=require('./kit/renderd'),{Display}=require('./kit/display');
     const oldImage=RenderClient.prototype._ensureImage,oldFrame=RenderClient.prototype.frame;
+    const oldReset=RenderClient.prototype._reset,oldData=RenderClient.prototype._data;
+    RenderClient.prototype._reset=function(){this.registeredMovie=null;return oldReset.call(this);};
+    RenderClient.prototype._data=function(data){
+        // The kit reads this handshake but keeps only the touch/controller bits.
+        if(!this.ready){
+            const bytes=Buffer.concat([this.inbuf,data]);
+            for(let i=0;i+8<=bytes.length;){
+                const type=bytes.readUInt32LE(i),length=bytes.readUInt32LE(i+4);
+                if(i+8+length>bytes.length)break;
+                if(type===0x4d520101&&length>=12)this.movieCap=!!(bytes.readUInt32LE(i+16)&16);
+                i+=8+length;
+            }
+        }
+        return oldData.call(this,data);
+    };
     RenderClient.prototype._ensureImage=function(id){
         if(!this.native)return oldImage.call(this,id);
         const im=rec.imageById.get(id);if(!im||!im.data||this.sent.image.get(id)===im.ver)return;
@@ -75,7 +116,13 @@ function install(){
     RenderClient.prototype.frame=function(r){
         if(!this.native)return oldFrame.call(this,r);
         if(rendererBusy(this))return false;
-        return oldFrame.call(this,Object.assign({},r,{words:()=>convert(r.words())}));
+        const path=this.movieCap&&this.moviePath;
+        if(path&&this.ready&&this.placement&&this.registeredMovie!==path){
+            const body=Buffer.alloc(4+Buffer.byteLength(path)+1+3);
+            body.writeUInt32LE(MOVIE);body.write(path,4);
+            this._write(packet(13,body.subarray(0,body.length&~3)));this.registeredMovie=path;
+        }
+        return oldFrame.call(this,Object.assign({},r,{words:()=>convert(r.words(),!!path)}));
     };
     const oldSend=Display.prototype._send;
     Display.prototype._send=function(name,out,softImage,force){
@@ -92,4 +139,4 @@ function install(){
         return oldCcu.call(this,v);
     };
 }
-module.exports={install,convert,markDirty,dirtySince,frameInFlight,setControllerHandler:fn=>{controllerHandler=fn;}};
+module.exports={install,convert,markDirty,dirtySince,frameInFlight,movieSupported,drawMovie,dropMovie,setControllerHandler:fn=>{controllerHandler=fn;}};

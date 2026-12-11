@@ -10,6 +10,8 @@ on:
       - 'apps/**'
       - 'src/**'
       - 'runtime/**'
+      - 'native/audio_bridge.c'
+      - 'release/native_build.py'
       - 'tools/**'
       - 'assets/**'
       - 'test/id8/**'
@@ -72,7 +74,7 @@ jobs:
         run: |
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
-          notes="This update retries failed video picture streams, skips intermediate pictures when the renderer is busy, restores Chromium's video format detection, and reports Quick access save failures. Beem-Net is experimental. To install it, add waliworld/Beem-Net to the MGU Store and choose Releases."
+          notes="This update uses audio samples to detect when the browser needs the speaker route and retries transient setup failures. The browser picture is Park-only by default. Passenger video is optional under Media & Streaming. To install Beem-Net, add waliworld/Beem-Net to the MGU Store and choose Releases."
           if gh release view catalog >/dev/null 2>&1; then
             gh release edit catalog --title "$title" --notes "$notes" --latest
           else

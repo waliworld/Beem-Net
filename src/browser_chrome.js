@@ -90,6 +90,7 @@ class BrowserChrome {
             const amount=Math.round((item.received||0)/1024)+' KiB'+(item.total?' / '+Math.round(item.total/1024)+' KiB':'');
             this.literal(c,amount+' · '+this.text(({downloading:'Wird geladen',completed:'Abgeschlossen',cancelled:'Abgebrochen',failed:'Fehlgeschlagen'})[item.state]||item.state||''),64,y+29,18,'#a2afc0',115);
             const active=item.state==='downloading';button(c,1190,y-24,344,42,active?'Abbrechen':'Loeschen',()=>this.browser.request(active?'cancelDownload':'deleteDownload',{downloadId:item.id}),'browser-download-'+index);
+            if(this.options.playMovie&&item.state==='completed'&&/\.mp4$/i.test(item.name))button(c,940,y-24,230,42,'Film abspielen',()=>this.options.playMovie(item),'browser-movie-'+index,{enabled:this.options.movieAllowed()});
         });
         if(items.length>count){button(c,64,415,180,38,'Zurueck',()=>{this.offset=Math.max(0,this.offset-count);},'browser-files-prev');button(c,256,415,180,38,'Weitere',()=>{this.offset=Math.min(max,this.offset+count);},'browser-files-next');}
         button(c,760,bottom-58,500,42,'Downloads auf dem Handy oeffnen',()=>this.options.openRemote(),'browser-files-phone');

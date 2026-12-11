@@ -2,6 +2,7 @@
 const cp=require('child_process'),fs=require('fs'),path=require('path'),EventEmitter=require('events');
 const CdpPipe=require('./cdp_pipe'),PNG=require('./png_frame'),URLPolicy=require('./url_policy');
 const Metadata=require('./browser_metadata');
+const removeProfile=require('./remove_profile');
 const Identity=require('./browser_identity');
 const Audio=require('./browser_audio'),DRM=require('./browser_drm');
 const VehicleAudioBridge=require('./browser_audio_bridge');
@@ -340,13 +341,6 @@ Object.assign(BrowserSession.prototype,Audio.methods);
 Object.assign(BrowserSession.prototype,require('./browser_privacy'));
 Object.assign(BrowserSession.prototype,require('./browser_cookies'));
 Object.assign(BrowserSession.prototype,require('./browser_performance'));
-// Node 8 has no recursive rm. Never follow links when clearing our temporary
-// profile, and accept only the direct session directory we created ourselves.
-function removeProfile(profile,root){
-    if(!profile||path.dirname(profile)!==root||!/^session-/.test(path.basename(profile)))return;
-    function remove(p){const stat=fs.lstatSync(p);if(stat.isDirectory()&&!stat.isSymbolicLink()){fs.readdirSync(p).forEach(n=>remove(path.join(p,n)));fs.rmdirSync(p);}else fs.unlinkSync(p);}
-    try{remove(profile);}catch(e){if(e.code!=='ENOENT')throw e;}
-}
 // The detached supervisor may exit before its Chromium grandchildren. Never
 // archive live SQLite/LevelDB writers, even following a crash or forced stop.
 async function groupStopped(group){

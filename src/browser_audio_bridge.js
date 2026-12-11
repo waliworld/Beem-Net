@@ -3,9 +3,9 @@ const fs=require('fs'),path=require('path'),cp=require('child_process');
 // Chromium's private ALSA writes PCM only. This child uses the firmware's
 // loader/libasound/SmartX plugin, keeping their libc instances separate.
 class VehicleAudioBridge {
-    constructor(options){this.options=options;this.child=null;this.ready=false;this.open=false;this.error='not-started';this.pending=null;this.closing=Promise.resolve();this.routeQueue=Promise.resolve();}
+    constructor(options){this.options=options;this.child=null;this.ready=false;this.open=false;this.pcmActive=null;this.error='not-started';this.pending=null;this.closing=Promise.resolve();this.routeQueue=Promise.resolve();}
     status(enabled){return {enabled:enabled!==false,configured:true,route:'mgu-smartx',routeAvailable:enabled!==false&&this.open,prepared:this.ready,
-        bridgeReady:this.ready,reason:enabled===false?'media-disabled':this.error||(this.open?'smartx-device-open':'awaiting-audio-route'),speakerVerified:false,testRequired:true};}
+        bridgeReady:this.ready,pcmActive:this.pcmActive,reason:enabled===false?'media-disabled':this.error||(this.open?'smartx-device-open':'awaiting-audio-route'),speakerVerified:false,testRequired:true};}
     async start(profile){
         await this.stop();this.error='audio-helper-starting';
         const dir=path.join(profile,'mgu-audio');
@@ -29,7 +29,7 @@ class VehicleAudioBridge {
         child.stdin.on('error',()=>{if(this.child===child)this.fail('audio-helper-pipe');});
         let buffer='';child.stdout.on('data',chunk=>{if(this.child!==child)return;buffer+=chunk.toString('ascii');if(buffer.length>4096){this.fail('audio-helper-protocol');return;}let at;while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at).trim();buffer=buffer.slice(at+1);this.message(line);}});
         child.once('error',()=>{if(this.child===child)this.fail('audio-helper-unavailable');});
-        child.once('exit',()=>{if(this.child===child){this.child=null;this.ready=false;this.open=false;this.fail('audio-helper-exited');}});
+        child.once('exit',()=>{if(this.child===child){this.child=null;this.ready=false;this.open=false;this.pcmActive=false;this.fail('audio-helper-exited');}});
         try{await this.wait('READY',2000);this.error='';return {args:['--alsa-output-device=mgu_browser'],env:{ALSA_CONFIG_PATH:config,PULSE_SERVER:'unix:'+path.join(dir,'no-pulse')}};}
         catch(e){await this.stop();throw e;}
     }
@@ -37,6 +37,7 @@ class VehicleAudioBridge {
         if(line==='READY'){this.ready=true;this.error='';}
         else if(line==='OPEN'){this.open=true;this.error='';}
         else if(line==='CLOSED'){this.open=false;}
+        else if(line==='ACTIVITY 0'||line==='ACTIVITY 1'){this.pcmActive=line==='ACTIVITY 1';}
         else if(/^ERROR [a-z0-9-]+$/.test(line)){this.fail(line.slice(6));return;}
         else if(/^STATS \d+ \d+ \d+$/.test(line)){const n=line.split(' ').slice(1).map(Number);this.stats={bytes:n[0],dropped:n[1],errors:n[2]};return;}
         else {this.fail('audio-helper-protocol');return;}
@@ -65,7 +66,7 @@ class VehicleAudioBridge {
         this.routeQueue=work.catch(()=>{});return work;
     }
     stop(){
-        const child=this.child;this.child=null;this.ready=false;this.open=false;
+        const child=this.child;this.child=null;this.ready=false;this.open=false;this.pcmActive=null;
         if(this.pending){const p=this.pending;this.pending=null;clearTimeout(p.timer);p.reject(new Error('Audioausgabe beendet'));}
         if(!child)return this.closing;
         this.closing=new Promise(resolve=>{let done=false,kill;const finish=()=>{if(done)return;done=true;clearTimeout(kill);resolve();};child.once('close',finish);child.once('error',finish);try{child.stdin.end('q\n');child.kill('SIGTERM');}catch(e){}kill=setTimeout(()=>{try{child.kill('SIGKILL');}catch(e){}},300);setTimeout(finish,1000);});
