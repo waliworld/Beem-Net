@@ -41,6 +41,22 @@ test('production CDM configuration requires root ownership and accepts no launch
         fs.chmodSync(config,0o666);assert.throws(()=>DRM.configuration(config,process.getuid()),/file/);
     }finally{f.remove();}
 });
+test('Private USB package selects only an installed version through the Deploy link',()=>{
+    const f=fixture(),uid=process.getuid(),pkg=f.root+'/beem-net-widevine';
+    try{
+        assert.equal(DRM.installedPackage(pkg,uid),null);
+        fs.mkdirSync(pkg+'/versions/1.0.0',{recursive:true,mode:0o755});
+        const module=pkg+'/versions/1.0.0/WidevineCdm';fs.renameSync(f.cdm,module);
+        assert.equal(DRM.installedPackage(pkg,uid),null);
+        fs.symlinkSync('versions/1.0.0',pkg+'/current');
+        assert.deepEqual(DRM.installedPackage(pkg,uid),{directory:module,version:f.manifest.version});
+        fs.unlinkSync(pkg+'/current');fs.symlinkSync('../authorized',pkg+'/current');
+        assert.throws(()=>DRM.installedPackage(pkg,uid),/version rejected/);
+        fs.unlinkSync(pkg+'/current');fs.symlinkSync('versions/1.0.1',pkg+'/current');
+        fs.symlinkSync('1.0.0',pkg+'/versions/1.0.1');
+        assert.throws(()=>DRM.installedPackage(pkg,uid),/permissions rejected/);
+    }finally{f.remove();}
+});
 function scope(options){return Object.assign({isSecureContext:true,document:{createElement(){return {canPlayType(){return 'probably';}};}},setTimeout,clearTimeout,navigator:{}},options);}
 test('EME diagnostics distinguish secure context, absence and actual CDM creation; sanitize errors',async()=>{
     let called=false;

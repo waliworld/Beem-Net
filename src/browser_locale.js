@@ -28,6 +28,8 @@ Object.assign(en,{
  'Fahrzeug-Audioausgabe nicht bereit.':'Vehicle audio output is not ready.',
  'Kein Audio-Ausgang erkannt':'No audio output detected',
  'DRM-Modul nicht verwendbar; Konfiguration prüfen':'DRM module unavailable; check its configuration',
+ 'Widevine fehlt. Das private Widevine-Paket über USB installieren.':'Widevine is missing. Install the private Widevine package through USB.',
+ 'Widevine installiert, konnte aber nicht geladen werden':'Widevine is installed but could not load',
  'Kein Widevine-Modul installiert; geschützte Streams benötigen ein eigenes Modul':'Widevine is not installed; protected streams require your own module',
  'Audioquelle wird bereits verwendet.':'The audio source is already in use.',
  'Audioquelle konnte nicht übernommen werden.':'The audio source could not be taken over.',

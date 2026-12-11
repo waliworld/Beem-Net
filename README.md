@@ -29,6 +29,8 @@ from a local web server; the scroll and the tap in them were sent as touches.
 New in 1.2.1: the app retries a failed picture stream restart and skips intermediate pictures when the renderer is
 busy. Websites see Chromium's video format support. Quick access confirms a pin or unpin once it has been saved.
 
+Beem-Net 1.2.6 recognizes a licensed Widevine component installed through the MGU Store USB page and reports its status in Media & Streaming. [Widevine installation](docs/DRM.md)
+
 Beem-Net 1.2.5 loads saved background tabs on demand, avoids repeated renderer setup during navigation, and reduces the amount of picture data Fast mode processes during fullscreen web video.
 
 The QR phone remote supports English and German and uses the phone browser’s language preference.

@@ -33,11 +33,24 @@ function configuration(file,uid){
     if(!value||typeof value.directory!=='string'||Object.keys(value).some(k=>k!=='directory'))throw Error('CDM configuration rejected');
     return validate(value.directory,uid);
 }
+function installedPackage(root,uid){
+    uid=uid===undefined?0:uid;
+    try{directories(root,uid);}catch(e){if(e.code==='ENOENT')return null;throw e;}
+    const current=path.join(root,'current');
+    let link;try{link=fs.lstatSync(current);}catch(e){if(e.code==='ENOENT')return null;throw e;}
+    // Deploy selects the active package through this one root-owned link.
+    // Validate the actual version directory without following other links.
+    if(!link.isSymbolicLink()||(link.uid!==0&&link.uid!==uid))throw Error('CDM package selection rejected');
+    const target=fs.readlinkSync(current);
+    if(!/^versions\/\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(target))throw Error('CDM package version rejected');
+    return validate(path.join(root,target,'WidevineCdm'),uid);
+}
 function prepare(profile,options){
     options=options||{};let selected=null,reason='no-cdm';
     try{
         if(options.cdmConfig)selected=configuration(options.cdmConfig);
         else if(options.cdmDirectory)selected=validate(options.cdmDirectory,process.getuid());
+        if(!selected&&options.cdmPackageRoot)selected=installedPackage(options.cdmPackageRoot);
         if(selected)reason='configured';
     }catch(e){reason='configuration-rejected';}
     // A restored profile must not select a different native library. Even with
@@ -76,4 +89,4 @@ const probeScript=`(async()=>{
     finally{clearTimeout(timer);}
     return JSON.stringify(result);
 })()`;
-module.exports={validate,configuration,prepare,status,probeScript,HINT};
+module.exports={validate,configuration,installedPackage,prepare,status,probeScript,HINT};

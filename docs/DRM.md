@@ -12,7 +12,27 @@ extracts, redistributes, patches or decrypts a CDM. Only use a module whose
 license permits the intended installation and use. Device integration and
 provisioning remain subject to Google's and the content provider's requirements.
 
-## Headunit configuration
+## Install through MGU Store
+
+1. Update Beem-Net and its runtime to **1.2.6 or later** from **Releases**.
+2. Extract the private Widevine ZIP at the root of a USB stick. It should contain `mgu-repo/beem-net-widevine/catalog.json`.
+3. With the vehicle parked, plug in the stick. Open **MGU Store → USB → Beem-Net Widevine (private USB)** and install it.
+4. Close Beem-Net fully and reopen it. On an HTTPS page, open **Settings → Media & Streaming**. The check shows the Widevine version or a load error. Try your streaming service after the check reports that Widevine was detected.
+
+The USB component contains the original vendor files. MGU Deploy owns the
+installed version and Beem-Net checks its location and permissions at startup.
+The public catalog distributes the browser and runtime. Build the private USB
+ZIP on Linux from the licensed `WidevineCdm` directory as follows.
+
+```sh
+python3 tools/build_widevine_usb.py /absolute/path/to/WidevineCdm --out beem-net-widevine-usb.zip
+```
+
+For a newer vendor build, increment the USB component version with
+`--package-version`. Store rollback or removal takes effect on the next browser
+launch. An administrator's explicit `cdm.json` selection takes priority.
+
+## Manual head unit configuration
 
 An administrator supplies the CDM outside the browser's temporary `work`
 filesystem and creates this root-owned file:
@@ -39,8 +59,8 @@ rights; provisioning is an administrator action.
 
 Close the browser and restart its backend after changing the configuration.
 No filename, native-library path or launch argument is accepted through the
-website or app IPC. Deleting `cdm.json` disables the optional registration at
-the next browser start. The Store's engine directory stays unchanged, so
+website or app IPC. Removing `cdm.json` returns selection to the private USB
+component, if installed, on the next browser start. The Store's engine directory stays unchanged, so
 installing or rolling back the Chromium engine does not overwrite the separate
 module. The module needs its own authorized update process.
 

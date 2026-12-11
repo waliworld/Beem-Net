@@ -741,7 +741,14 @@ mgu.run({async start(ctx){
         if(mediaCaps){
             c.text(mediaCaps.mediaEnabled?'Videowiedergabe in dieser Laufzeit aktiviert':'Videowiedergabe auf der Headunit noch nicht freigegeben',65,205,22,C.text);
             const drm=mediaCaps.drm||{};
-            c.text(drm.configuration==='configuration-rejected'?'DRM-Modul nicht verwendbar; Konfiguration prüfen':mediaCaps.secure===false?'Widevine-Prüfung: zuerst eine HTTPS-Seite öffnen':mediaCaps.widevine?'Widevine erkannt - Anbieterwiedergabe noch einzeln zu prüfen':drm.configuration==='no-cdm'?'Kein Widevine-Modul installiert; geschützte Streams benötigen ein eigenes Modul':'Widevine nicht verfügbar - geschützte Streams sind nicht bestätigt',65,235,20,C.muted);
+            let drmLabel='Widevine nicht verfügbar - geschützte Streams sind nicht bestätigt';
+            if(drm.configuration==='configuration-rejected')drmLabel='DRM-Modul nicht verwendbar; Konfiguration prüfen';
+            else if(drm.configuration==='no-cdm')drmLabel='Widevine fehlt. Das private Widevine-Paket über USB installieren.';
+            else if(mediaCaps.secure===false)drmLabel='Widevine-Prüfung: zuerst eine HTTPS-Seite öffnen';
+            else if(mediaCaps.widevine)drmLabel='Widevine erkannt - Anbieterwiedergabe noch einzeln zu prüfen';
+            else if(drm.configured)drmLabel='Widevine installiert, konnte aber nicht geladen werden';
+            const drmDetail=drm.configured?([drm.version,drm.error].filter(Boolean).join(' · ')):'';
+            c.text(ascii(drmLabel)+(drmDetail?' · '+drmDetail:''),65,235,20,C.muted,{literal:true});
             c.text('H.264: '+(mediaCaps.h264?'Ja':'Nein')+'   VP9: '+(mediaCaps.vp9?'Ja':'Nein'),65,265,18,C.muted);
             c.text(audioLabel(mediaCaps.audio),65,295,18,C.muted);
         }
