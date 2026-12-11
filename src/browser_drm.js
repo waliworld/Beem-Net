@@ -1,6 +1,5 @@
 'use strict';
-// Optional, administrator-provisioned CDM. Never download, copy or execute a CDM
-// in Node. Chromium validates its own CDM ABI and loads it inside its sandbox.
+// Chromium validates the ABI of the installed CDM and loads it inside its sandbox.
 const fs=require('fs'),path=require('path');
 const HINT='latest-component-updated-widevine-cdm';
 function owned(stat,uid){return (stat.uid===0||stat.uid===uid)&&!(stat.mode&0o022)&&!stat.isSymbolicLink();}
@@ -45,11 +44,17 @@ function installedPackage(root,uid){
     if(!/^versions\/\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(target))throw Error('CDM package version rejected');
     return validate(path.join(root,target,'WidevineCdm'),uid);
 }
+function bundledModule(directory,uid){
+    uid=uid===undefined?0:uid;
+    try{fs.lstatSync(directory);}catch(e){if(e.code==='ENOENT')return null;throw e;}
+    return validate(directory,uid);
+}
 function prepare(profile,options){
     options=options||{};let selected=null,reason='no-cdm';
     try{
         if(options.cdmConfig)selected=configuration(options.cdmConfig);
         else if(options.cdmDirectory)selected=validate(options.cdmDirectory,process.getuid());
+        if(!selected&&options.cdmBundledDirectory)selected=bundledModule(options.cdmBundledDirectory);
         if(!selected&&options.cdmPackageRoot)selected=installedPackage(options.cdmPackageRoot);
         if(selected)reason='configured';
     }catch(e){reason='configuration-rejected';}
@@ -89,4 +94,4 @@ const probeScript=`(async()=>{
     finally{clearTimeout(timer);}
     return JSON.stringify(result);
 })()`;
-module.exports={validate,configuration,installedPackage,prepare,status,probeScript,HINT};
+module.exports={validate,configuration,bundledModule,installedPackage,prepare,status,probeScript,HINT};

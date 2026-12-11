@@ -12,7 +12,42 @@ extracts, redistributes, patches or decrypts a CDM. Only use a module whose
 license permits the intended installation and use. Device integration and
 provisioning remain subject to Google's and the content provider's requirements.
 
-## Install through MGU Store
+## Bundle Widevine with Beem-Net
+
+Beem-Net 1.2.7 can carry Widevine within its required runtime package. MGU
+Store installs it with Beem-Net, and the backend loads it on launch. Use the
+licensed vendor directory and a checkout of the app kit at the revision pinned
+in `tools/build_store.py`.
+
+```sh
+python3 tools/release.py --kit /path/to/kit --widevine-dir /path/to/WidevineCdm \
+  --out /path/to/licensed-release
+```
+
+The output contains the catalog, app, runtime, and engine packages. The
+catalog uses relative artifact URLs for hosting those files together. Supply
+`--base https://your-catalog-host/path/` to write absolute artifact URLs.
+Publish the bundled build to a Store source covered by your distribution
+agreement. On head units already using Beem-Net, distribute updates through
+the source that originally installed it. MGU Store tracks that source by app
+ID.
+
+An administrator with SSH access to an existing Beem-Net head unit can also
+transfer the bundled runtime over the network and install it with MGU Deploy.
+With engine 0.1.0 already installed, the runtime is the only package needed to
+add the bundled CDM. For example, run this on the head unit after copying the
+runtime to `/tmp`.
+
+```sh
+/var/opt/mgu-deploy/mgu-deploy.sh install --artifact /tmp/mgu-browser@1.2.7.tgz --yes
+```
+
+An administrator's explicit `cdm.json` selection takes priority. If there is
+no explicit selection, the backend prefers the bundled module and can also
+load the separately installed USB component. A build without `--widevine-dir`
+uses the standard public packaging.
+
+## Install the separate USB component through MGU Store
 
 1. Update Beem-Net and its runtime to **1.2.6 or later** from **Releases**.
 2. Extract the private Widevine ZIP at the root of a USB stick. It should contain `mgu-repo/beem-net-widevine/catalog.json`.
@@ -59,10 +94,9 @@ rights; provisioning is an administrator action.
 
 Close the browser and restart its backend after changing the configuration.
 No filename, native-library path or launch argument is accepted through the
-website or app IPC. Removing `cdm.json` returns selection to the private USB
-component, if installed, on the next browser start. The Store's engine directory stays unchanged, so
-installing or rolling back the Chromium engine does not overwrite the separate
-module. The module needs its own authorized update process.
+website or app IPC. Removing `cdm.json` returns selection to the bundled or
+separately installed module on the next browser start. Module updates follow
+the runtime or component package that installed it.
 
 On a development laptop, an explicit `MGU_BROWSER_CDM_DIRECTORY` selects the
 already provisioned directory for the emulator and the probes below. Its files

@@ -57,6 +57,18 @@ test('Private USB package selects only an installed version through the Deploy l
         assert.throws(()=>DRM.installedPackage(pkg,uid),/permissions rejected/);
     }finally{f.remove();}
 });
+test('Bundled CDM can be absent but an installed bundle must be a trusted directory',()=>{
+    const f=fixture(),uid=process.getuid(),version=f.root+'/runtime/versions/1.2.7';
+    try{
+        fs.mkdirSync(version,{recursive:true,mode:0o755});
+        const module=version+'/WidevineCdm';
+        assert.equal(DRM.bundledModule(module,uid),null);
+        fs.symlinkSync(f.cdm,module);
+        assert.throws(()=>DRM.bundledModule(module,uid),/permissions rejected/);
+        fs.unlinkSync(module);fs.renameSync(f.cdm,module);
+        assert.deepEqual(DRM.bundledModule(module,uid),{directory:module,version:f.manifest.version});
+    }finally{f.remove();}
+});
 function scope(options){return Object.assign({isSecureContext:true,document:{createElement(){return {canPlayType(){return 'probably';}};}},setTimeout,clearTimeout,navigator:{}},options);}
 test('EME diagnostics distinguish secure context, absence and actual CDM creation; sanitize errors',async()=>{
     let called=false;

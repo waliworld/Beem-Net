@@ -28,6 +28,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+from widevine import read_widevine
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'release'))
@@ -39,7 +40,7 @@ ENGINE = ('v0.10.0/mgu-browser-engine%400.1.0.tgz', '0b6a73c964354214262d01f2d9b
 # there is compared with the repository's and replaced where it differs; the release prints which.
 RUNTIME_OURS = {'runtime/': 'runtime/', 'backend/': 'src/'}
 # Beem-Net's own version line for the app and the runtime (upstream's are 0.x under the same ids)
-VERSION = '1.2.6'
+VERSION = '1.2.7'
 HMI = ['ID7', 'ID8']
 REQUIRES_APP = {'mgu-browser': VERSION, 'mgu-browser-engine': '0.1.0', 'mgu-uplink': '0.7.3', 'mgu-render': '0.6.11', 'mgu-deploy': '0.7.17'}
 
@@ -125,10 +126,18 @@ def entry(component, artifact, base, extra=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--kit', required=True)
-    parser.add_argument('--base', default='https://github.com/waliworld/Beem-Net/releases/download/catalog/')
+    parser.add_argument('--base', help='Base URL for the catalog artifacts')
     parser.add_argument('--cache', default=str(ROOT / 'build' / 'upstream'))
     parser.add_argument('--out', default=str(ROOT / 'dist' / 'release'))
+    parser.add_argument('--widevine-dir', type=Path, help='Bundle a licensed Linux x86-64 WidevineCdm directory with the runtime')
     args = parser.parse_args()
+    widevine_version, widevine_files = None, {}
+    if args.widevine_dir:
+        try:
+            widevine_version, widevine_files = read_widevine(args.widevine_dir)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+    base = args.base if args.base is not None else ('' if widevine_version else 'https://github.com/waliworld/Beem-Net/releases/download/catalog/')
     cache, out = Path(args.cache), Path(args.out)
     cache.mkdir(parents=True, exist_ok=True)
     if out.exists():
@@ -149,6 +158,8 @@ def main():
         made['nativeSources']['audio_bridge.c'] = bridge_record['sourceSha256']
         made['builtNative']['helpers']['audio-bridge'] = bridge_record
         made['beemNet'] = {'upstream': '0.16.1', 'rebuiltHelpers': ['audio-bridge']}
+        if widevine_version:
+            made['beemNet']['widevineVersion'] = widevine_version
         return (json.dumps(made, indent=2) + '\n').encode('utf-8')
 
     changed = {}
@@ -171,6 +182,7 @@ def main():
     changed['backend/server.js'] = (ROOT / 'backend/server.js').read_bytes()
     added_modules = {'backend/' + name: (ROOT / 'src' / name).read_bytes()
                      for name in ('native_movie.js', 'movie_surface.js', 'cluster_video_source.js', 'remove_profile.js', 'remote_language.js')}
+    added_modules.update({'WidevineCdm/' + name: data for name, data in widevine_files.items()})
     runtime_file = out / ('mgu-browser@' + VERSION + '.tgz')
     runtime = repack(fetch(RUNTIME, cache), runtime_file, ours('Beem-Net service', VERSION), changed, added_modules)
     engine = repack(fetch(ENGINE, cache), out / 'mgu-browser-engine@0.1.0.tgz', ours('Beem-Net engine'))
@@ -193,12 +205,12 @@ def main():
     icon = (ROOT / 'apps' / spec['id'] / 'icon.png').read_bytes()
     (out / 'beem_net.png').write_bytes(icon)
     components = [
-        entry({'id': spec['id'], 'kind': 'app', 'version': spec['version'], 'title': 'Beem-Net', 'requires': REQUIRES_APP}, app, args.base,
+        entry({'id': spec['id'], 'kind': 'app', 'version': spec['version'], 'title': 'Beem-Net', 'requires': REQUIRES_APP}, app, base,
               {'description': 'An internet browser for iDrive 7 and iDrive 8: a real Chromium on the head unit, its picture in the app, touch on the page. '
                               'Experimental. On iDrive 8: picture and touch; sound and smooth video are not there yet.',
                'icon': 'beem_net.png', 'iconSha256': sha(icon)}),
-        entry(runtime, runtime_file, args.base, {'description': 'The service behind Beem-Net: it runs the browser engine, out of sight, as its own unprivileged user.'}),
-        entry(engine, out / 'mgu-browser-engine@0.1.0.tgz', args.base, {'description': 'The Chromium engine Beem-Net shows pages with (about 170 MB).'}),
+        entry(runtime, runtime_file, base, {'description': 'The service behind Beem-Net: it runs the browser engine, out of sight, as its own unprivileged user.'}),
+        entry(engine, out / 'mgu-browser-engine@0.1.0.tgz', base, {'description': 'The Chromium engine Beem-Net shows pages with (about 170 MB).'}),
     ]
     (out / 'catalog.json').write_text(json.dumps({'schema': 2, 'components': components}, indent=2) + '\n', encoding='utf-8')
     for c in components:
