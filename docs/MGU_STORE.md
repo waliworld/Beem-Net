@@ -1,20 +1,18 @@
-# Installation through MGU Store
+# Install Beem-Net through MGU Store
 
-Add **`pllanaio/mgu-browser`** as a GitHub source and choose **Releases**.
-Switch existing `branch:main` sources to Releases, refresh and install Browser.
-The `catalog` release supplies schema-2 `catalog.json`, including HTTPS artifact
-URLs, byte sizes and SHA-256 values.
+1. In MGU Store, open **Settings → Sources**. Add `waliworld/Beem-Net` as a GitHub source and choose **Releases**.
+2. Keep the built-in `robertnisipeanu/mgu-store` source enabled. It supplies the deploy tool, renderer, and internet uplink.
+3. Select **Check now** in Settings, then open **Beem-Net** in the Store and choose **Install** or **Update**. Follow any restart prompt.
 
-| Component | Version | Purpose |
-| --- | --- | --- |
-| `mgu_browser` | 0.16.0 | SDK-free OAP frontend and iDrive UI |
-| `mgu-browser` | 0.16.0 | Native backend, IPC and uplink broker |
-| `mgu-browser-engine` | 0.1.0 | Debian Chromium 156.0.8078.79 and private libraries |
+For a Store that accepts an HTTPS catalog source, use the Beem-Net catalog URL under Settings → Sources. Use one Beem-Net source so there is a single update channel. [Beem-Net catalog](https://github.com/waliworld/Beem-Net/releases/download/catalog/catalog.json)
 
-The frontend requires runtime 0.16.0, engine 0.1.0, `mgu-uplink` 0.7.3,
-`mgu-render` 0.6.11 and `mgu-deploy` 0.7.17 or newer. Keep the official Store
-source enabled for the last three. The Store installs dependencies automatically.
-This release targets **ID7 / Linux x86_64**, not ID8 or other architectures.
+The release includes the Beem-Net app, its backend, and the Chromium engine. The first install needs to download about 170 MB for Chromium. MGU Store verifies each package against the catalog. [Release and packages](https://github.com/waliworld/Beem-Net/releases/tag/catalog)
+
+If the Store blocks the install, open the Beem-Net detail page and check the error there. A missing dependency names the tool and the required version. If the Store reports that the app is already installed from another source, record that source name before making changes.
+
+## Upstream installation history
+
+The sections below document earlier upstream MGU Browser releases.
 
 ## Update to 0.16.0: desktop browser functions
 
@@ -258,10 +256,7 @@ release includes `runtime-provenance.json` identifying these inputs.
 
 ## Source channel and licenses
 
-`mgu-repo.json` remains for frontend development on `branch:main`. Its bounded,
-unprivileged `tools/build_store.py` verifies a pinned public MIT app kit and
-uses the Store-supplied donor SDK. This channel does not distribute the large
-engine; use **Releases** for a complete clean install.
+Beem-Net distributes its installable packages through the **Releases** channel. The public MIT app kit builds the frontend and MGU Store supplies the OAP SDK from its local donor package.
 
 Original code is MIT licensed; dependencies keep their licenses. The versioned
 release supplies `corresponding-source-0.10.0.tar` containing matching Debian
