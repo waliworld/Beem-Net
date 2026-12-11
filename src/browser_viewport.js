@@ -67,7 +67,7 @@ module.exports={
         const send=async(method,params)=>{check();const result=await pipe.send(method,params,session,1500);check();return result;};
         const run=async()=>{
             if(reapply){const requested=current(this.viewport);pixelWidth=requested.pixelWidth;pixelHeight=requested.pixelHeight;zoom=requested.zoom;}
-            check();const previous=current(this.viewport),factor=zoom/100;let changedZoom=false,applied=false;
+            check();const previous=current(this.viewport),factor=zoom/100;let changedZoom=false,applied=false,restarting=false;
             const world=async()=>{const cached=this.nativeViewportContext;if(cached&&cached.epoch===epoch&&cached.session===session&&cached.view===view&&cached.frames===(this.inputFrameGeneration||0))return cached.id;const tree=await send('Page.getFrameTree',{});if(!tree.frameTree||!tree.frameTree.frame)throw Error('Browserrahmen fehlt');const created=await send('Page.createIsolatedWorld',{frameId:tree.frameTree.frame.id,worldName:WORLD});this.nativeViewportContext={epoch,session,view,frames:this.inputFrameGeneration||0,id:created.executionContextId};return created.executionContextId;};
             const read=async()=>{const deadline=Date.now()+1500;for(;;){try{const result=await send('Runtime.evaluate',{expression:LAYOUT,contextId:await world(),returnByValue:true});if(result.exceptionDetails||!result.result||!result.result.value)throw Error('Browsergroesse konnte nicht gelesen werden');return result.result.value;}catch(error){check();if(Date.now()>=deadline||!/Cannot find default execution context|Execution context was destroyed|Cannot find context/.test(error.message))throw error;this.nativeViewportContext=null;await pause();}}};
             const ready=async(width,height,level)=>{const deadline=Date.now()+1500;while(Date.now()<deadline){const value=await read();if(Math.abs(value.width-width*100/level)<1.01&&Math.abs(value.height-height*100/level)<1.01&&Math.abs(value.dpr-level/100)<0.000001)return value;await pause();}throw Error('Native Browsergroesse wurde nicht uebernommen');};
@@ -83,11 +83,16 @@ module.exports={
                 if(reapply){
                     // Complete the new view's compositor surface before
                     // rearming its stream, including cold OOPIF hit testing.
-                    // The readback is discarded; projection keeps quality75.
+                    // The readback is discarded; projection uses its own quality.
                     await send('Page.captureScreenshot',{format:'jpeg',quality:10,fromSurface:true,captureBeyondViewport:false});
-                    await send('Page.stopScreencast');
-                    await send('Page.startScreencast',{format:this.performance&&this.performance.codec==='jpeg-native'?'jpeg':'png',quality:62,maxWidth:1280,maxHeight:720,everyNthFrame:1})
-                        .catch(error=>{if(!/Screencast is already active/i.test(error&&error.message))throw error;});
+                    restarting=true;
+                    // A timed-out stop may still have reached Chromium. Always
+                    // ensure the same live page has a stream before leaving.
+                    try{await send('Page.stopScreencast');}catch(error){check();}
+                    const start=()=>send('Page.startScreencast',{format:this.performance&&this.performance.codec==='jpeg-native'?'jpeg':'png',quality:62,maxWidth:1280,maxHeight:720,everyNthFrame:1})
+                        .catch(error=>{check();if(!/Screencast is already active/i.test(error.message))throw error;});
+                    try{await start();}catch(error){await start();}
+                    restarting=false;
                 }
                 if(previous.width!==next.width||previous.height!==next.height||previous.pixelWidth!==pixelWidth||previous.pixelHeight!==pixelHeight||previous.zoom!==zoom)this.inputFrameGeneration=(this.inputFrameGeneration||0)+1;
                 this.viewport=next;this.emit('viewport',Object.assign({},next));return Object.assign({},next);
@@ -95,7 +100,9 @@ module.exports={
                 // A close or renderer detach can cancel the compositor
                 // readback before selection advances to its replacement.
                 // Never roll back or stop the browser for that retired view.
-                if((applied||changedZoom)&&valid()&&this.gate.check().allowed){
+                if(restarting){
+                    if(valid()&&this.gate.check().allowed&&typeof this.stop==='function')this.stop('Browserdarstellung konnte nicht wiederhergestellt werden');
+                }else if((applied||changedZoom)&&valid()&&this.gate.check().allowed){
                     try{if(changedZoom)await nativeZoom(pipe,previous.zoom/100,check);await send('Emulation.setVisibleSize',{width:previous.pixelWidth,height:previous.pixelHeight});await ready(previous.pixelWidth,previous.pixelHeight,previous.zoom);}
                     catch(ignore){if(valid()&&typeof this.stop==='function')this.stop('Browsergroesse konnte nicht wiederhergestellt werden');}
                 }

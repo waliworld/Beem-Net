@@ -30,7 +30,7 @@ mgu.run({async start(ctx){
     let remoteState=null,remoteBusy=false,remoteQR='',remotePoll=0;
     let privacyState=null,privacyBusy=false,logins=[],loginOffset=0,privacyConfirmation=null,vaultSetup='',storageIssue='';
     const videoActions=['back','toggle','forward','mute','exit'];
-    const browser=new Browser({gate});
+    const browser=new Browser({gate,frameInFlight:nativeBridge.frameInFlight});
     const locale=new BrowserLocale(ctx.app,language=>{if(serviceReady&&gate.check().allowed)safe(()=>browser.setLocale(language));});
     const ascii=s=>locale.text(s);
     const makeCanvas=ctx.canvas.bind(ctx);
@@ -490,6 +490,7 @@ mgu.run({async start(ctx){
     }
     function pin(item){
         const r=store.toggleQuick(item.url,item.title);
+        if(r==='failed')return; // Store's error callback already showed the failure.
         note(r==='pinned'?'Im Schnellzugriff':r==='removed'?'Aus dem Schnellzugriff entfernt':r==='full'?'Schnellzugriff ist voll (6). Erst eine Seite loesen.':'Diese Seite kann nicht angeheftet werden');
     }
     function rowsForList(){

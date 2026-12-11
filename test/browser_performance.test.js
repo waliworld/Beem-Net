@@ -53,6 +53,24 @@ test('Renderer upload covers the union of all versions since the last upload, el
     assert.equal(typeof markDirty,'function');
 });
 
+test('A partial frame preserves bytes queued for the renderer and reuses the surface after release',()=>{
+    const BrowserClient=require('../src/browser_client');
+    const client=Object.create(BrowserClient.prototype);EE.call(client);
+    let queued;
+    Object.assign(client,{gate:{check:()=>({allowed:true})},generation:1,frameInFlight:rgba=>rgba===queued});
+    const w=16,h=16,frame={width:w,height:h};
+    const deliver=(y,rows,value)=>client.frame(Buffer.concat([FrameDelta.header(1,frame,{y,rows}),Buffer.alloc(w*rows*4,value)]));
+    deliver(0,h,1);queued=client.surface.rgba;
+    deliver(3,1,2);
+    assert.equal(queued[3*w*4],1);
+    assert.equal(client.surface.rgba[3*w*4],2);
+    const current=client.surface.rgba;
+    queued=null;
+    deliver(4,1,3);
+    assert.equal(client.surface.rgba,current);
+    assert.equal(current[4*w*4],3);
+});
+
 test('CDP pipe parses messages split across many chunks and several messages per chunk',()=>{
     const input=new PassThrough(),output=new PassThrough(),pipe=new CdpPipe(input,output),events=[];
     pipe.on('event',e=>events.push(e));

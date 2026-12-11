@@ -22,6 +22,9 @@ function ints(values){const b=Buffer.alloc(values.length*4);values.forEach((v,i)
 // version this renderer connection already has, or the full image when the
 // record does not reach back far enough.
 const DIRTY_LOG=24;
+const uploads=new WeakMap();
+function frameInFlight(data){return uploads.has(data);}
+function rendererBusy(client){return client.native&&client.sock&&client.sock.bufferSize>0;}
 function markDirty(id,dirty){
     const rec=require('./kit/record'),im=rec.imageById.get(id);if(!im)return;
     const log=im.dirtyLog||(im.dirtyLog=[]);
@@ -55,14 +58,31 @@ function install(){
         if(!rect)rect={y:0,rows:im.h};
         // X_PIXELS: id, one rect (x, y, w, h), then that rect's rows. Header and
         // pixels are written separately so the band is not copied again.
-        const stride=im.w*4,pixels=Buffer.from(im.data.buffer,im.data.byteOffset+rect.y*stride,rect.rows*stride);
+        const data=im.data,stride=im.w*4,pixels=Buffer.from(data.buffer,data.byteOffset+rect.y*stride,rect.rows*stride);
         const head=Buffer.alloc(8);head.writeUInt32LE(0x4d520004);head.writeUInt32LE(24+pixels.length,4);
-        this._write(Buffer.concat([head,ints([id,1,0,rect.y,im.w,rect.rows])]));this._write(pixels);
+        this._write(Buffer.concat([head,ints([id,1,0,rect.y,im.w,rect.rows])]));
+        if(this.sock&&this.connected){
+            // Keep the frame immutable until the socket releases its view.
+            // BrowserClient copies only when a delta would modify these bytes.
+            uploads.set(data,(uploads.get(data)||0)+1);
+            this.sock.write(pixels,()=>{
+                const remaining=uploads.get(data)-1;
+                if(remaining)uploads.set(data,remaining);else uploads.delete(data);
+            });
+        }else this._write(pixels);
         this.sent.image.set(id,im.ver);
     };
     RenderClient.prototype.frame=function(r){
         if(!this.native)return oldFrame.call(this,r);
+        if(rendererBusy(this))return false;
         return oldFrame.call(this,Object.assign({},r,{words:()=>convert(r.words())}));
+    };
+    const oldSend=Display.prototype._send;
+    Display.prototype._send=function(name,out,softImage,force){
+        // Leave the previous recorded frame unchanged so the next draw can
+        // retry with the latest image and all intervening dirty rows.
+        if(this.gpu&&rendererBusy(this.gpu))return;
+        return oldSend.call(this,name,out,softImage,force);
     };
     const oldCcu=Display.prototype._ccu;
     Display.prototype._ccu=function(v){
@@ -72,4 +92,4 @@ function install(){
         return oldCcu.call(this,v);
     };
 }
-module.exports={install,convert,markDirty,dirtySince,setControllerHandler:fn=>{controllerHandler=fn;}};
+module.exports={install,convert,markDirty,dirtySince,frameInFlight,setControllerHandler:fn=>{controllerHandler=fn;}};

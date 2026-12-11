@@ -9,6 +9,51 @@ const assert = require('assert'), fs = require('fs'), os = require('os'), path =
 const keep = path.resolve(process.argv[2] || '');
 const stage = path.join(keep, 'dist', 'mgu_browser');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function checkSlowRenderer() {
+    const js = path.join(stage, 'source', 'javascript');
+    const { RenderClient } = require(path.join(js, 'kit', 'renderd'));
+    const { Recorder, setImage } = require(path.join(js, 'kit', 'record'));
+    const bridge = require(path.join(js, 'native_image_bridge'));
+    const BrowserClient = require(path.join(js, 'browser_client'));
+    const EventEmitter = require('events');
+    const renderer = new RenderClient();
+    const writes = [];
+    const socket = {
+        bufferSize: 0,
+        write(bytes, complete) { this.bufferSize += bytes.length; writes.push({ bytes, complete }); return false; },
+    };
+    Object.assign(renderer, { sock: socket, connected: true, ready: true, native: true, placement: {} });
+    const client = Object.create(BrowserClient.prototype);
+    EventEmitter.call(client);
+    Object.assign(client, { generation: 1, gate: { check: () => ({ allowed: true }) }, frameInFlight: bridge.frameInFlight });
+    client.on('frame', f => {
+        setImage(700, f.width, f.height, f.rgba);
+        bridge.markDirty(700, f.dirty);
+    });
+    function deliver(y, rows, fill) {
+        const header = Buffer.alloc(20);
+        [1, 32, 16, y, rows].forEach((value, index) => header.writeUInt32LE(value, index * 4));
+        client.frame(Buffer.concat([header, Buffer.alloc(32 * rows * 4, fill)]));
+        const frame = new Recorder(32, 16);
+        frame.image(700, 0, 0, 32, 16);
+        renderer.frame(frame);
+    }
+    deliver(0, 16, 10);
+    const original = client.surface.rgba;
+    const firstUpload = writes.find(write => write.complete);
+    const initialWrites = writes.length;
+    deliver(5, 1, 20);
+    assert.equal(firstUpload.bytes[5 * 32 * 4], 10, 'the queued frame retains its original pixels');
+    assert.equal(writes.length, initialWrites, 'an already congested renderer gets no additional frame');
+    socket.bufferSize = 0;
+    firstUpload.complete();
+    assert.equal(bridge.frameInFlight(original), false);
+    deliver(5, 1, 30);
+    const latestUpload = writes.slice(initialWrites).find(write => write.complete);
+    assert.equal(latestUpload.bytes.length, 32 * 4, 'the renderer can resume with the dirty band');
+    assert.equal(latestUpload.bytes[0], 30, 'the next upload contains the latest pixels');
+    latestUpload.complete();
+}
 (async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beemnet-'));
     process.env.MGU_RENDERD_FILE = path.join(dir, 'stream.bin');
@@ -43,6 +88,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         console.log('ok   ' + (id7 ? 'iDrive 7' : 'iDrive 8') + ' placement ' + JSON.stringify({ x: pl.x, y: pl.y, w: pl.w, h: pl.h, scale: pl.scale, ox: pl.ox, oy: pl.oy, extra: pl.extra }));
     }
     assert.deepStrictEqual(errors, [], 'no error logged');
+    checkSlowRenderer();
+    console.log('ok   a slow renderer retains queued pixels and resumes with the latest update');
     console.log('ok   the app starts and draws without its backend, nothing logged as an error');
     process.exit(0);
 })().catch((e) => { console.error(e && e.stack || e); process.exit(1); });

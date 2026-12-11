@@ -2,7 +2,7 @@
 const net=require('net'),EventEmitter=require('events'),Channel=require('./ipc_protocol');
 class BrowserClient extends EventEmitter {
     constructor(options){
-        super();this.gate=options.gate;this.channel=null;this.child=null;this.pending=new Map();this.next=0;this.generation=1;this.lastAllowed=false;
+        super();this.gate=options.gate;this.frameInFlight=options.frameInFlight;this.channel=null;this.child=null;this.pending=new Map();this.next=0;this.generation=1;this.lastAllowed=false;
         this.socketPath=options.socketPath||(process.env.MGU_EMULATOR_MODE==='1'&&process.env.MGU_BROWSER_SOCKET)||'/var/opt/mgu-browser/data/backend.sock';
         this.connect();this.timer=setInterval(()=>this.state(),300);
         this.gate.onBlock=reason=>{this.cancelController();this.generation++;this.child=null;this.emit('blocked',reason);this.state();};
@@ -52,7 +52,10 @@ class BrowserClient extends EventEmitter {
         const s=this.surface,full=y===0&&rows===h;
         if(full){this.surface={width:w,height:h,generation:this.generation,rgba:b.slice(20)};}
         else if(!s||s.width!==w||s.height!==h||s.generation!==this.generation){this.keyframe();return;}
-        else b.copy(s.rgba,y*w*4,20);
+        else{
+            if(this.frameInFlight&&this.frameInFlight(s.rgba))s.rgba=Buffer.from(s.rgba);
+            b.copy(s.rgba,y*w*4,20);
+        }
         this.emit('frame',{width:w,height:h,rgba:this.surface.rgba,dirty:{y,rows}});
     }
     keyframe(){

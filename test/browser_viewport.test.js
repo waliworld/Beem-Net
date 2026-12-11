@@ -72,6 +72,31 @@ test('An old in-flight bootstrap cannot resize or focus the newly selected page'
     f.browser.scheduleReapply();for(let i=0;i<30&&!release;i++)await new Promise(resolve=>setTimeout(resolve,5));assert(release);f.browser.session='next';f.browser.pageGeneration++;const boundary=f.calls.length;f.browser.scheduleReapply();release();
     for(let i=0;i<50&&f.browser.nativeViewportReapply;i++)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(f.browser.nativeViewportReapply,null);assert(f.calls.slice(boundary).every(c=>!c.session||c.session==='next'));assert.equal(f.calls.filter(c=>c.method==='Page.startScreencast').length,1);
 });
+test('An ambiguous stop and a failed first start still leave the page streaming',async()=>{
+    const f=fixture(),send=f.browser.pipe.send;let streaming=true,starts=0;
+    f.browser.pipe.send=async(...args)=>{
+        if(args[0]==='Page.stopScreencast'){streaming=false;throw Error('Page.stopScreencast: Zeitlimit');}
+        if(args[0]==='Page.startScreencast'){
+            if(++starts===1)throw Error('Page.startScreencast: Zeitlimit');
+            streaming=true;
+        }
+        return send(...args);
+    };
+    await f.browser.resize(null,null,null,true);
+    assert.equal(starts,2);
+    assert.equal(streaming,true);
+    assert.equal(f.browser.stopped,undefined);
+});
+test('An unrecoverable screencast restart reports the loss of the live view',async()=>{
+    const f=fixture(),send=f.browser.pipe.send;let starts=0;
+    f.browser.pipe.send=async(...args)=>{
+        if(args[0]==='Page.startScreencast'){starts++;throw Error('Page.startScreencast: Zeitlimit');}
+        return send(...args);
+    };
+    await assert.rejects(f.browser.resize(null,null,null,true),/Zeitlimit/);
+    assert.equal(starts,2);
+    assert.match(f.browser.stopped,/Browserdarstellung/);
+});
 test('A close or detach during compositor readback cannot roll back the retired view or stop its engine',async()=>{
     for(const retire of [tab=>{tab.detachedSession=tab.session;},(tab,browser)=>{browser.tabs=[];}]){
         const f=fixture(),tab={id:'last',session:'main'};f.browser.tabs=[tab];

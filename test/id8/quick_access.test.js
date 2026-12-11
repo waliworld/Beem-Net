@@ -13,6 +13,19 @@ test('six at most: a seventh is refused and nothing changes',()=>{
     for(let i=0;i<QUICK_MAX;i++)assert.strictEqual(s.toggleQuick('https://example.org/'+i,'Page '+i),'pinned');
     assert.strictEqual(s.toggleQuick('https://example.org/more','More'),'full');assert.strictEqual(s.data.quick.length,QUICK_MAX);assert.ok(!s.pinned('https://example.org/more'));
 });
+test('A failed save leaves the visible and saved pins intact',()=>{
+    const d=dir(),s=new BrowserState(d),first='https://example.org/first',second='https://example.org/second';
+    try{
+        assert.equal(s.toggleQuick(first,'First'),'pinned');
+        fs.mkdirSync(path.join(d,'browser-state.json.partial'));
+        assert.equal(s.toggleQuick(second,'Second'),'failed');
+        assert.equal(s.toggleQuick(first,'First'),'failed');
+        assert.deepStrictEqual(s.data.quick,[{url:first,title:'First'}]);
+        assert.deepStrictEqual(new BrowserState(d).data.quick,s.data.quick);
+        fs.rmdirSync(path.join(d,'browser-state.json.partial'));
+        assert.equal(s.toggleQuick(first,'First'),'removed');
+    }finally{fs.rmSync(d,{recursive:true,force:true});}
+});
 test('an address the browser does not open is not pinned, and a damaged file is read safely',()=>{
     const d=dir(),s=new BrowserState(d);
     assert.strictEqual(s.toggleQuick('javascript:alert(1)','x'),'');assert.strictEqual(s.toggleQuick('file:///etc/passwd','x'),'');assert.deepStrictEqual(s.data.quick,[]);

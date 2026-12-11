@@ -18,7 +18,23 @@ class BrowserState{
         if(typeof this.data.blockAds!=='boolean')this.data.blockAds=false;
         if(typeof this.data.sharp!=='boolean')this.data.sharp=false;   // (the page's picture: 1280 px wide, or 960 - fewer to draw)
     }
-    save(){try{let encoded=JSON.stringify(this.data);while(Buffer.byteLength(encoded)>MAX_STATE&&(this.data.history.length||this.data.bookmarks.length)){if(this.data.history.length)this.data.history.pop();else this.data.bookmarks.pop();encoded=JSON.stringify(this.data);}if(Buffer.byteLength(encoded)>MAX_STATE)throw new Error('State limit');fs.writeFileSync(this.file+'.partial',encoded,{mode:0o600});fs.renameSync(this.file+'.partial',this.file);this.error='';return true;}catch(e){this.error='Browser-Einstellungen konnten nicht gespeichert werden';if(this.onError)this.onError(this.error);return false;}}
+    save(state=this.data){
+        try{
+            let encoded=JSON.stringify(state);
+            if(Buffer.byteLength(encoded)>MAX_STATE){
+                state=Object.assign({},state,{history:state.history.slice(),bookmarks:state.bookmarks.slice()});
+                while(Buffer.byteLength(encoded)>MAX_STATE&&(state.history.length||state.bookmarks.length)){
+                    if(state.history.length)state.history.pop();else state.bookmarks.pop();
+                    encoded=JSON.stringify(state);
+                }
+                if(Buffer.byteLength(encoded)>MAX_STATE)throw new Error('State limit');
+            }
+            fs.writeFileSync(this.file+'.partial',encoded,{mode:0o600});
+            fs.renameSync(this.file+'.partial',this.file);
+            if(state!==this.data)Object.assign(this.data,state);
+            this.error='';return true;
+        }catch(e){this.error='Browser-Einstellungen konnten nicht gespeichert werden';if(this.onError)this.onError(this.error);return false;}
+    }
     set(key,value){if(['homepage','autoHide','zoom','historyEnabled','blockAds','sharp'].indexOf(key)<0)return;if((key==='blockAds'||key==='sharp')&&typeof value!=='boolean')return;if(key==='homepage'&&value&&!Policy.allowed(value))return;if(key==='zoom'&&ZOOMS.indexOf(value)<0)return;this.data[key]=value;this.save();}
     clearHistory(){this.data.history=[];this.save();}
     visit(url,title,count){
@@ -37,12 +53,14 @@ class BrowserState{
         this.data.bookmarks=this.data.bookmarks.slice(0,80);this.save();
     }
     pinned(url){return this.data.quick.some(i=>i.url===url);}
-    // Pins a page to Quick access or takes it off: 'pinned', 'removed', or 'full' (six are pinned: nothing changed).
+    // Pin and unpin only take effect when the updated list can be saved.
     toggleQuick(url,title){
         if(!Policy.allowed(url))return '';
-        if(this.pinned(url)){this.data.quick=this.data.quick.filter(i=>i.url!==url);this.save();return 'removed';}
-        if(this.data.quick.length>=QUICK_MAX)return 'full';
-        this.data.quick.push({url,title:Metadata.title(title||url)});this.save();return 'pinned';
+        const previous=this.data.quick,removing=this.pinned(url);
+        if(!removing&&previous.length>=QUICK_MAX)return 'full';
+        const quick=removing?previous.filter(i=>i.url!==url):previous.concat({url,title:Metadata.title(title||url)});
+        if(!this.save(Object.assign({},this.data,{quick})))return 'failed';
+        return removing?'removed':'pinned';
     }
     frequent(){return this.data.history.slice().sort((a,b)=>b.count-a.count||b.at-a.at).slice(0,9);}
 }
