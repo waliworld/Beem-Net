@@ -9,6 +9,7 @@ on:
     paths:
       - 'apps/**'
       - 'src/**'
+      - 'backend/**'
       - 'runtime/**'
       - 'native/audio_bridge.c'
       - 'release/native_build.py'
@@ -74,11 +75,25 @@ jobs:
         run: |
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
-          notes="This update uses audio samples to detect when the browser needs the speaker route and retries transient setup failures. The browser picture is Park-only by default. Passenger video is optional under Media & Streaming. To install Beem-Net, add waliworld/Beem-Net to the MGU Store and choose Releases."
-          if gh release view catalog >/dev/null 2>&1; then
-            gh release edit catalog --title "$title" --notes "$notes" --latest
-          else
-            gh release create catalog --target "$GITHUB_SHA" --title "$title" --notes "$notes" --latest
+          cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - Page loading skips repeated browser setup, and screen updates do less work when only part of a page changes.
+          - iDrive 7 audio uses PCM activity to start and retry the speaker route. Center-screen passenger video is optional under Media & Streaming.
+          - The iDrive 7 cluster preview switches between Waze and unprotected fullscreen YouTube video in Park. It requires the Faster-ida Maps on Cluster service with source handoff support.
+          - Native MP4 playback is a preview and requires head-unit-compatible FFmpeg and FFprobe supplied separately. The PIN simulator is a desktop tool.
+
+          To install, add `waliworld/Beem-Net` in MGU Store, choose **Releases**, and install or update **Beem-Net**.
+          NOTES
+          if ! gh release view catalog >/dev/null 2>&1; then
+            gh release create catalog --target "$GITHUB_SHA" --title "$title" --notes-file "$RUNNER_TEMP/beem-release-notes.md" --latest
           fi
-          gh release upload catalog dist/release/* --clobber
-          ls -l dist/release
+          for asset in dist/release/*.tgz dist/release/beem_net.png; do
+            name="${asset##*/}"
+            checksum=$(sha256sum "$asset")
+            remote=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/catalog" \
+              --jq ".assets[] | select(.name == \"$name\") | .digest")
+            if [ "$remote" != "sha256:${checksum%% *}" ]; then
+              gh release upload catalog "$asset" --clobber
+            fi
+          done
+          gh release upload catalog dist/release/catalog.json --clobber
+          gh release edit catalog --title "$title" --notes-file "$RUNNER_TEMP/beem-release-notes.md" --latest
