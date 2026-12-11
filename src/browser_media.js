@@ -171,7 +171,7 @@ module.exports={
         // The foreground snapshot already includes its HTML media. Only query
         // other tabs here; avoid a second full DOM scan and CDP roundtrip for
         // the visible player on every activity poll.
-        const tabs=(this.tabs||[]).filter(tab=>tab.session!==context.session).slice(0,7),cache=this.tabMediaActivity||(this.tabMediaActivity=new Map()),pipe=this.pipe;
+        const tabs=(this.tabs||[]).filter(tab=>tab.session&&tab.session!==context.session).slice(0,7),cache=this.tabMediaActivity||(this.tabMediaActivity=new Map()),pipe=this.pipe;
         let unknown=false;
         await Promise.all(tabs.map(async tab=>{
             try{const r=await pipe.send('Runtime.evaluate',{expression:activityScript,returnByValue:true},tab.session,1500);

@@ -21,7 +21,7 @@ module.exports={
     },
     async setContentBlocking(enabled){
         this.contentBlocking=enabled!==false;
-        if(this.pipe)for(const tab of this.tabs)await this.pipe.send('Network.setBlockedURLs',{urls:this.contentBlocking?BLOCK_PATTERNS:[]},tab.session).catch(()=>{});
+        if(this.pipe)for(const tab of this.tabs)if(tab.session)await this.pipe.send('Network.setBlockedURLs',{urls:this.contentBlocking?BLOCK_PATTERNS:[]},tab.session).catch(()=>{});
         return {enabled:this.contentBlocking};
     },
     // Thaw any legacy frozen target; new tab switches never force a freeze.

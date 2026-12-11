@@ -62,7 +62,7 @@ module.exports={
             if(!budget.valid())throw Error('Embedded media deadline');return reply;
         }};
         const pipe=this.pipe,cache=this.mediaFrameCache||(this.mediaFrameCache=new Map()),frames=[];
-        for(const tab of this.tabs||[])for(const frame of this.relatedFrames(tab.session))if(this.mediaFrameValid(frame))frames.push(frame);
+        for(const tab of this.tabs||[])if(tab.session)for(const frame of this.relatedFrames(tab.session))if(this.mediaFrameValid(frame))frames.push(frame);
         for(const [key,record] of cache)if(!this.mediaFrameValid(record.frame))cache.delete(key);
         if(!frames.length){this.clearFrameMedia(context.session);return result;}
         const fullscreenId=state.fullscreen&&state.fullscreenFrame?await this.fullscreenMediaFrameId(budget,state):null;

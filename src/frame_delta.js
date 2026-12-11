@@ -9,6 +9,7 @@ class FrameDelta {
     reset(){this.sent=null;}
     // Returns null when nothing changed, otherwise {y, rows, full}.
     diff(frame){
+        if(frame===this.sent)return null;
         const prev=this.sent,width=frame.width,height=frame.height,stride=width*4,a=frame.rgba;
         if(!prev||prev.width!==width||prev.height!==height)return {y:0,rows:height,full:true};
         const b=prev.rgba;

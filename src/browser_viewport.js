@@ -9,18 +9,25 @@ function current(view){const v=view||{width:960,height:540};return {width:v.widt
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,15));
 function liveSession(browser,session){return !browser.tabs||browser.tabs.some(tab=>tab.session===session&&tab.detachedSession!==session);}
 function contextCurrent(browser,context){return !!(context&&browser.pipe===context.pipe&&!context.pipe.closed&&browser.epoch===context.epoch&&browser.session===context.session&&browser.target===context.target&&browser.pageGeneration===context.view&&liveSession(browser,context.session)&&browser.gate.check().allowed);}
+function alreadyApplied(browser,context){const applied=browser.nativeViewportApplied;return applied&&applied.epoch===context.epoch&&applied.session===context.session&&applied.view===context.view;}
 function armReapply(browser,state){
     if(browser.nativeViewportReapply!==state||state.timer||state.work||!state.pending)return;
     state.timer=setTimeout(()=>{
         state.timer=null;const context=state.pending;state.pending=null;
         if(browser.nativeViewportReapply!==state)return;
-        if(!contextCurrent(browser,context)){browser.nativeViewportReapply=null;return;}
+        if(!contextCurrent(browser,context)||alreadyApplied(browser,context)){browser.nativeViewportReapply=null;return;}
         state.work=true;
         // Resolve dimensions inside the input queue, after any explicit user
         // zoom/resize already queued ahead of this automatic reapplication.
         const work=module.exports.resize.call(browser,null,null,null,true);
         const finish=()=>{state.work=false;if(browser.nativeViewportReapply!==state)return;if(state.pending)armReapply(browser,state);else browser.nativeViewportReapply=null;};
-        work.then(finish,error=>{if(contextCurrent(browser,context))browser.emit('diagnostic','Browserdarstellung nach Navigation noch nicht bereit');finish();});
+        work.then(()=>{
+            if(browser.nativeViewportReapply===state&&contextCurrent(browser,context)){
+                browser.nativeViewportApplied={epoch:context.epoch,session:context.session,view:context.view};
+                if(state.pending&&alreadyApplied(browser,state.pending))state.pending=null;
+            }
+            finish();
+        },error=>{if(contextCurrent(browser,context))browser.emit('diagnostic','Browserdarstellung nach Navigation noch nicht bereit');finish();});
     },16);
 }
 async function nativeZoom(pipe,factor,check){
@@ -44,11 +51,12 @@ module.exports={
     scheduleReapply(){
         if(!this.pipe||!this.session||!this.gate.check().allowed)return;
         const context={pipe:this.pipe,epoch:this.epoch,session:this.session,target:this.target,view:this.pageGeneration};
+        if(alreadyApplied(this,context))return;
         const state=this.nativeViewportReapply||(this.nativeViewportReapply={timer:null,work:false,pending:null});
         state.pending=context;
         if(state.timer){clearTimeout(state.timer);state.timer=null;}armReapply(this,state);
     },
-    cancelReapply(){const state=this.nativeViewportReapply;if(!state)return;clearTimeout(state.timer);state.timer=null;state.pending=null;this.nativeViewportReapply=null;},
+    cancelReapply(){this.nativeViewportApplied=null;const state=this.nativeViewportReapply;if(!state)return;clearTimeout(state.timer);state.timer=null;state.pending=null;this.nativeViewportReapply=null;},
     inputParams(view,method,params){
         if(!params||method!=='Input.dispatchMouseEvent'||params.type!=='mouseWheel')return params;
         const scale=(view&&view.zoom||100)/100;if(scale===1)return params;
@@ -84,7 +92,7 @@ module.exports={
                     // Complete the new view's compositor surface before
                     // rearming its stream, including cold OOPIF hit testing.
                     // The readback is discarded; projection uses its own quality.
-                    await send('Page.captureScreenshot',{format:'jpeg',quality:10,fromSurface:true,captureBeyondViewport:false});
+                    await send('Page.captureScreenshot',{format:'jpeg',quality:10,fromSurface:true,captureBeyondViewport:false,optimizeForSpeed:true});
                     restarting=true;
                     // A timed-out stop may still have reached Chromium. Always
                     // ensure the same live page has a stream before leaving.

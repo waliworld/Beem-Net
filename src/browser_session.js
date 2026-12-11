@@ -15,11 +15,11 @@ class BrowserSession extends EventEmitter {
         super();this.options=options;this.gate=options.gate;this.child=null;this.pipe=null;
         this.audio=Audio.output(Object.assign({},process.env,options.env||{}));this.webAudioContexts=new Map();this.drm=DRM.status();
         this.vehicleAudio=options.vehicleAudio?new VehicleAudioBridge(options.vehicleAudio):null;
-        this.session=null;this.epoch=0;this.lastFrame=0;this.lastDecodeStart=0;this.decoding=false;this.profile=null;
+        this.session=null;this.epoch=0;this.lastFrame=0;this.lastScreencast=null;this.lastDecodeStart=0;this.decoding=false;this.profile=null;
         // 30 fps ceiling. The frontend only receives changed rows, so this costs
         // little on static pages and keeps scrolling and video fluid.
         this.frameInterval=options.frameInterval||33;
-        this.performance={codec:JPEG?'jpeg-native':'png-js',frames:0,dropped:0,decodeMs:0,encodedBytes:0};
+        this.performance={codec:JPEG?'jpeg-native':'png-js',frames:0,dropped:0,reused:0,decodeMs:0,encodedBytes:0};
         this.closing=Promise.resolve();
         this.viewport=options.viewport||{width:960,height:540};
         this.locale=options.locale||'en-GB';
@@ -87,8 +87,9 @@ class BrowserSession extends EventEmitter {
             await pipe.send('Target.setDiscoverTargets',{discover:true});
             if(epoch!==this.epoch)throw new Error('Browserstart abgebrochen');
             const store=this.options.profileStore,saved=launchOptions&&launchOptions.restore===true&&store&&typeof store.loadTabs==='function'?await store.loadTabs():null;
-            if(saved&&saved.tabs.length){const restored=[];for(const address of saved.tabs){const opened=await this._newTab('');restored.push(opened);const tab=this.tabs.find(t=>t.id===opened.id);if(address){try{await this.navigate(address);}catch(e){if(this.pipe!==pipe||this.epoch!==epoch)throw e;tab.loading=false;this.emit('diagnostic','Gespeicherter Tab konnte nicht geladen werden');}tab.requestedURL=address;}}await this._selectTab(restored[Math.min(saved.active,restored.length-1)].id);}
+            if(saved&&saved.tabs.length)await this.restoreSavedTabs(saved);
             else await this._newTab(url||'');
+            this.requireAllowed();if(this.pipe!==pipe||this.epoch!==epoch)throw new Error('Browserstart abgebrochen');
             this.restoringTabs=false;this.checkpointTabs();
             this.emit('started');this.scheduleCookieCheckpoint();
         } catch(e) {this.stop('Browserstart fehlgeschlagen');this.restoringTabs=false;throw e;}
@@ -109,7 +110,7 @@ class BrowserSession extends EventEmitter {
         if(this.permissionEvent(event))return;
         if(this.fileEvent(event))return;
         if(/^Target\.(targetCreated|targetInfoChanged|targetDestroyed|detachedFromTarget)$/.test(event.method)){this.targetEvent(event);return;}
-        const tab=this.tabs.find(t=>t.session===event.sessionId);
+        const tab=event.sessionId&&this.tabs.find(t=>t.session===event.sessionId);
         if(!tab){
             const owner=this.frameOwner&&this.frameOwner(event.sessionId);
             if(owner&&owner.mainSession!==event.sessionId){
@@ -129,7 +130,7 @@ class BrowserSession extends EventEmitter {
         if(event.method==='Page.navigatedWithinDocument'&&event.params.frameId===tab.mainFrame){tab.url=URLPolicy.allowed(event.params.url)?event.params.url:'';this.emitTabs();}
         if(event.method==='Page.frameStartedLoading'&&event.params.frameId===tab.mainFrame){tab.loading=true;this.emitTabs();}
         if(event.method==='Page.loadEventFired'){tab.loading=false;this.updateTab(tab);}
-        if(active&&(event.method==='Page.frameNavigated'&&!event.params.frame.parentId||event.method==='Page.loadEventFired'))require('./browser_viewport').scheduleReapply.call(this,event.method==='Page.loadEventFired');
+        if(active&&(event.method==='Page.frameNavigated'&&!event.params.frame.parentId||event.method==='Page.loadEventFired'))require('./browser_viewport').scheduleReapply.call(this);
         if(!active&&event.method!=='Fetch.requestPaused')return;
         if(event.method==='Page.frameStartedLoading'&&event.params.frameId===this.mainFrame)this.emit('loading',true);
         if(event.method==='Page.loadEventFired'||(event.method==='Page.frameStoppedLoading'&&event.params.frameId===this.mainFrame)){this.emit('loading',false);this.scheduleNavigation();}
@@ -170,11 +171,22 @@ class BrowserSession extends EventEmitter {
         if(p.epoch!==this.epoch||p.view!==this.pageGeneration||!this.gate.check().allowed)return;
         this.decoding=true;this.lastDecodeStart=monotonic();
         const epoch=p.epoch,view=p.view,started=this.lastDecodeStart;
-        Promise.resolve().then(()=>{const encoded=Buffer.from(p.params.data,'base64');this.performance.encodedBytes+=encoded.length;
-            // The phone remote control shows this exact picture; no second encode.
-            if(this.listenerCount('screencastJpeg'))this.emit('screencastJpeg',{data:encoded,type:JPEG?'image/jpeg':'image/png'});return JPEG?JPEG.decode(encoded):PNG.decode(encoded);}).then(frame=>{
-            this.performance.frames++;this.performance.decodeMs+=monotonic()-started;
-            if(this.performance.frames===1||this.performance.frames%60===0)this.emit('performance',this.performance);
+        Promise.resolve().then(()=>{
+            const previous=this.lastScreencast;
+            if(previous&&previous.epoch===epoch&&previous.view===view&&previous.data===p.params.data){
+                this.performance.reused++;
+                return previous.frame;
+            }
+            const encoded=Buffer.from(p.params.data,'base64');this.performance.encodedBytes+=encoded.length;
+            // The phone remote control uses this same encoded picture.
+            if(this.listenerCount('screencastJpeg'))this.emit('screencastJpeg',{data:encoded,type:JPEG?'image/jpeg':'image/png'});
+            return Promise.resolve(JPEG?JPEG.decode(encoded):PNG.decode(encoded)).then(frame=>{
+                this.performance.frames++;this.performance.decodeMs+=monotonic()-started;
+                if(this.performance.frames===1||this.performance.frames%60===0)this.emit('performance',this.performance);
+                if(epoch===this.epoch&&view===this.pageGeneration)this.lastScreencast={epoch,view,data:p.params.data,frame};
+                return frame;
+            });
+        }).then(frame=>{
             if(epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed){this.lastFrame=monotonic();this.emit('frame',frame);}
         }).catch(e=>{if(epoch===this.epoch)this.emit('fault',e);}).then(()=>{this.decoding=false;this.pumpFrames();});
     }
@@ -304,6 +316,7 @@ class BrowserSession extends EventEmitter {
         this.lastMedia=null;this.emit('media',{fullscreen:false,playing:false,audible:false,webAudioRunning:0});
         clearTimeout(this.navigationTimer);clearTimeout(this.inputTimer);clearTimeout(this.cookieTimer);this.cookieTimer=null;this.lastInput=null;
         clearTimeout(this.frameTimer);this.frameTimer=null;if(this.pendingFrame){this.pendingFrame.ack();this.pendingFrame=null;}
+        this.lastScreencast=null;
         const child=this.child,pipe=this.pipe,profile=this.profile;this.child=null;this.pipe=null;this.session=null;this.profile=null;this.epoch++;
         if(child) {
             // Clear the page immediately and ask Chromium to close normally.

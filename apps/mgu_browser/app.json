@@ -2,7 +2,7 @@
   "id": "mgu_browser",
   "title": "Beem-Net",
   "description": "Browser mit Startseite, Verlauf, Lesezeichen und iDrive-Steuerung",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "vendor": "custom",
   "loggingId": "OA9B",
   "maxDiskUsage": 268435456,

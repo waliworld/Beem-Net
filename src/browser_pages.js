@@ -34,7 +34,7 @@ module.exports={
                 await this._retireTab(tab);
             }).catch(e=>{if(this.pipe===pipe&&this.epoch===epoch)this.emit('fault',e);});
         }else if(event.method==='Target.detachedFromTarget'){
-            const params=event.params||{},tab=this.tabs.find(item=>item.session===params.sessionId&&(!params.targetId||item.target===params.targetId));
+            const params=event.params||{},tab=params.sessionId&&this.tabs.find(item=>item.session===params.sessionId&&(!params.targetId||item.target===params.targetId));
             if(!tab||tab.detachedSession===params.sessionId)return;
             const pipe=this.pipe,epoch=this.epoch,session=tab.session;tab.detachedSession=session;
             if(pipe.cancelSession)pipe.cancelSession(session);
@@ -58,7 +58,7 @@ module.exports={
     },
     async _retireTab(tab){
         if(this.tabs.indexOf(tab)<0)return;
-        this._clearTabSession(tab,tab.session,true);
+        if(tab.session)this._clearTabSession(tab,tab.session,true);
         const index=this.tabs.indexOf(tab),active=this.activeTab===tab.id;this.tabs=this.tabs.filter(item=>item!==tab);
         if(active){
             const opener=this.tabs.find(item=>item.target===tab.openerTarget),next=opener||this.tabs[Math.min(index,this.tabs.length-1)];
@@ -111,7 +111,7 @@ module.exports={
     },
     async setLocale(locale){
         this.requireAllowed();if(typeof locale!=='string'||!(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/.test(locale)))throw new Error('Invalid browser locale');
-        this.locale=locale;for(const tab of this.tabs)await this.applyLocale(tab.session);
+        this.locale=locale;for(const tab of this.tabs)if(tab.session)await this.applyLocale(tab.session);
     },
     async applyLocale(session,pipe){
         pipe=pipe||this.pipe;
@@ -135,7 +135,7 @@ module.exports={
     },
     tabTask(fn){const work=this.tabQueue.catch(()=>{}).then(fn);this.tabQueue=work;return work;},
     newTab(url){return this.tabTask(()=>this.child?this._newTab(url||''):this.start(url||''));},
-    selectTab(id){return this.tabTask(()=>{const tab=this.tabs.find(item=>item.id===id);return tab&&tab.detachedSession===tab.session?this._recoverDetachedTab(tab,this.pipe,this.epoch):this._selectTab(id);});},
+    selectTab(id){return this.tabTask(()=>this._selectTab(id));},
     clearTab(){return this.tabTask(async()=>{
         this.requireAllowed();const tab=this.tabs.find(t=>t.id===this.activeTab);if(!tab)return;
         await this.send('Page.navigate',{url:'about:blank'});tab.url='';tab.requestedURL='';tab.title='';tab.loading=false;tab.popup=false;
@@ -143,7 +143,8 @@ module.exports={
     });},
     closeTab(id){return this.tabTask(async()=>{
         this.requireAllowed();const tab=this.tabs.find(t=>t.id===id);if(!tab)throw new Error('Tab nicht vorhanden');
-        if(tab.detachedSession===tab.session)await this._recoverDetachedTab(tab,this.pipe,this.epoch);
+        if(tab.saved){await this._retireTab(tab);return {closing:true};}
+        if(tab.detachedSession&&tab.detachedSession===tab.session)await this._recoverDetachedTab(tab,this.pipe,this.epoch);
         if(tab.closeRequested)return {pending:true};
         const pipe=this.pipe,epoch=this.epoch,valid=()=>this.pipe===pipe&&this.epoch===epoch&&this.tabs.indexOf(tab)>=0;
         const modal=this.javascriptDialogs&&this.javascriptDialogs.get(tab.session);
@@ -162,12 +163,18 @@ module.exports={
             await pipe.send('Page.close',{},tab.session,2000);return {closing:true};
         }catch(ignore){if(valid())tab.closeRequested=false;throw new Error('Tab konnte nicht geschlossen werden');}
     });},
-    async _newTab(url){
+    async restoreSavedTabs(saved){
+        // Keep the saved order and URLs without loading offscreen documents.
+        const restored=saved.tabs.map(url=>({id:'tab-'+(++this.tabNext),url,saved:true}));
+        this.tabs=restored;
+        await this._selectTab(restored[Math.max(0,Math.min(saved.active,restored.length-1))].id);
+    },
+    async _newTab(url,savedTab){
         this.requireAllowed();if(url&&!Policy.allowed(url))throw new Error('HTTP- oder HTTPS-Adresse erforderlich');
-        if(this.tabs.length>=8)throw new Error('Maximal 8 Tabs. Bitte zuerst einen Tab schliessen.');
+        if(!savedTab&&this.tabs.length>=8)throw new Error('Maximal 8 Tabs. Bitte zuerst einen Tab schliessen.');
         const pipe=this.pipe,epoch=this.epoch,target=await pipe.send('Target.createTarget',{url:'about:blank'});
         if(this.pipe!==pipe||this.epoch!==epoch)throw new Error('Tabstart abgebrochen');
-        return this._attachTab(target.targetId,{},url);
+        return this._attachTab(target.targetId,{},url,savedTab);
     },
     async _initializeTabSession(tab,pipe,epoch){
         const check=()=>{if(this.pipe!==pipe||this.epoch!==epoch||this.tabs.indexOf(tab)<0)throw Error('Tabstart abgebrochen');this.requireAllowed();};
@@ -185,14 +192,18 @@ module.exports={
         if(this.installPermissions){await this.installPermissions(tab.session,pipe);check();}
         await this.applyLocale(tab.session,pipe);check();await this.applyPagePerformance(tab.session,pipe);check();await this.installVideoFit(tab.session);check();
     },
-    async _attachTab(targetId,info,url){
+    async _attachTab(targetId,info,url,savedTab){
         this.requireAllowed();const pipe=this.pipe,epoch=this.epoch,previous=this.activeTab;
         let tab;
         try{
             const attached=await pipe.send('Target.attachToTarget',{targetId,flatten:true});
             if(epoch!==this.epoch||pipe!==this.pipe)throw new Error('Tabstart abgebrochen');
-            tab={id:'tab-'+(++this.tabNext),target:targetId,session:attached.sessionId,url:Policy.allowed(info.url)?info.url:'',requestedURL:url||'',title:Metadata.title(info.title),loading:!!url,popup:!!info.openerId,openerTarget:info.openerId||null,committed:false};
-            this.tabs.push(tab);
+            tab={id:savedTab?savedTab.id:'tab-'+(++this.tabNext),target:targetId,session:attached.sessionId,url:savedTab?savedTab.url:Policy.allowed(info.url)?info.url:'',requestedURL:url||'',title:Metadata.title(info.title),loading:!!url,popup:!!info.openerId,openerTarget:info.openerId||null,committed:false};
+            if(savedTab){
+                const slot=this.tabs.indexOf(savedTab);
+                if(slot<0)throw Error('Tabstart abgebrochen');
+                this.tabs[slot]=tab;
+            }else this.tabs.push(tab);
             const check=()=>{if(this.pipe!==pipe||this.epoch!==epoch||!this.tabs.includes(tab))throw new Error('Tabstart abgebrochen');this.requireAllowed();};
             await this._initializeTabSession(tab,pipe,epoch);check();
             await this._selectTab(tab.id);check();
@@ -215,7 +226,11 @@ module.exports={
             // owns safe retirement/recovery; never discard a live document.
             if(tab&&this.pipe===pipe&&this.epoch===epoch&&this.tabs.includes(tab)&&tab.detachedSession===tab.session)return {id:tab.id,detached:true};
             if(tab)if(this.clearFileChooser)this.clearFileChooser(tab.session);
-            if(tab){if(this.clearAccessibleMedia)this.clearAccessibleMedia(tab.session);if(this.clearDialogs)this.clearDialogs(tab.session);this.tabs=this.tabs.filter(t=>t!==tab);}
+            if(tab){
+                if(this.clearAccessibleMedia)this.clearAccessibleMedia(tab.session);
+                if(this.clearDialogs)this.clearDialogs(tab.session);
+                this.tabs=savedTab?this.tabs.map(t=>t===tab?savedTab:t):this.tabs.filter(t=>t!==tab);
+            }
             if(this.pipe===pipe&&this.epoch===epoch){
                 await pipe.send('Target.closeTarget',{targetId}).catch(()=>{});
                 if(tab&&this.activeTab===tab.id){const prior=this.tabs.find(t=>t.id===previous);if(prior)await this._selectTab(prior.id).catch(()=>{});else{this.activeTab=null;this.session=null;this.target=null;}}
@@ -226,6 +241,8 @@ module.exports={
     },
     async _selectTab(id,force){
         this.requireAllowed();const tab=this.tabs.find(t=>t.id===id);if(!tab)throw new Error('Tab nicht vorhanden');
+        if(tab.saved)return this._newTab(tab.url,tab);
+        if(tab.detachedSession&&tab.detachedSession===tab.session&&!force)return this._recoverDetachedTab(tab,this.pipe,this.epoch);
         if(this.activeTab===id&&!force)return;
         if(this.resetFindState)this.resetFindState();
         if(this.clearFileChooser)this.clearFileChooser();
@@ -239,7 +256,7 @@ module.exports={
         if(this.session){await send('Page.stopScreencast',{},this.session).catch(()=>{});check();await send('Emulation.setFocusEmulationEnabled',{enabled:false},this.session).catch(()=>{});check();}
         clearTimeout(this.navigationTimer);clearTimeout(this.inputTimer);clearTimeout(this.frameTimer);
         this.frameTimer=null;if(this.pendingFrame){this.pendingFrame.ack();this.pendingFrame=null;}
-        this.pageGeneration++;this.lastInput=null;this.lastFrame=0;
+        this.pageGeneration++;this.lastInput=null;this.lastFrame=0;this.lastScreencast=null;
         this.lastMedia=null;this.emit('media',Object.assign({fullscreen:false},this.mediaActivityState||{}));
         this.session=tab.session;this.target=tab.target;this.activeTab=id;this.mainFrame=tab.mainFrame;
         if(this.emitAuthState)this.emitAuthState();

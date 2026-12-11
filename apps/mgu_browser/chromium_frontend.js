@@ -847,8 +847,10 @@ mgu.run({async start(ctx){
         // Waiting for an image before resizing can leave Ozone with no paint
         // and no hit-test surface after navigation.
         if(webSurface&&browser.child&&page){
-            // (the picture's width: 960 px by default - a third fewer pixels for the engine to draw and send - or 1280)
-            const width=store.data.sharp?1280:960,height=Math.max(200,Math.min(720,Math.round(width*page.h/page.w))),zoom=Math.round(store.data.zoom*width/1280),key=width+'x'+height+'@'+zoom;   // (the page keeps its layout in the smaller picture: 100 % is 1280 CSS px across either way)
+            // Fast mode uses a smaller raster for fullscreen playback while preserving the CSS viewport.
+            const fullscreenVideo=media.fullscreen&&(media.playerMode||media.hasMedia);
+            const width=store.data.sharp?1280:fullscreenVideo?768:960;
+            const height=Math.max(200,Math.min(720,Math.round(width*page.h/page.w))),zoom=Math.round(store.data.zoom*width/1280),key=width+'x'+height+'@'+zoom;
             if(key!==resized&&Date.now()>=resizeRetry){resized=key;safe(async()=>{try{await browser.resize(width,height,zoom);resizeRetry=0;}catch(error){if(resized===key)resized='';resizeRetry=Date.now()+250;throw error;}});}
         }
         if(hidden&&!media.fullscreen){

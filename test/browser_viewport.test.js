@@ -67,6 +67,18 @@ test('Automatic bootstrap reads dimensions after a newer explicit zoom and runs 
     const user=f.browser.resize(1280,400,125);await turn();f.browser.scheduleReapply();f.browser.scheduleReapply();f.browser.scheduleReapply();await new Promise(resolve=>setTimeout(resolve,30));release();await user;
     for(let i=0;i<30&&f.browser.nativeViewportReapply;i++)await new Promise(resolve=>setTimeout(resolve,5));assert.equal(f.browser.nativeViewportReapply,null);assert.equal(f.browser.viewport.pixelHeight,400);assert.equal(f.browser.viewport.zoom,125);assert.equal(f.calls.filter(c=>c.method==='Page.captureScreenshot').length,1);assert.equal(f.calls.filter(c=>c.method==='Page.startScreencast').length,1);assert.equal(f.state.targets.size,0);
 });
+test('A late load event reuses the committed viewport until the document changes',async()=>{
+    const f=fixture(),captures=()=>f.calls.filter(c=>c.method==='Page.captureScreenshot').length;
+    async function bootstrap(){
+        f.browser.scheduleReapply();
+        for(let i=0;i<30&&f.browser.nativeViewportReapply;i++)await new Promise(resolve=>setTimeout(resolve,5));
+        assert.equal(f.browser.nativeViewportReapply,null);
+    }
+    await bootstrap();assert.equal(captures(),1);
+    await bootstrap();assert.equal(captures(),1);
+    f.browser.pageGeneration++;
+    await bootstrap();assert.equal(captures(),2);
+});
 test('An old in-flight bootstrap cannot resize or focus the newly selected page',async()=>{
     const f=fixture(),original=f.browser.pipe.send;let release,held=true;f.browser.pipe.send=async(...args)=>{const result=await original(...args);if(args[0]==='Emulation.setVisibleSize'&&held){held=false;await new Promise(resolve=>{release=resolve;});}return result;};
     f.browser.scheduleReapply();for(let i=0;i<30&&!release;i++)await new Promise(resolve=>setTimeout(resolve,5));assert(release);f.browser.session='next';f.browser.pageGeneration++;const boundary=f.calls.length;f.browser.scheduleReapply();release();

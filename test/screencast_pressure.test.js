@@ -37,6 +37,21 @@ test('A held old-page frame cannot be emitted after navigation',async()=>{
     finally{b.destroy();}
 });
 
+test('Identical compressed frames reuse pixels and a new document decodes its own frame',async()=>{
+    const {b,ack,frames,release,valid}=make();
+    const remote=[];b.on('screencastJpeg',frame=>remote.push(frame));
+    try{
+        release();
+        send(b,1,valid);await until(()=>frames.length===1);
+        const firstBytes=b.performance.encodedBytes;
+        send(b,2,valid);await until(()=>frames.length===2);
+        assert.equal(frames[1],frames[0]);assert.equal(b.performance.frames,1);assert.equal(b.performance.encodedBytes,firstBytes);assert.equal(remote.length,1);
+        b.pageGeneration++;
+        send(b,3,valid);await until(()=>frames.length===3);
+        assert.notEqual(frames[2],frames[0]);assert.equal(b.performance.frames,2);assert.equal(b.performance.encodedBytes,2*firstBytes);assert.equal(remote.length,2);assert.deepEqual(ack,[1,2,3]);
+    }finally{b.destroy();}
+});
+
 test('Shutdown acknowledges and cancels a held compressed frame',async()=>{
     const {b,ack,frames,release,valid}=make();send(b,1,valid);b.destroy();release();await pause(20);
     assert.deepEqual(ack,[1]);assert.equal(b.pendingFrame,null);assert.equal(b.frameTimer,null);assert.equal(frames.length,0);
