@@ -1,10 +1,14 @@
 'use strict';
 // Self-contained phone control page (no external resources). The access token
 // comes from the page path and is sent as a header with every request.
+const {phoneText}=require('./remote_language');
+
+function html(language='en'){
+const {markup,literal}=phoneText(language);
 const HTML=`<!doctype html>
-<html lang="de"><head><meta charset="utf-8">
+<html lang="${language==='de'?'de':'en'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="dark"><title>BMW Browser – Fernbedienung</title>
+<meta name="color-scheme" content="dark"><title>${markup("Beem-Net phone remote","BMW Browser – Fernbedienung")}</title>
 <style>
 :root{--bg:#0e131a;--card:#18202b;--field:#222c39;--line:#2f3b4b;--text:#f2f5f9;--muted:#9eacbd;--accent:#78bfff;--warn:#ffbc8e;--ok:#7be0b5}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -33,41 +37,41 @@ label.check{display:flex;align-items:center;gap:8px;color:var(--muted);font-size
 #toast.show{opacity:1}
 .small{font-size:13px;color:var(--muted);margin:6px 0 0}
 </style></head><body><main>
-<header><span id="dot" class="dot"></span><h1>BMW Browser</h1><span id="status" class="small" style="margin:0">Verbinde …</span></header>
+<header><span id="dot" class="dot"></span><h1>Beem-Net</h1><span id="status" class="small" style="margin:0">${markup("Connecting…","Verbinde …")}</span></header>
 
-<section class="card"><h2>Link senden</h2>
-<input id="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Adresse oder Suchbegriff">
-<div class="row" style="margin-top:8px"><button id="open" class="primary">Öffnen</button><button id="newtab">In neuem Tab</button></div>
+<section class="card"><h2>${markup("Send a link","Link senden")}</h2>
+<input id="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${markup("Address or search term","Adresse oder Suchbegriff")}">
+<div class="row" style="margin-top:8px"><button id="open" class="primary">${markup("Open","Öffnen")}</button><button id="newtab">${markup("Open in new tab","In neuem Tab")}</button></div>
 </section>
 
-<section class="card"><h2>Bildschirm</h2>
+<section class="card"><h2>${markup("Screen","Bildschirm")}</h2>
 <div class="page" id="page">–</div>
-<div class="screen" id="screen" tabindex="0" role="application" aria-label="Webseite im Fahrzeug steuern"><img id="shot" alt="" draggable="false"><div class="hint" id="hint">Noch kein Bild. Den Browser im iDrive öffnen.</div></div>
-<label class="small" for="pointermode">Bildschirm-Geste</label><select id="pointermode"><option value="scroll">Tippen und scrollen</option><option value="drag">Ziehen / Text markieren</option><option value="double">Doppelklick</option><option value="context">Rechtsklick</option></select>
-<p class="small">Scrollen wirkt an der berührten Stelle. Zum Markieren oder Verschieben „Ziehen“ wählen.</p>
-<div class="row" style="margin-top:8px"><button data-op="back">‹ Zurück</button><button data-op="forward">Vor ›</button><button data-op="reload">Neu laden</button></div>
-<div class="row" style="margin-top:8px"><button data-scroll="-300">▲ Hoch</button><button data-scroll="300">▼ Runter</button></div>
-<div class="row" style="margin-top:8px"><button data-scroll-x="-300">◀ Links</button><button data-scroll-x="300">Rechts ▶</button></div>
+<div class="screen" id="screen" tabindex="0" role="application" aria-label="${markup("Control the page on iDrive","Webseite im Fahrzeug steuern")}"><img id="shot" alt="" draggable="false"><div class="hint" id="hint">${markup("No preview yet. Open Beem-Net on iDrive.","Noch kein Bild. Den Browser im iDrive öffnen.")}</div></div>
+<label class="small" for="pointermode">${markup("Screen gesture","Bildschirm-Geste")}</label><select id="pointermode"><option value="scroll">${markup("Tap and scroll","Tippen und scrollen")}</option><option value="drag">${markup("Drag or select text","Ziehen / Text markieren")}</option><option value="double">${markup("Double-click","Doppelklick")}</option><option value="context">${markup("Right-click","Rechtsklick")}</option></select>
+<p class="small">${markup("Scroll at the point you touch. Choose Drag or select text to move items or select text.","Scrollen wirkt an der berührten Stelle. Zum Markieren oder Verschieben „Ziehen“ wählen.")}</p>
+<div class="row" style="margin-top:8px"><button data-op="back">${markup("‹ Back","‹ Zurück")}</button><button data-op="forward">${markup("Forward ›","Vor ›")}</button><button data-op="reload">${markup("Reload","Neu laden")}</button></div>
+<div class="row" style="margin-top:8px"><button data-scroll="-300">${markup("▲ Up","▲ Hoch")}</button><button data-scroll="300">${markup("▼ Down","▼ Runter")}</button></div>
+<div class="row" style="margin-top:8px"><button data-scroll-x="-300">${markup("◀ Left","◀ Links")}</button><button data-scroll-x="300">${markup("Right ▶","Rechts ▶")}</button></div>
 </section>
 
-<section class="card"><h2 id="texttitle">Text eingeben</h2>
-<textarea id="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Erst im Bild das Eingabefeld antippen, dann hier tippen"></textarea>
-<input id="secret" type="password" autocomplete="current-password" placeholder="Passwort" style="display:none">
-<input id="structured" type="date" style="display:none" aria-label="Datum oder Zeit für das ausgewählte Feld">
-<label class="check" id="mask-option"><input id="mask" type="checkbox"> Eingabe als Passwort verbergen</label>
-<label class="check" id="replace-option"><input id="replace" type="checkbox"> Vorhandenen Text ersetzen</label>
-<label class="check" id="enter-option"><input id="enter" type="checkbox"> Danach Enter senden</label>
-<div class="row" style="margin-top:8px"><button id="sendtext" class="primary">Senden</button><button id="cleartext">Feld leeren</button></div>
-<div class="row" style="margin-top:8px"><button data-key="Tab">Nächstes Feld</button><button data-key="Backspace">⌫</button><button data-key="Enter">Enter</button></div>
-<div class="row" style="margin-top:8px"><button data-key="Home">Anfang</button><button data-key="End">Ende</button><button data-key="Delete">Entfernen</button><button data-key="Escape">Esc</button></div>
+<section class="card"><h2 id="texttitle">${markup("Enter text","Text eingeben")}</h2>
+<textarea id="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${markup("Tap the field in the screen preview, then type here","Erst im Bild das Eingabefeld antippen, dann hier tippen")}"></textarea>
+<input id="secret" type="password" autocomplete="current-password" placeholder="${markup("Password","Passwort")}" style="display:none">
+<input id="structured" type="date" style="display:none" aria-label="${markup("Date or time for the selected field","Datum oder Zeit für das ausgewählte Feld")}">
+<label class="check" id="mask-option"><input id="mask" type="checkbox"> ${markup("Hide text as a password","Eingabe als Passwort verbergen")}</label>
+<label class="check" id="replace-option"><input id="replace" type="checkbox"> ${markup("Replace existing text","Vorhandenen Text ersetzen")}</label>
+<label class="check" id="enter-option"><input id="enter" type="checkbox"> ${markup("Press Enter after sending","Danach Enter senden")}</label>
+<div class="row" style="margin-top:8px"><button id="sendtext" class="primary">${markup("Send","Senden")}</button><button id="cleartext">${markup("Clear field","Feld leeren")}</button></div>
+<div class="row" style="margin-top:8px"><button data-key="Tab">${markup("Next field","Nächstes Feld")}</button><button data-key="Backspace">⌫</button><button data-key="Enter">Enter</button></div>
+<div class="row" style="margin-top:8px"><button data-key="Home">${markup("Home","Anfang")}</button><button data-key="End">${markup("End","Ende")}</button><button data-key="Delete">${markup("Delete","Entfernen")}</button><button data-key="Escape">Esc</button></div>
 <div class="row" style="margin-top:8px"><button data-key="ArrowLeft">←</button><button data-key="ArrowUp">↑</button><button data-key="ArrowDown">↓</button><button data-key="ArrowRight">→</button></div>
 <div class="row"><label class="check"><input id="mod-shift" type="checkbox"> Shift</label><label class="check"><input id="mod-ctrl" type="checkbox"> Ctrl</label><label class="check"><input id="mod-alt" type="checkbox"> Alt</label><label class="check"><input id="mod-meta" type="checkbox"> Meta</label></div>
-<div class="row" style="margin-top:8px"><button data-shortcut="a">Alles markieren</button><button data-shortcut="c">Kopieren</button><button data-shortcut="v">Einfügen</button><button data-shortcut="x">Ausschneiden</button></div>
-<p class="small">Kopieren und Einfügen verwenden die Zwischenablage des Browsers im Fahrzeug. Text vom Handy oben eingeben.</p>
+<div class="row" style="margin-top:8px"><button data-shortcut="a">${markup("Select all","Alles markieren")}</button><button data-shortcut="c">${markup("Copy","Kopieren")}</button><button data-shortcut="v">${markup("Paste","Einfügen")}</button><button data-shortcut="x">${markup("Cut","Ausschneiden")}</button></div>
+<p class="small">${markup("Copy and Paste use Beem-Net’s clipboard on iDrive. To send text from your phone, type above.","Kopieren und Einfügen verwenden die Zwischenablage des Browsers im Fahrzeug. Text vom Handy oben eingeben.")}</p>
 </section>
 
 <section class="card"><h2>Tabs</h2><div class="tabs" id="tabs"></div></section>
-<p class="small">Die Verbindung bleibt nur im WLAN des Fahrzeugs bzw. Hotspots und endet nach 30 Minuten ohne Nutzung.</p>
+<p class="small">${markup("The remote works on the car’s Wi-Fi or hotspot. It disconnects after 30 minutes of inactivity.","Die Verbindung bleibt nur im WLAN des Fahrzeugs bzw. Hotspots und endet nach 30 Minuten ohne Nutzung.")}</p>
 </main><div id="toast"></div>
 <script>
 (function(){
@@ -77,24 +81,24 @@ function modifiers(ev){return ev?{ctrl:!!ev.ctrlKey,alt:!!ev.altKey,meta:!!ev.me
 function toast(t){var e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(function(){e.classList.remove('show')},2600)}
 function api(path,body){
   return fetch(path,{method:body?'POST':'GET',headers:Object.assign({'X-Remote-Token':token},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined,cache:'no-store'})
-  .then(function(r){if(r.status===401){stop('Verbindung abgelaufen – am Browser einen neuen QR-Code anzeigen.');throw new Error('expired')}return r.json().then(function(j){if(!r.ok)throw new Error(j.error||'Fehler');return j})})
+  .then(function(r){if(r.status===401){stop(${literal("Connection expired. Open a new QR code in Beem-Net.","Verbindung abgelaufen – am Browser einen neuen QR-Code anzeigen.")});throw new Error('expired')}return r.json().then(function(j){if(!r.ok)throw new Error(j.error||${literal("Request failed","Fehler")});return j})})
 }
 var stopped=false;
-function stop(t){stopped=true;$('dot').className='dot off';$('status').textContent='Getrennt';toast(t)}
+function stop(t){stopped=true;$('dot').className='dot off';$('status').textContent=${literal("Disconnected","Getrennt")};toast(t)}
 function act(m,ok){if(stopped)return Promise.resolve();return api('/api/action',m).then(function(j){if(j.state)render(j.state);if(ok)toast(ok);refreshFrame(true);return j}).catch(function(e){if(e.message!=='expired')toast(e.message);return {ok:false}})}
 function render(s){
   state=s;var on=s.running&&s.foreground;
   $('dot').className='dot '+(on?'on':'off');
-  $('status').textContent=!s.foreground?'Browser im iDrive öffnen':s.loading?'Lädt …':'Verbunden';
-  $('page').innerHTML='';var b=document.createElement('b');b.textContent=s.title||'Neuer Tab';$('page').appendChild(b);
+  $('status').textContent=!s.foreground?${literal("Open Beem-Net on iDrive","Browser im iDrive öffnen")}:s.loading?${literal("Loading…","Lädt …")}:${literal("Connected","Verbunden")};
+  $('page').innerHTML='';var b=document.createElement('b');b.textContent=s.title||${literal("New tab","Neuer Tab")};$('page').appendChild(b);
   if(s.url)$('page').appendChild(document.createTextNode('  '+s.url.replace(/^https:\\/\\//,'')));
   var pw=!!s.password||$('mask').checked,structured=['date','time','month','week','datetime-local'].indexOf(s.type)>=0;
   $('secret').style.display=pw&&!structured?'block':'none';$('text').style.display=!pw&&!structured?'block':'none';$('structured').style.display=structured?'block':'none';
   $('mask-option').style.display=structured||s.password?'none':'flex';$('replace-option').style.display=structured?'none':'flex';$('enter-option').style.display=structured?'none':'flex';
-  if(structured&&$('structured').getAttribute('data-field-type')!==s.type){$('structured').setAttribute('data-field-type',s.type);$('structured').type=s.type;$('structured').step='any';$('structured').placeholder=s.type==='week'?'JJJJ-Www':s.type==='month'?'JJJJ-MM':s.type==='time'?'HH:MM':s.type==='date'?'JJJJ-MM-TT':'JJJJ-MM-TTTHH:MM';$('structured').value=''}
-  $('texttitle').textContent=structured?'Datum oder Zeit eingeben':pw?'Passwort eingeben':s.editable?'Text für das ausgewählte Feld':'Text eingeben';
-  var list=$('tabs');list.innerHTML='';(s.tabs||[]).forEach(function(t){var e=document.createElement('button');e.className='tab'+(t.active?' active':'');e.textContent=(t.title||t.url||'Neuer Tab');e.onclick=function(){act({op:'selectTab',id:t.id})};list.appendChild(e)});
-  if(!(s.tabs||[]).length){var p=document.createElement('p');p.className='small';p.textContent='Keine offenen Tabs.';list.appendChild(p)}
+  if(structured&&$('structured').getAttribute('data-field-type')!==s.type){$('structured').setAttribute('data-field-type',s.type);$('structured').type=s.type;$('structured').step='any';$('structured').placeholder=s.type==='week'?${literal("YYYY-Www","JJJJ-Www")}:s.type==='month'?${literal("YYYY-MM","JJJJ-MM")}:s.type==='time'?'HH:MM':s.type==='date'?${literal("YYYY-MM-DD","JJJJ-MM-TT")}:${literal("YYYY-MM-DDTHH:MM","JJJJ-MM-TTTHH:MM")};$('structured').value=''}
+  $('texttitle').textContent=structured?${literal("Enter a date or time","Datum oder Zeit eingeben")}:pw?${literal("Enter password","Passwort eingeben")}:s.editable?${literal("Text for the selected field","Text für das ausgewählte Feld")}:${literal("Enter text","Text eingeben")};
+  var list=$('tabs');list.innerHTML='';(s.tabs||[]).forEach(function(t){var e=document.createElement('button');e.className='tab'+(t.active?' active':'');e.textContent=(t.title||t.url||${literal("New tab","Neuer Tab")});e.onclick=function(){act({op:'selectTab',id:t.id})};list.appendChild(e)});
+  if(!(s.tabs||[]).length){var p=document.createElement('p');p.className='small';p.textContent=${literal("No open tabs.","Keine offenen Tabs.")};list.appendChild(p)}
 }
 function poll(){if(stopped)return;api('/api/state').then(render).catch(function(){}).then(function(){setTimeout(poll,1500)})}
 function refreshFrame(soon){
@@ -128,12 +132,12 @@ screen.addEventListener('pointerup',function(ev){if(!start)return;var p=pos(ev),
 screen.addEventListener('pointercancel',function(){start=null});
 screen.addEventListener('keydown',function(ev){if(ev.key==='Unidentified')return;ev.preventDefault();act({op:'key',key:ev.key,modifiers:modifiers(ev)})});
 screen.addEventListener('pointermove',function(ev){if(start||ev.pointerType!=='mouse')return;var p=pos(ev);if(p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1){lastPoint=clamped(p);clearTimeout(screen.hoverTimer);screen.hoverTimer=setTimeout(function(){act({op:'hover',x:p.x,y:p.y,modifiers:modifiers()})},40)}});
-function openURL(newTab){var v=$('url').value.trim();if(!v)return toast('Bitte eine Adresse eingeben');act({op:'open',url:v,newTab:newTab},'Im Fahrzeug geöffnet').then(function(j){if(j&&j.ok)$('url').value=''})}
+function openURL(newTab){var v=$('url').value.trim();if(!v)return toast(${literal("Enter an address","Bitte eine Adresse eingeben")});act({op:'open',url:v,newTab:newTab},${literal("Opened on iDrive","Im Fahrzeug geöffnet")}).then(function(j){if(j&&j.ok)$('url').value=''})}
 $('open').onclick=function(){openURL(false)};$('newtab').onclick=function(){openURL(true)};
 $('url').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();openURL(false)}});
 $('mask').onchange=function(){if($('mask').checked){$('secret').value=$('text').value;$('text').value=''}else if(!state.password){$('text').value=$('secret').value;$('secret').value=''}render(state)};
-$('sendtext').onclick=function(){var structured=['date','time','month','week','datetime-local'].indexOf(state.type)>=0,f=structured?$('structured'):state.password||$('mask').checked?$('secret'):$('text'),v=f.value;if(!v)return toast('Bitte einen Wert eingeben');var message=structured?{op:'fillStructured',value:v}:{op:'text',text:v,replace:$('replace').checked,enter:$('enter').checked};act(message,state.password||$('mask').checked?'Passwort übertragen':'Eingabe übertragen').then(function(j){if(j&&j.ok)f.value=''})};
-$('cleartext').onclick=function(){var structured=['date','time','month','week','datetime-local'].indexOf(state.type)>=0;act(structured?{op:'fillStructured',value:''}:{op:'text',text:'',replace:true},'Feld geleert')};
+$('sendtext').onclick=function(){var structured=['date','time','month','week','datetime-local'].indexOf(state.type)>=0,f=structured?$('structured'):state.password||$('mask').checked?$('secret'):$('text'),v=f.value;if(!v)return toast(${literal("Enter a value","Bitte einen Wert eingeben")});var message=structured?{op:'fillStructured',value:v}:{op:'text',text:v,replace:$('replace').checked,enter:$('enter').checked};act(message,state.password||$('mask').checked?${literal("Password sent","Passwort übertragen")}:${literal("Input sent","Eingabe übertragen")}).then(function(j){if(j&&j.ok)f.value=''})};
+$('cleartext').onclick=function(){var structured=['date','time','month','week','datetime-local'].indexOf(state.type)>=0;act(structured?{op:'fillStructured',value:''}:{op:'text',text:'',replace:true},${literal("Field cleared","Feld geleert")})};
 Array.prototype.forEach.call(document.querySelectorAll('[data-op]'),function(b){b.onclick=function(){act({op:b.getAttribute('data-op')})}});
 Array.prototype.forEach.call(document.querySelectorAll('[data-key]'),function(b){b.onclick=function(){act({op:'key',key:b.getAttribute('data-key'),modifiers:modifiers()})}});
 Array.prototype.forEach.call(document.querySelectorAll('[data-shortcut]'),function(b){b.onclick=function(){act({op:'key',key:b.getAttribute('data-shortcut'),modifiers:{ctrl:true}})}});
@@ -141,4 +145,6 @@ Array.prototype.forEach.call(document.querySelectorAll('[data-scroll],[data-scro
 poll();refreshFrame();
 })();
 </script></body></html>`;
-module.exports={html:()=>require('./remote_features').inject(HTML)};
+return require('./remote_features').inject(HTML,markup,literal);
+}
+module.exports={html};

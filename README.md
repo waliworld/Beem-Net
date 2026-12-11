@@ -29,6 +29,8 @@ from a local web server; the scroll and the tap in them were sent as touches.
 New in 1.2.1: the app retries a failed picture stream restart and skips intermediate pictures when the renderer is
 busy. Websites see Chromium's video format support. Quick access confirms a pin or unpin once it has been saved.
 
+In Beem-Net 1.2.4, the QR phone remote supports English and German and uses the phone browser’s language preference.
+
 Beem-Net shows the browser picture in Park by default. Version 1.2.3 keeps the center picture available
 when the car confirms Park and the live speed signal stays at zero without repeating the reading. For passengers, open **Settings → Media &
 Streaming → Passenger video**, then check the acknowledgement while stopped and in Park. Your choice is saved.
@@ -54,8 +56,7 @@ New in Beta 3:
   timeout message each time.
 - **Full width on iDrive 8**: the bar and the page use the whole screen between BMW's status bar and climate bar.
 - **Page zoom below 100 %**: 50, 67, 75, 90, 100, 125, 150 %.
-- **English everywhere** in the app when the car is not set to German. (The phone remote's web page is still
-  German.)
+- **English throughout the head-unit interface** when the car language is set to English.
 - A logo, a start page and a calmer dark design.
 - **Open video sites on the start page** (1.1.1): Invidious (an open-source front end to YouTube; the tile opens
   one public instance - if it is down, pick another from <https://instances.invidious.io/> and bookmark it),

@@ -26,7 +26,7 @@ function request(method,url,body,headers){
     assert.equal((await browser.send('Runtime.evaluate',{expression:'!!document.getElementById("f")',returnByValue:true})).result.value,true,'Authored web input fixture loads');
     const session=await remote.start(),base='http://127.0.0.1:'+port,token=session.url.split('/r/')[1];
     assert(/^http:\/\/127\.0\.0\.1:\d+\/r\/[A-Za-z0-9_-]{22}$/.test(session.url),'one-time link '+session.url);
-    const pageRes=await request('GET',base+'/r/'+token);assert.equal(pageRes.status,200);assert(/Fernbedienung/.test(pageRes.body.toString()));
+    const pageRes=await request('GET',base+'/r/'+token);assert.equal(pageRes.status,200);assert(/Beem-Net phone remote/.test(pageRes.body.toString()));
     assert.equal((await request('GET',base+'/r/wrong-token-wrong-token')).status,404,'wrong link is refused');
     assert.equal((await request('GET',base+'/api/state')).status,401,'API needs the token');
     const H={'X-Remote-Token':token};

@@ -75,3 +75,32 @@ test('Revoking the phone session aborts a partial upload before bytes become ava
         assert(!f.calls.some(call=>call.method==='DOM.setFileInputFiles'));assert(result.error||result.status!==200);
     }finally{await f.close();}
 });
+
+test('The QR page and HTTP errors use the phone browser language with English as the fallback',async()=>{
+    const f=await fixture();
+    try{
+        const route='/r/'+f.token;
+        for(const header of [undefined,'en-US,en;q=0.9,de;q=0.4','fr-FR']){
+            const page=await f.request('GET',route,undefined,header?{'Accept-Language':header}:{});
+            assert.equal(page.status,200);
+            assert.equal(page.headers['content-language'],'en');
+            assert.match(page.headers.vary,/Accept-Language/);
+            assert.match(page.body.toString(),/<html lang="en">/);
+            for(const label of ['Beem-Net phone remote','Tap and scroll','Replace existing text','Search text','No downloads yet.','Website permissions']){
+                assert(page.body.toString().includes(label),label);
+            }
+            assert.doesNotMatch(page.body.toString(),/Bildschirm|Verbunden|Gross-\/Kleinschreibung/);
+        }
+        const german={'Accept-Language':'en;q=0.5, de-DE;q=0.9'};
+        const page=await f.request('GET',route,undefined,german);
+        assert.equal(page.headers['content-language'],'de');
+        assert.match(page.body.toString(),/<html lang="de">/);
+        assert.match(page.body.toString(),/Tippen und scrollen|Verbunden/);
+        const englishError=await f.request('POST','/api/action',{op:'unknown'},f.headers);
+        assert.equal(englishError.status,409);
+        assert.equal(JSON.parse(englishError.body).error,'Unknown action');
+        const germanError=await f.request('POST','/api/action',{op:'unknown'},Object.assign({},f.headers,german));
+        assert.equal(JSON.parse(germanError.body).error,'Unbekannte Aktion');
+        assert.match((await f.request('GET','/r/expired')).body.toString(),/This QR code has expired/);
+    }finally{await f.close();}
+});

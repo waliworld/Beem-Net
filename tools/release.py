@@ -39,7 +39,7 @@ ENGINE = ('v0.10.0/mgu-browser-engine%400.1.0.tgz', '0b6a73c964354214262d01f2d9b
 # there is compared with the repository's and replaced where it differs; the release prints which.
 RUNTIME_OURS = {'runtime/': 'runtime/', 'backend/': 'src/'}
 # Beem-Net's own version line for the app and the runtime (upstream's are 0.x under the same ids)
-VERSION = '1.2.3'
+VERSION = '1.2.4'
 HMI = ['ID7', 'ID8']
 REQUIRES_APP = {'mgu-browser': VERSION, 'mgu-browser-engine': '0.1.0', 'mgu-uplink': '0.7.3', 'mgu-render': '0.6.11', 'mgu-deploy': '0.7.17'}
 
@@ -170,7 +170,7 @@ def main():
     changed['build-provenance.json'] = provenance
     changed['backend/server.js'] = (ROOT / 'backend/server.js').read_bytes()
     added_modules = {'backend/' + name: (ROOT / 'src' / name).read_bytes()
-                     for name in ('native_movie.js', 'movie_surface.js', 'cluster_video_source.js', 'remove_profile.js')}
+                     for name in ('native_movie.js', 'movie_surface.js', 'cluster_video_source.js', 'remove_profile.js', 'remote_language.js')}
     runtime_file = out / ('mgu-browser@' + VERSION + '.tgz')
     runtime = repack(fetch(RUNTIME, cache), runtime_file, ours('Beem-Net service', VERSION), changed, added_modules)
     engine = repack(fetch(ENGINE, cache), out / 'mgu-browser-engine@0.1.0.tgz', ours('Beem-Net engine'))

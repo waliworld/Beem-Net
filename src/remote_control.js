@@ -14,6 +14,7 @@
 const http=require('http'),fs=require('fs'),crypto=require('crypto'),os=require('os'),EventEmitter=require('events');
 const URLPolicy=require('./url_policy'),{inputURL}=require('./browser_state'),Metadata=require('./browser_metadata');
 const page=require('./remote_page');
+const {phoneLanguage,phoneMessage}=require('./remote_language');
 const PORT=39123,IDLE_MS=30*60*1000,CLIENT_MS=8000,BODY_LIMIT=512*1024;
 const KEYS=['Enter','Tab','Backspace','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Delete','Home','End','PageUp','PageDown','Insert',' '];
 
@@ -116,33 +117,36 @@ class RemoteControl extends EventEmitter{
         return same(req.headers['x-remote-token']||url.searchParams.get('t'),this.token);
     }
     handle(req,res){
-        let url;try{url=new (require('url').URL)(req.url,'http://remote.invalid');}catch(e){return this.send(res,400,{error:'bad request'});}
-        if(!privateAddress(req.socket.remoteAddress))return this.send(res,403,{error:'forbidden'});
-        if(!this.token)return this.send(res,404,'Diese Verbindung ist beendet. Am Browser einen neuen QR-Code anzeigen.','text/plain; charset=utf-8');
+        const language=phoneLanguage(req.headers['accept-language']);
+        const localize=message=>phoneMessage(message,language);
+        const sendError=(status,message,extra)=>this.send(res,status,Object.assign({error:localize(message)},extra));
+        let url;try{url=new (require('url').URL)(req.url,'http://remote.invalid');}catch(e){return sendError(400,'bad request');}
+        if(!privateAddress(req.socket.remoteAddress))return sendError(403,'forbidden');
+        if(!this.token)return this.send(res,404,localize('Diese Verbindung ist beendet. Am Browser einen neuen QR-Code anzeigen.'),'text/plain; charset=utf-8');
         if(req.method==='GET'&&url.pathname==='/favicon.ico')return this.send(res,204,'');
         const parts=url.pathname.split('/');
         if(req.method==='GET'&&parts[1]==='r'&&parts.length===3){
-            if(!same(parts[2],this.token))return this.send(res,404,'Dieser QR-Code ist abgelaufen. Am Browser einen neuen QR-Code anzeigen.','text/plain; charset=utf-8');
+            if(!same(parts[2],this.token))return this.send(res,404,localize('Dieser QR-Code ist abgelaufen. Am Browser einen neuen QR-Code anzeigen.'),'text/plain; charset=utf-8');
             this.touch();
-            return this.send(res,200,page.html(),'text/html; charset=utf-8',{'Content-Security-Policy':"default-src 'none'; img-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"});
+            return this.send(res,200,page.html(language),'text/html; charset=utf-8',{'Content-Language':language,Vary:'Accept-Language','Content-Security-Policy':"default-src 'none'; img-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"});
         }
-        if(!this.authorized(req,url))return this.send(res,401,{error:'Verbindung abgelaufen'});
+        if(!this.authorized(req,url))return sendError(401,'Verbindung abgelaufen');
         const pairedToken=this.token,paired=()=>!!pairedToken&&this.token===pairedToken;
-        if(req.headers.origin){let origin;try{origin=new (require('url').URL)(req.headers.origin);}catch(e){return this.send(res,403,{error:'Fremder Ursprung'});}if(origin.protocol!=='http:'||origin.host!==req.headers.host)return this.send(res,403,{error:'Fremder Ursprung'});}
+        if(req.headers.origin){let origin;try{origin=new (require('url').URL)(req.headers.origin);}catch(e){return sendError(403,'Fremder Ursprung');}if(origin.protocol!=='http:'||origin.host!==req.headers.host)return sendError(403,'Fremder Ursprung');}
         this.touch();
         if(req.method==='POST'&&url.pathname==='/api/upload'){
-            let name;try{name=decodeURIComponent(String(req.headers['x-file-name']||''));}catch(e){return this.send(res,400,{error:'Ungueltiger Dateiname'});}
+            let name;try{name=decodeURIComponent(String(req.headers['x-file-name']||''));}catch(e){return sendError(400,'Ungueltiger Dateiname');}
             const length=req.headers['content-length']===undefined?undefined:Number(req.headers['content-length']);
-            this.track(req,res);this.browser.stageUpload(url.searchParams.get('chooser'),req,{name,type:String(req.headers['content-type']||''),length}).then(file=>{if(paired()&&!res.destroyed)this.send(res,200,{ok:true,file,state:this.state()});},e=>{if(paired()&&!res.destroyed)this.send(res,409,{error:e.message,state:this.state()});});return;
+            this.track(req,res);this.browser.stageUpload(url.searchParams.get('chooser'),req,{name,type:String(req.headers['content-type']||''),length}).then(file=>{if(paired()&&!res.destroyed)this.send(res,200,{ok:true,file,state:this.state(language)});},e=>{if(paired()&&!res.destroyed)sendError(409,e.message,{state:this.state(language)});});return;
         }
         if(req.method==='GET'&&url.pathname==='/api/download'){
-            let file;try{file=this.browser.openDownload(url.searchParams.get('id'));}catch(e){return this.send(res,409,{error:e.message});}
+            let file;try{file=this.browser.openDownload(url.searchParams.get('id'));}catch(e){return sendError(409,e.message);}
             this.track(req,res,file.stream);
             res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':file.size,'Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.name).replace(/['()*]/g,c=>'%'+c.charCodeAt(0).toString(16)),
                 'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'});
             file.stream.on('error',()=>res.destroy());res.on('close',()=>file.stream.destroy());file.stream.pipe(res);return;
         }
-        if(req.method==='GET'&&url.pathname==='/api/state')return this.send(res,200,this.state());
+        if(req.method==='GET'&&url.pathname==='/api/state')return this.send(res,200,this.state(language));
         if(req.method==='GET'&&url.pathname==='/api/frame'){
             if(!this.frame)return this.send(res,204,'');
             const etag='"'+this.frameSeq+'"';
@@ -155,22 +159,33 @@ class RemoteControl extends EventEmitter{
             req.on('data',c=>{size+=c.length;if(size>BODY_LIMIT){req.destroy();return;}chunks.push(c);});
             req.on('end',()=>{
                 if(!paired()||res.destroyed)return;
-                let message;try{message=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch(e){return this.send(res,400,{error:'Ungültige Anfrage'});}
-                this.action(message).then(result=>{if(paired()&&!res.destroyed)this.send(res,200,Object.assign({ok:true},result||{},{state:this.state()}));},
-                    e=>{if(paired()&&!res.destroyed)this.send(res,409,{error:e.message||'Aktion fehlgeschlagen',state:this.state()});});
+                let message;try{message=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch(e){return sendError(400,'Ungültige Anfrage');}
+                this.action(message).then(result=>{
+                    if(!paired()||res.destroyed)return;
+                    const response=Object.assign({ok:true},result,{state:this.state(language)});
+                    if(response.permissions&&response.permissions.reason){
+                        response.permissions=Object.assign({},response.permissions,{reason:localize(response.permissions.reason)});
+                    }
+                    this.send(res,200,response);
+                },error=>{
+                    if(paired()&&!res.destroyed)sendError(409,error.message||'Aktion fehlgeschlagen',{state:this.state(language)});
+                });
             });
             return;
         }
-        this.send(res,404,{error:'not found'});
+        sendError(404,'not found');
     }
     touch(){
         const first=Date.now()-this.clientSeen>CLIENT_MS;this.lastUse=this.clientSeen=Date.now();
         if(first)this.emit('remote',{event:'connected'});
     }
-    state(){
+    state(language='en'){
         const b=this.browser,allowed=!!(b.gate&&b.gate.check().allowed);
         if(typeof b.fileStatus==='function')this.view.files=b.fileStatus();
-        return Object.assign({},this.view,{running:!!b.child,foreground:allowed,frame:this.frame?this.frameSeq:0,
+        const files=this.view.files;
+        const view=Object.assign({},this.view);
+        if(files&&files.error)view.files=Object.assign({},files,{error:phoneMessage(files.error,language)});
+        return Object.assign(view,{running:!!b.child,foreground:allowed,frame:this.frame?this.frameSeq:0,
             viewport:b.viewport?{width:b.viewport.width,height:b.viewport.height}:null});
     }
     async action(m){

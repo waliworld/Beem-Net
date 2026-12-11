@@ -76,6 +76,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - The QR phone remote supports English and German and uses the phone browser’s language preference.
           - In Park, the center picture and Passenger video setting work when a live speed signal reports zero and then goes quiet.
           - Page loading skips repeated browser setup, and screen updates do less work when only part of a page changes.
           - iDrive 7 audio uses PCM activity to start and retry the speaker route. Center-screen passenger video is optional under Media & Streaming.

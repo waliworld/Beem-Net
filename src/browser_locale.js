@@ -259,6 +259,12 @@ Object.assign(en,{
 });
 const enParts=[["Browser-Dienst beendet (Code ", "The browser service ended (code "], [") – Neustart läuft …", ") - restarting …"], ["Fahrzeug-Audio nicht verfügbar (", "Car audio is not available ("], ["Browser beendet (", "The browser ended ("], ["Browser-Verbindung: ", "Browser connection: "], ["WLAN verbunden: ", "Wi-Fi connected: "]];
 function normalize(value){const s=String(value||'').replace(/_/g,'-');return /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/.test(s)?s:'en-GB';}
+function translate(value,language){
+    const s=String(value==null?'':value);if(language.toLowerCase().startsWith('de'))return Object.prototype.hasOwnProperty.call(deMessages,s)?deMessages[s]:s.replace(/gueltige|auswaehlen|pruefen|Zurueck|Vorwaerts|schliessen|Haeufig|haeufig|Waehle|waehlt|Druecken|bestaetigt|oeffnen|zurueck|geschuetzten|ergaenzt|Loeschen|Laedt|Oeffnen|fuer|Fuer|verfuegbar|vollstaendig|unterstuetzt|hoechstens|groesse|verschluesselt/g,m=>de[m]);
+    if(Object.prototype.hasOwnProperty.call(en,s))return en[s];
+    let out=s;for(const p of enParts)if(out.indexOf(p[0])>=0)out=out.split(p[0]).join(p[1]);
+    return out;
+}
 class BrowserLocale{
     constructor(app,changed){
         this.units=app&&app.currentVehicleUnits;this.changed=changed||(()=>{});this.language='en-GB';
@@ -266,12 +272,7 @@ class BrowserLocale{
             this.language=normalize(value||process.env.MGU_EMULATOR_LOCALE||'en-GB');this.changed(this.language);};
         this.refresh();if(this.units&&this.units.on)this.units.on('languageChanged',this.refresh);
     }
-    text(value){
-        const s=String(value==null?'':value);if(this.language.toLowerCase().startsWith('de'))return deMessages[s]||s.replace(/gueltige|auswaehlen|pruefen|Zurueck|Vorwaerts|schliessen|Haeufig|haeufig|Waehle|waehlt|Druecken|bestaetigt|oeffnen|zurueck|geschuetzten|ergaenzt|Loeschen|Laedt|Oeffnen|fuer|Fuer|verfuegbar|vollstaendig|unterstuetzt|hoechstens|groesse|verschluesselt/g,m=>de[m]);
-        if(en[s])return en[s];
-        let out=s;for(const p of enParts)if(out.indexOf(p[0])>=0)out=out.split(p[0]).join(p[1]);
-        return out;
-    }
+    text(value){return translate(value,this.language);}
     keyboard(){
         const lang=this.language.slice(0,2).toLowerCase();
         if(lang==='de')return ['qwertzuiop','asdfghjkl','yxcvbnm','äöüß.-/:'];
@@ -283,4 +284,4 @@ class BrowserLocale{
     }
     close(){if(this.units&&this.units.removeListener)this.units.removeListener('languageChanged',this.refresh);}
 }
-module.exports={BrowserLocale,normalize};
+module.exports={BrowserLocale,normalize,translate};
