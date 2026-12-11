@@ -21,11 +21,9 @@ mgu.run({async start(ctx){
     const {ui,log}=ctx,store=new BrowserState(ctx.dataDir),gate=new Gate();
     const emulator=process.env.MGU_EMULATOR_MODE==='1';
     const park=emulator?null:watchParkSignals(ctx.signals,new ParkGate(),log);
-    const isParked=()=>emulator||park.check(gate.check().allowed).allowed;
-    const pictureAllowed=()=>{
-        const parked=isParked();
-        return gate.check().allowed&&(parked||store.data.passengerVideo);
-    };
+    const parkedState=()=>emulator?{allowed:true,centerAllowed:true}:park.check(gate.check().allowed);
+    const isParked=()=>parkedState().allowed;
+    const pictureAllowed=()=>gate.check().allowed&&(parkedState().centerAllowed||store.data.passengerVideo);
     installLayout(ctx.display);
     let frame=null,page=null,currentURL='',title='',webMode=false,landing=true,panel=null,keyboard=null,draft='',replaceDraft=false;
     let keyMode='abc',upper=false,starting=false,loading=false,canBack=false,canForward=false,serviceReady=false,pendingLaunch=true;
@@ -779,13 +777,13 @@ mgu.run({async start(ctx){
         c.text('Nur für Mitfahrende. Die fahrende Person muss auf den Verkehr achten.',64,169,22,C.text);
         c.text('Örtliche Vorschriften zur Videowiedergabe während der Fahrt beachten.',64,206,20,C.muted);
         c.text('Die Freigabe gilt für den Zentralbildschirm. Kombi und HUD zeigen Video nur in P.',64,381,20,C.muted);
-        const acknowledged=store.data.passengerVideo,canEnable=isParked();
+        const acknowledged=store.data.passengerVideo,parking=parkedState();
         const label='Ich bestätige den Hinweis und erlaube Mitfahrervideo.';
         button(c,64,252,700,52,(acknowledged?'[x] ':'[ ] ')+ascii(label),()=>{
-            if(!store.data.passengerVideo&&!isParked())return;
+            if(!store.data.passengerVideo&&!parkedState().centerAllowed)return;
             store.setPassengerVideo(!store.data.passengerVideo);
-        },'passenger-video-ack',{enabled:acknowledged||canEnable,primary:acknowledged,literal:true,tip:label});
-        if(!acknowledged&&!canEnable)c.text('Zum Aktivieren anhalten und P einlegen.',64,339,20,C.muted);
+        },'passenger-video-ack',{enabled:acknowledged||parking.centerAllowed,primary:acknowledged,literal:true,tip:label});
+        if(!acknowledged&&!parking.centerAllowed)c.text(parking.centerReason,64,339,20,C.muted);
         button(c,1288,bottom-52,246,42,'Zurueck',()=>{
             panel='streaming';
             if(ctx.display)ctx.display.focusKey='tgt:passenger-video-settings';
@@ -839,7 +837,7 @@ mgu.run({async start(ctx){
         else if(panel==='settings')belowTabs(cv,()=>drawSettings(cv,bottom-TABS));
         else if(panel==='remote')belowTabs(cv,()=>drawRemote(cv,bottom-TABS));
         else if(landing||panel==='library')belowTabs(cv,()=>drawStart(cv,bottom-TABS));
-        else if(!showPicture){cv.text('Bild nur im Stand und in P',W/2,280,27,C.muted,{align:'center'});}
+        else if(!showPicture){cv.text(parkedState().centerReason||'Bild nur im Stand und in P',W/2,280,27,C.muted,{align:'center'});}
         else if(frame&&gate.check().allowed){
             page={x:0,y:top,w:W-(keyboard?SIDE:0),h:bottom-top};
             cv.image(IMAGE,page.x,page.y,page.w,page.h);

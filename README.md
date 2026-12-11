@@ -29,7 +29,8 @@ from a local web server; the scroll and the tap in them were sent as touches.
 New in 1.2.1: the app retries a failed picture stream restart and skips intermediate pictures when the renderer is
 busy. Websites see Chromium's video format support. Quick access confirms a pin or unpin once it has been saved.
 
-Beem-Net 1.2.2 shows the browser picture in Park by default. For passengers, open **Settings → Media &
+Beem-Net shows the browser picture in Park by default. Version 1.2.3 keeps the center picture available
+when the car confirms Park and the live speed signal stays at zero without repeating the reading. For passengers, open **Settings → Media &
 Streaming → Passenger video**, then check the acknowledgement while stopped and in Park. Your choice is saved.
 The saved choice allows center-screen playback in Drive, including during a dyno session.
 Clear the checkbox at any time to return to Park-only viewing.

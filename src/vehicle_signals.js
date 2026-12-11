@@ -7,10 +7,11 @@ function watchParkSignals(signals,park,log){
     const keep=(watch,set)=>watch.then(subscription=>{
         if(closed)return subscription.shutdown();
         set(subscription);
+        if(subscription.error)log.warn('park signals: '+subscription.error);
     }).catch(error=>log.warn('park signals: '+error.message));
     function updateGear(){
         // A known non-P reading takes precedence when two fields disagree.
-        park.updateGear(stage===false||selection===false?null:stage||selection);
+        park.updateGear(stage===false||selection===false?false:stage||selection);
     }
     if(signals&&signals.watch){
         keep(signals.watch('de.bmw.infotainment.vehicle.Vehicle2','1',{

@@ -43,3 +43,48 @@ test('Picture permission requires a fresh zero speed and positive Park evidence'
     await parking.close();
     assert(sources.every(source=>source.closed));
 });
+
+test('One zero-speed event in explicit Park can unlock the center screen after the confirmation delay',async()=>{
+    let now=0;
+    const sources=[];
+    const signals={watch:async(iface,instance,handlers)=>{
+        const source={handlers,available:true,shutdown:async()=>{}};
+        sources.push(source);
+        return source;
+    }};
+    const parking=watchParkSignals(signals,new ParkGate(()=>now),{warn:assert.fail});
+    await Promise.resolve();
+    const [speed,gear]=sources;
+    const sample=value=>speed.handlers.statusCarSpeed2({speedVehicleCentreOfGravity:value});
+    const select=value=>gear.handlers.DataPowerTrain2({statusGearSelectionDrive:value});
+    assert.equal(parking.check(true).centerAllowed,false);
+    select(3);
+    assert.equal(parking.check(true).centerReason,'Warte auf Fahrzeuggeschwindigkeit');
+    sample(0);
+    now=2501;
+    assert.equal(parking.check(true).centerAllowed,false,'Center must complete the Park confirmation delay');
+    now=3000;
+    assert.equal(parking.check(true).centerAllowed,true);
+    assert.equal(parking.check(true).allowed,false,'Cluster and HUD need a fresh speed reading');
+    now=10000;
+    assert.equal(parking.check(true).centerAllowed,true,'The center picture survives a quiet live speed provider');
+    select(5);
+    assert.equal(parking.check(true).centerAllowed,false);
+    select(3);
+    now=14000;
+    assert.equal(parking.check(true).centerAllowed,false,'A new Park session cannot reuse the expired speed from an earlier stop');
+    sample(0);
+    now=17000;
+    assert.equal(parking.check(true).centerAllowed,true);
+    speed.available=false;
+    assert.equal(parking.check(true).centerAllowed,false);
+    speed.available=true;
+    now=21000;
+    assert.equal(parking.check(true).centerAllowed,false,'Provider recovery needs a real speed reading');
+    sample(65535);
+    assert.equal(parking.check(true).centerAllowed,false,'Invalid speed is never treated as zero');
+    sample(3);
+    now=24000;
+    assert.equal(parking.check(true).centerAllowed,false,'Only exact zero qualifies if the speed signal goes quiet');
+    await parking.close();
+});

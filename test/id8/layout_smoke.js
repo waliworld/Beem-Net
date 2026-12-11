@@ -144,11 +144,11 @@ function checkMovieRenderer() {
     assert.equal(displayedPicture(), false, 'vehicle with unknown Park state sees no browser pixels');
     const [speed, gear] = sources;
     const stopped = () => speed.statusCarSpeed2({ speedVehicleCentreOfGravity: 0 });
-    const confirmPark = async () => {
+    const confirmPark = async (quietSpeed = false) => {
         stopped();
         gear.DataPowerTrain2({ statusGearSelectionDrive: 3 });
         await sleep(1500);
-        stopped();
+        if (!quietSpeed) stopped();
         await sleep(1550);
         await hu.loopFn();
     };
@@ -157,8 +157,8 @@ function checkMovieRenderer() {
         speed.statusCarSpeed2({ speedVehicleCentreOfGravity: 640 });
         await hu.loopFn();
     };
-    await confirmPark();
-    assert.equal(displayedPicture(), true, 'vehicle in confirmed Park sees browser pixels');
+    await confirmPark(true);
+    assert.equal(displayedPicture(), true, 'the center picture shows when Park is confirmed and speed stays quiet at zero');
     await leavePark();
     assert.equal(displayedPicture(), false, 'the picture is blank on the first draw outside Park');
     const request = browser.request;
@@ -197,7 +197,7 @@ function checkMovieRenderer() {
     await leavePark();
     await passengerSettings();
     assert.equal(target('passenger-video-ack'), undefined, 'the acknowledgement can only be enabled in Park');
-    await confirmPark();
+    await confirmPark(true);
     await press('passenger-video-ack');
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'browser-state.json'),'utf8')).passengerVideo,true);
     await closePassengerSettings();
