@@ -30,3 +30,14 @@ In the theme case the layer is marked as hosted map content. In standalone mode 
 Beem-Net reads speed from Vehicle2.statusCarSpeed2 and Park from VehicleInformation.statusGearboxDrive or DataPowerTrain2. Readings must indicate Park and speed at or below 0.05 km/h for three seconds. Speed expires after 2.5 seconds. Gear is notify-only and is invalidated when its provider disconnects. Missing or conflicting signals disable the picture. The map hold is independent of eligibility. The center-screen passenger setting does not grant cluster permission. Faster-ida's linked interface exposes no trusted stationary dyno or workshop-mode signal for Drive.
 
 [Map-side contract at 8aed862](https://github.com/waliworld/Faster-ida/blob/8aed862/docs/beem-net-media.md) · [Single-owner control socket](https://github.com/waliworld/Faster-ida/blob/8aed862/native/waze-on-cluster/src/control.cpp)
+
+## PIN-protected gear simulation
+
+On a development computer with Node.js 18 or newer and Unix socket support, run
+`node dev/cluster-gear-debug.js`. Enter the debug PIN at the prompt. The simulator
+sends synthetic frames through Beem-Net's cluster-video client in simulated P, D,
+N, R, and P. It verifies frame delivery and the switch back to navigation on
+both the cluster panel and HUD routes.
+
+The debug command uses temporary sockets with simulated services. On the vehicle,
+the source switch uses the head unit's Park signals.

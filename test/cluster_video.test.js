@@ -4,6 +4,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('fs'),net=require('net'),os=require('os'),path=require('path'),vm=require('vm');
 const {once}=require('events');
 const ClusterVideo=require('../src/cluster_video');
+const clusterServices=require('./fixtures/cluster_services');
 const {WIDTH,HEIGHT,ATLAS_BYTES,captureScript}=require('../src/cluster_video_source');
 
 function videoContext(changes){
@@ -35,52 +36,11 @@ test('Cluster capture selects a clear fullscreen YouTube video and uses the rend
     assert.equal(vm.runInNewContext(captureScript,foreign),null);
 });
 
-function packet(value){
-    const data=Buffer.from(JSON.stringify(value));
-    const header=Buffer.alloc(5);header.writeUInt32LE(data.length+1);header[4]=0x4a;
-    return Buffer.concat([header,data]);
-}
-
 test('Cluster preview follows map host placement and discards frames after a hide or loss of Park', {timeout:6000},async t=>{
-    const root=fs.mkdtempSync(path.join(os.tmpdir(),'beem-cluster-'));
-    const socketPath=path.join(root,'render.sock'),messages=[];
-    const controlPath=path.join(root,'ctl.sock'),holds=[];
-    let parked=true,socket,controlPeer,ack=false,standalone=false,failed=0;
-    const control=net.createServer(peer=>{
-        controlPeer=peer;
-        peer.write('{"ev":"status","map_held":0}\n');
-        let buffer='';
-        peer.on('data',chunk=>{
-            buffer+=chunk;
-            let nl;
-            while((nl=buffer.indexOf('\n'))>=0){
-                const cmd=JSON.parse(buffer.slice(0,nl));buffer=buffer.slice(nl+1);
-                assert.equal(cmd.cmd,'hold-map');holds.push(cmd.on);
-                if(cmd.on&&ack)peer.write('{"ev":"status","map_held":1}\n');
-            }
-        });
-    });
-    const controlReady=once(control,'listening');control.listen(controlPath);await controlReady;
-    const renderer=net.createServer(peer=>{
-        socket=peer;let input=Buffer.alloc(0);
-        peer.on('data',data=>{
-            input=Buffer.concat([input,data]);
-            while(input.length>=5){
-                const length=input.readUInt32LE(0);
-                if(input.length<length+4)return;
-                const type=input[4],body=input.subarray(5,4+length);
-                input=input.subarray(4+length);
-                if(type===0x4a){
-                    const json=JSON.parse(body.toString());messages.push(json);
-                    if(json.op==='status')peer.write(packet({ev:'status',text:'ok'}));
-                    if(json.op==='hello'){
-                        const hello=packet({ev:'hello',backend:'id7',targets:'map:1088x480,panel:1920x720,hud:800x480'});
-                        peer.write(hello.subarray(0,4));peer.write(hello.subarray(4));
-                    }
-                }else messages.push({type,ref:body.readUInt32LE(0),rects:body.readUInt16LE(12),bytes:body.length-14});
-            }
-        });
-    });
+    const services=await clusterServices();
+    const {socketPath,controlPath,messages,holds,host}=services;
+    let parked=true,standalone=false,failed=0;
+    services.setAck(false);
     const atlas=Buffer.alloc(ATLAS_BYTES).toString('base64');
     let captures=0,finishCapture,hold=false;
     const video=new ClusterVideo({socketPath,controlPath,standalone:()=>standalone,allowed:()=>parked,failed:()=>{failed++;parked=false;},
@@ -92,12 +52,8 @@ test('Cluster preview follows map host placement and discards frames after a hid
             await new Promise(resolve=>setTimeout(resolve,5));
         }
     };
-    const host=(changes={})=>socket.write(packet(Object.assign({
-        ev:'host',target:'map',into:'panel',shown:1,x:100,y:80,w:640,h:400,
-    },changes)));
     const frames=()=>messages.filter(m=>m.type===0x46);
-    t.after(()=>{video.stop();if(socket)socket.destroy();if(controlPeer)controlPeer.destroy();control.close();renderer.close();fs.rmSync(root,{recursive:true,force:true});});
-    const listening=once(renderer,'listening');renderer.listen(socketPath);await listening;
+    t.after(()=>{video.stop();return services.close();});
     const timer=setInterval(()=>video.update(),10);
     t.after(()=>clearInterval(timer));
     await until(()=>video.targets);
@@ -105,7 +61,7 @@ test('Cluster preview follows map host placement and discards frames after a hid
     host();
     await until(()=>holds.includes(1));
     assert.equal(frames().length,0,'no video while waiting for map_held');
-    ack=true;controlPeer.write('{"ev":"status","map_held":1}\n');
+    services.acknowledgeHold();
     await until(()=>frames().length);
     const first=messages.find(m=>m.op==='layer');
     assert.deepEqual([first.target,first.hosted,first.x,first.y,first.w,first.h],['panel','map',100,100,640,360]);
@@ -132,7 +88,7 @@ test('Cluster preview follows map host placement and discards frames after a hid
     assert.deepEqual(messages.filter(m=>m.op==='layer').map(m=>m.target),['panel','hud']);
     hold=true;
     await until(()=>finishCapture);
-    const beforeDrive=frames().length,closed=once(socket,'close');
+    const beforeDrive=frames().length,closed=once(services.rendererPeer,'close');
     parked=false;video.update();finishCapture(atlas);
     await closed;
     assert.equal(frames().length,beforeDrive);
@@ -143,7 +99,7 @@ test('Cluster preview follows map host placement and discards frames after a hid
     const slot=messages.filter(m=>m.op==='layer').pop();
     assert.deepEqual([slot.target,slot.hosted,slot.w,slot.h],['map','',853,480]);
     await until(()=>holds.filter(v=>v===1).length>=4);
-    controlPeer.destroy();
+    services.controlPeer.destroy();
     await until(()=>failed===1&&!video.socket);
     const afterLoss=frames().length;
     video.update();assert.equal(frames().length,afterLoss);
