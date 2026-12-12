@@ -1,5 +1,6 @@
 'use strict';
 // App-specific full-width layout. BMW's top status/home strip stays available.
+const {colors}=require('./browser_theme');
 const {Recorder}=require('./kit/record');
 module.exports=function install(display){
     if(!display)return;
@@ -22,7 +23,7 @@ module.exports=function install(display){
         const p=this.place,c=this.chromeRec||(this.chromeRec=new Recorder(p.w,p.h));c.reset();c.tabRects=[];
         if(p.oy>0)c.clip(0,0,p.w,p.oy).clear(0).noclip();
         const key=this.focusKey,q=(this.pageTargets||[]).find(t=>'tgt:'+t.key===key);
-        if(q)c.strokeRoundRect(q.x*p.scale+p.ox+2,q.y*p.scale+p.oy+2,q.w*p.scale-4,q.h*p.scale-4,8,2.5,'#ff5b52');
+        if(q)c.strokeRoundRect(q.x*p.scale+p.ox+2,q.y*p.scale+p.oy+2,q.w*p.scale-4,q.h*p.scale-4,5,3,colors.focus);
         r.xf(1,0,0).append(c).xf();this.headEnd=0;
     };
     display._claimTabs=function(rects,r){

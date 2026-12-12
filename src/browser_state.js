@@ -15,6 +15,7 @@ class BrowserState{
         this.data.quick=(Array.isArray(this.data.quick)?this.data.quick:[]).filter(i=>i&&Policy.allowed(i.url)).map(i=>({url:i.url,title:Metadata.title(i.title)})).slice(0,QUICK_MAX);
         if(!Policy.allowed(this.data.homepage))this.data.homepage='';
         if(ZOOMS.indexOf(this.data.zoom)<0)this.data.zoom=100;
+        if(typeof this.data.autoHide!=='boolean')this.data.autoHide=false;
         if(typeof this.data.blockAds!=='boolean')this.data.blockAds=false;
         this.data.passengerVideo=this.data.passengerVideo===true;
         if(typeof this.data.sharp!=='boolean')this.data.sharp=false;   // (the page's picture: 1280 px wide, or 960 - fewer to draw)
@@ -36,7 +37,14 @@ class BrowserState{
             this.error='';return true;
         }catch(e){this.error='Browser-Einstellungen konnten nicht gespeichert werden';if(this.onError)this.onError(this.error);return false;}
     }
-    set(key,value){if(['homepage','autoHide','zoom','historyEnabled','blockAds','sharp'].indexOf(key)<0)return;if((key==='blockAds'||key==='sharp')&&typeof value!=='boolean')return;if(key==='homepage'&&value&&!Policy.allowed(value))return;if(key==='zoom'&&ZOOMS.indexOf(value)<0)return;this.data[key]=value;this.save();}
+    set(key,value){
+        if(key==='homepage'){
+            if(value!==''&&!Policy.allowed(value))return false;
+        }else if(key==='zoom'){
+            if(ZOOMS.indexOf(value)<0)return false;
+        }else if(!['autoHide','historyEnabled','blockAds','sharp'].includes(key)||typeof value!=='boolean')return false;
+        return this.data[key]===value||this.save(Object.assign({},this.data,{[key]:value}));
+    }
     setPassengerVideo(enabled){
         if(enabled===false){this.data.passengerVideo=false;return this.save();}
         return enabled===true&&this.save(Object.assign({},this.data,{passengerVideo:true}));
@@ -55,10 +63,10 @@ class BrowserState{
     }
     bookmarked(url){return this.data.bookmarks.some(i=>i.url===url);}
     toggleBookmark(url,title){
-        if(!Policy.allowed(url))return;
-        if(this.bookmarked(url))this.data.bookmarks=this.data.bookmarks.filter(i=>i.url!==url);
-        else this.data.bookmarks.unshift({url,title:Metadata.title(title||url)});
-        this.data.bookmarks=this.data.bookmarks.slice(0,80);this.save();
+        if(!Policy.allowed(url))return false;
+        const bookmarks=this.bookmarked(url)?this.data.bookmarks.filter(i=>i.url!==url):
+            [{url,title:Metadata.title(title||url)}].concat(this.data.bookmarks).slice(0,80);
+        return this.save(Object.assign({},this.data,{bookmarks}));
     }
     pinned(url){return this.data.quick.some(i=>i.url===url);}
     // Pin and unpin only take effect when the updated list can be saved.

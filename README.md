@@ -4,9 +4,13 @@
 
 An internet browser for **BMW iDrive 7 and iDrive 8**, installed from the
 [MGU Store](https://github.com/robertnisipeanu/mgu-store). A real Chromium runs on the head unit, out of sight; the
-app shows its picture and sends it your touches.
+app supports touch, the iDrive controller and a phone remote.
 
 > **Beta 4, experimental.** Unofficial and unaffiliated with BMW or Google.
+
+**New in 1.2.10** · The dark start screen puts Media & streaming and Control with phone one tap away.
+A warm outline follows the controller. The active tab has an underline, and the selected library section has a bar on its left edge.
+Websites that support the browser's dark color preference can use their own dark theme. Images and video keep their original colors.
 
 | | |
 |---|---|
@@ -15,9 +19,8 @@ app shows its picture and sends it your touches.
 | ![After a tap](docs/media/id8-page-second.png) | ![Settings](docs/media/id8-settings.png) |
 | A tap on the page's link opened the next page | Settings: page zoom from 50 % to 150 %, picture Fast or Sharp |
 
-These are not photos of a car. They are made on a computer by `test/id8/e2e_local.js`: the built app on a simulated
-2880 x 960 iDrive 8 screen, the real backend and the real Chromium engine from the release, loading a demo page
-from a local web server; the scroll and the tap in them were sent as touches.
+The screenshots come from `test/id8/e2e_local.js` running Beem-Net on a simulated 2880 × 960 iDrive 8 display.
+Chromium loaded the demo from a local server and received simulated touches for scrolling and navigation.
 
 ## Where it stands
 

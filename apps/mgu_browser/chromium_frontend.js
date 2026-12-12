@@ -14,8 +14,7 @@ const ClusterVideo=require('./cluster_video'),{youtubeVideoURL}=require('./clust
 // W: the page's logical width - 1600 as the browser was laid out; wider where the screen is (iDrive 8: 1960),
 // set from the layout before each frame, so the bar, the tabs and the page reach from edge to edge
 let W=1600;const H=520,IMAGE=700,QR_IMAGE=701,BAR=58,TABS=42,SIDE=600;
-// Beem-Net's look: near-black surfaces, one electric blue, round fields
-const C={bg:'#07090d',bar:'#0d1017',field:'#171c27',panel:'#10141c',line:'#1f2633',text:'#f5f7fb',muted:'#8b97ad',accent:'#4f8cff'};
+const {colors:C,surfaces,fit}=require('./browser_theme');
 const displayURL=value=>String(value||'').replace(/^https:\/\//,'').split(/[?#]/)[0];
 mgu.run({async start(ctx){
     const {ui,log}=ctx,store=new BrowserState(ctx.dataDir),gate=new Gate();
@@ -252,13 +251,15 @@ mgu.run({async start(ctx){
         }
         if(keyboard==='homepage'){
             const url=draft.trim()?inputURL(draft):'';if(draft.trim()&&!url){note('Startseitenadresse pruefen');return;}
-            store.set('homepage',url);keyboard=null;note(url?'Startseite gespeichert':'Start ohne feste Seite');activity();return;
+            if(!store.set('homepage',url))return;
+            keyboard=null;note(url?'Startseite gespeichert':'Start ohne feste Seite');activity();return;
         }
         return navigate(draft);
     }
     async function home(){
         activity();reading=false;panel=null;keyboard=null;
         if(store.data.homepage)return navigate(store.data.homepage);
+        listTab='quick';listOffset=0;
         landing=true;webMode=false;currentURL='';title='';frame=null;if(browser.child)await browser.clearTab();loading=false;
     }
     async function closeApp(){
@@ -309,6 +310,7 @@ mgu.run({async start(ctx){
         currentURL=t.url;title=t.title;landing=!t.url&&!t.popup;frame=null;page=null;finger=null;
         canBack=false;canForward=false;editable=false;loading=!!t.loading;resized='';
         keyboard=null;draft='';panel=null;reading=false;webMode=landing?false:'scroll';activity();
+        if(landing){listTab='quick';listOffset=0;}
         if(ctx.display)ctx.display.focusKey=landing?'tgt:urlbar':null;
     });
     browser.on('blocked',reason=>{
@@ -453,7 +455,7 @@ mgu.run({async start(ctx){
         };
     }
     ctx.onTap((x,y)=>{if(pictureAllowed()&&!nativePrompt()&&!keyboard&&!panel&&!landing&&page&&frame&&x>=page.x&&x<page.x+page.w&&y>=page.y&&y<page.y+page.h){enterPage();const point=pagePoint(x,y);safe(()=>browser.tap(point.x,point.y));}});
-    ctx.onScroll(d=>{activity();if(nativePrompt()||keyboard||movie||media.fullscreen)return true;if(panel==='library'){listOffset=Math.max(0,listOffset+(d>0?1:-1));return true;}if(pictureAllowed()&&browser.child&&!panel&&!landing){safe(()=>browser.scroll(d));return true;}return false;});
+    ctx.onScroll(d=>{activity();if(nativePrompt()||keyboard||movie||media.fullscreen)return true;if(panel==='library'||(!panel&&landing)){listOffset=Math.max(0,listOffset+(d>0?1:-1));return true;}if(pictureAllowed()&&browser.child&&!panel&&!landing){safe(()=>browser.scroll(d));return true;}return false;});
     async function refreshWifi(){
         try{wifiState=await browser.wifiStatus();if(!wifiSSID&&wifiState.ssid)wifiSSID=wifiState.ssid;}
         catch(e){wifiState={supported:false,error:e.message};}
@@ -481,7 +483,15 @@ mgu.run({async start(ctx){
         activity();if(ctx.display)ctx.display.focusKey=null;
     }
     async function newTab(){await browser.newTab('');if(ctx.display)ctx.display.focusKey='tgt:urlbar';}
-    async function openStreaming(){
+    let mediaBack='settings',remoteBack='settings';
+    function backFromPanel(destination,key){
+        panel=destination;
+        if(ctx.display)ctx.display.focusKey='tgt:'+(destination==='settings'?key+'-settings':'home-'+(key==='streaming'?'media':'remote'));
+        activity();
+    }
+    async function openStreaming(shortcut){
+        mediaBack=shortcut?panel:'settings';
+        if(ctx.display)ctx.display.focusKey='tgt:stream-0';
         panel='streaming';keyboard=null;webMode=false;reading=false;activity();
         mediaCaps=null;
         mediaCaps=await browser.request('mediaCapabilities');
@@ -501,7 +511,9 @@ mgu.run({async start(ctx){
         finally{audioBusy=false;syncAudio();}
     }
     // Phone remote control: show a QR code with a one-time link.
-    async function openRemote(fresh){
+    async function openRemote(fresh,shortcut){
+        if(!fresh)remoteBack=shortcut?panel:'settings';
+        if(ctx.display)ctx.display.focusKey='tgt:remote-back';
         panel='remote';keyboard=null;webMode=false;reading=false;remoteBusy=true;activity();
         try{
             const status=await browser.request('remoteStatus');
@@ -515,13 +527,13 @@ mgu.run({async start(ctx){
         const code=QR.encode(url),scale=Math.max(4,Math.floor(300/(code.size+8))),img=QR.toRGBA(code,scale,[12,17,24],[255,255,255]);
         setImage(QR_IMAGE,img.width,img.height,img.rgba);remoteQR=url;
     }
-    async function stopRemote(){remoteState=await browser.request('remoteStop');remoteQR='';panel='settings';}
+    async function stopRemote(){remoteState=await browser.request('remoteStop');remoteQR='';backFromPanel(remoteBack,'remote');}
     function drawRemote(c,bottom){
         c.text('Mit Handy steuern',64,114,36,C.text);
         const s=remoteState||{};
         if(remoteBusy){c.text('Verbindung wird vorbereitet ...',65,170,22,C.muted);}
         else if(!s.active){
-            c.text(s.error||'Die Handy-Steuerung ist ausgeschaltet.',65,170,22,'#ffbc8e');
+            c.text(s.error||'Die Handy-Steuerung ist ausgeschaltet.',65,170,22,C.warning);
             c.text('Handy und BMW müssen im selben WLAN sein, z. B. über den Hotspot des Handys.',65,206,19,C.muted);
             button(c,64,240,320,44,'Erneut versuchen',()=>openRemote(true),'remote-retry',{primary:true});
         }else{
@@ -529,7 +541,7 @@ mgu.run({async start(ctx){
             c.roundRect(x-8,y-8,side+16,side+16,12,'#ffffff');
             if(remoteQR)c.image(QR_IMAGE,x,y,side,side);
             const tx=420;
-            c.text(s.phoneConnected?'Handy ist verbunden':'Mit der Handy-Kamera scannen',tx,170,26,s.phoneConnected?'#7be0b5':C.text);
+            c.text(s.phoneConnected?'Handy ist verbunden':'Mit der Handy-Kamera scannen',tx,170,26,s.phoneConnected?C.success:C.text);
             c.text('1. Kamera-App öffnen und den Code scannen.',tx,214,20,C.muted);
             c.text('2. Am Handy Links senden, Text und Passwörter eingeben,',tx,246,20,C.muted);
             c.text('    im Live-Bild tippen und scrollen.',tx,274,20,C.muted);
@@ -539,7 +551,7 @@ mgu.run({async start(ctx){
             button(c,tx,bottom-60,280,42,'Neuer Code',()=>openRemote(true),'remote-new');
             button(c,tx+296,bottom-60,300,42,'Verbindung beenden',stopRemote,'remote-stop');
         }
-        button(c,1288,bottom-60,246,42,'Zurueck',()=>{panel='settings';},'remote-back');
+        button(c,1288,bottom-60,246,42,'Zurueck',()=>backFromPanel(remoteBack,'remote'),'remote-back');
     }
     async function openPrivacy(){panel='privacy';keyboard=null;webMode=false;reading=false;privacyBusy=true;activity();try{setPrivacyState(await browser.request('privacyStatus'));}finally{privacyBusy=false;}}
     async function changePrivacy(name){privacyBusy=true;try{const prefs={};prefs[name]=!privacyState[name];setPrivacyState(await browser.request('privacyConfigure',{prefs}));}finally{privacyBusy=false;}}
@@ -550,7 +562,7 @@ mgu.run({async start(ctx){
     }
     function drawFind(c,top){
         c.roundRect(800,top+8,784,58,8,C.panel);
-        c.text((findState.query||'').slice(0,30),816,top+43,21,C.text,{literal:true});
+        c.text(fit(c,findState.query,21,302),816,top+43,21,C.text,{literal:true});
         c.text(findState.found?'Treffer':'Kein Treffer',1130,top+43,17,C.muted);
         button(c,1250,top+16,64,40,'<',()=>browser.request('findText',{query:findState.query,options:{backwards:true,caseSensitive:!!findState.caseSensitive}}),'find-prev');
         button(c,1322,top+16,64,40,'>',()=>browser.request('findText',{query:findState.query,options:{caseSensitive:!!findState.caseSensitive}}),'find-next');
@@ -560,27 +572,44 @@ mgu.run({async start(ctx){
     function confirmPrivacy(label,run,back){privacyConfirmation={label,run,back:back||'privacy'};panel='privacy-confirm';}
     function button(c,x,y,w,h,label,fn,key,options){
         const o=options||{},enabled=o.enabled!==false;
-        if(!o.flat)c.roundRect(x,y,w,h,Math.min(14,h/2),o.primary?'#2f6fe6':C.field);
-        c.text(o.literal?String(label):ascii(label),x+w/2,y+h/2+7,19,enabled?C.text:'#414b60',{align:'center',literal:!!o.literal});
+        const text=o.literal?String(label):ascii(label),size=o.size||20;
+        if(!o.flat){
+            if(enabled)c.card(x,y,w,h,5,o.primary?surfaces.primary:surfaces.key);
+            else c.roundRect(x,y,w,h,5,C.panel);
+        }
+        const left=o.icon?28:0;
+        if(o.icon)icon(c,o.icon,x+26,y+h/2,enabled?C.accent:C.disabled);
+        c.text(fit(c,text,size,w-14-left),x+(w+left)/2,y+h/2+size*0.35,size,enabled?C.text:C.disabled,{align:'center',literal:true});
         if(enabled)c.target(x,y,w,h,()=>{browser.cancelController();activity();return safe(fn);},key);
         tipLabels[key]=o.tip||label;
     }
-    // Beem-Net's mark, drawn (the app icon's: a globe and what orbits it), s px square at x, y. shift: how far the
-    // caller's page is moved down for rects and text alone (belowTabs), so the lines here follow.
-    function mark(c,x,y,s,shift){
-        const k=s/140,yy=y+(shift||0),cx=x+70*k,cy=yy+70*k;
-        c.roundRect(x+4*k,y+4*k,132*k,132*k,30*k,'#13204a');
-        c.arc(cx,cy,30*k,36*k,0,360,C.accent);
-        c.line(x+40*k,cy,x+100*k,cy,3*k,'#cfe6ff');
-        const m=[];for(let i=0;i<=24;i++){const a=i*Math.PI/12;m.push([cx+Math.sin(a)*14*k,cy-Math.cos(a)*32*k]);}c.polyline(m,3*k,'#cfe6ff');
-        const o=[];for(let i=0;i<=16;i++){const t=i/16,u=1-t;o.push([x+(u*u*u*24+3*u*u*t*44+3*u*t*t*86+t*t*t*113)*k,yy+(u*u*u*94+3*u*u*t*56+3*u*t*t*42+t*t*t*44.5)*k]);}c.polyline(o,4.5*k,'#ffffff');
-        c.circle(x+113*k,yy+44.5*k,8.5*k,'#ffffff');c.circle(x+113*k,yy+44.5*k,4*k,C.accent);
+    function globe(c,x,y){
+        c.arc(x,y,19,21,0,360,C.text);
+        c.line(x-19,y,x+19,y,1.6,C.text);
+        const meridian=[];
+        for(let i=0;i<=24;i++){
+            const a=i*Math.PI/12;
+            meridian.push([x+Math.sin(a)*9,y-Math.cos(a)*20]);
+        }
+        c.polyline(meridian,1.6,C.text);
+        c.polyline([[x-25,y+15],[x-14,y+6],[x+1,y-3],[x+15,y-9],[x+25,y-11]],3,C.accent);
+        c.circle(x+24,y-11,4,C.accent);
     }
     function tool(c,x,name,fn,key,enabled,selected){
-        if(selected)c.roundRect(x,7,42,42,21,'#16233f');
-        icon(c,name,x+21,28,enabled===false?'#414b60':selected?C.accent:C.text);
+        if(selected)c.roundRect(x,7,42,42,5,C.selected);
+        icon(c,name,x+21,28,enabled===false?C.disabled:selected?C.accent:C.text);
         if(enabled!==false)c.target(x,6,42,44,()=>{browser.cancelController();activity();return safe(fn);},key);
         tipLabels[key]=({back:'Zurueck',forward:'Vorwaerts',home:'Startseite',reload:'Neu laden',stop:'Laden abbrechen',star:'Lesezeichen',history:'Verlauf und Lesezeichen',keyboard:'Tastatur',settings:'Einstellungen',expand:'Lesemodus',close:'Browser schliessen'})[name]||name;
+    }
+    // Video frames often change while the address and tabs stay identical.
+    // Keep only the last fitted label per slot, never a growing URL history.
+    const barLabels=[];
+    function barText(c,slot,value,size,width,tail){
+        const previous=barLabels[slot];
+        if(previous&&previous.value===value&&previous.width===width&&previous.tail===tail&&previous.scale===c.textScale)return previous.text;
+        const text=fit(c,value,size,width,tail);
+        barLabels[slot]={value,width,tail,text,scale:c.textScale};
+        return text;
     }
     function toolbar(c){
         const R=W-1600;       // (how much wider than the original layout)
@@ -590,13 +619,14 @@ mgu.run({async start(ctx){
         tool(c,104,'home',home,'home',true);
         tool(c,152,loading?'stop':'reload',()=>loading?browser.stopLoading():browser.child?browser.reload():home(),'reload',true);
         const editing=keyboard==='url'||keyboard==='homepage',label=editing?draft:currentURL;
-        c.roundRect(206,8,1044+R,40,20,editing?'#172846':C.field);if(editing)c.strokeRoundRect(206,8,1044+R,40,20,1.6,C.accent);
-        if(!label)icon(c,'search',224,28,C.muted);
-        c.clip(222,12,1008+R,32);
-        c.text(label?(editing&&label.length>91+R/11?label.slice(-Math.floor(91+R/11)):label):ascii('Adresse oder Suchbegriff'),label?223:244,35,19,label?C.text:C.muted,{literal:true});c.noclip();
-        c.target(206,8,1044+R,40,()=>editURL('url'),'urlbar');tipLabels.urlbar='Adresse bearbeiten';
-        if(loading)c.roundRect(226,46,140+(Date.now()/14%(850+R)),3,1.5,C.accent);
-        tool(c,1264+R,'star',()=>{store.toggleBookmark(currentURL,title);note(store.bookmarked(currentURL)?'Lesezeichen gespeichert':'Lesezeichen entfernt');},'bookmark',!!currentURL,store.bookmarked(currentURL));
+        c.roundRect(206,7,1044+R,42,5,editing?C.selected:C.field);
+        if(editing)c.fillRect(210,47,1036+R,2,C.accent);
+        if(!label)icon(c,'search',228,28,C.muted);
+        const address=label?barText(c,0,label,20,1004+R,editing):ascii('Adresse oder Suchbegriff');
+        c.text(address,label?223:252,35,20,label?C.text:C.muted,{literal:true});
+        c.target(206,7,1044+R,42,()=>editURL('url'),'urlbar');tipLabels.urlbar='Adresse bearbeiten';
+        if(loading)c.fillRect(210,47,140+(Date.now()/14%(886+R)),2,C.accent);
+        tool(c,1264+R,'star',()=>{if(store.toggleBookmark(currentURL,title))note(store.bookmarked(currentURL)?'Lesezeichen gespeichert':'Lesezeichen entfernt');},'bookmark',!!currentURL,store.bookmarked(currentURL));
         tool(c,1312+R,'history',()=>{panel=panel==='library'?null:'library';keyboard=null;webMode=false;listOffset=0;if(ctx.display)ctx.display.focusKey='tgt:'+(panel?'list-'+listTab:'library');},'library',true,panel==='library');
         if(editable||keyboard==='text')tool(c,1360+R,'keyboard',()=>keyboard?dismissKeyboard():openText(),'text-keyboard',true,!!keyboard);
         else tool(c,1360+R,'cursor',enterPage,'page-control',!!frame&&!landing);
@@ -606,35 +636,56 @@ mgu.run({async start(ctx){
         tool(c,1514+R,'close',closeApp,'close',true);
     }
     function tabstrip(c){
-        c.fillRect(0,BAR,W,TABS,'#090b10');
+        c.fillRect(0,BAR,W,TABS,C.bar);c.fillRect(0,BAR+TABS-1,W,1,C.line);
         const width=Math.min(360,Math.floor((W-78)/Math.max(1,tabs.length)));
         tabs.forEach((t,i)=>{
             const x=8+i*width,w=width-6,selected=t.id===activeTab;
-            c.roundRect(x,BAR+4,w,TABS-8,(TABS-8)/2,selected?'#1a2744':'#11151e');
-            c.text(((t.loading?'... ':'')+(t.title||displayURL(t.url)||ascii('Neuer Tab'))).slice(0,Math.floor((w-66)/10)),x+18,BAR+27,18,selected?C.text:C.muted,{literal:true});
+            if(selected){
+                c.fillRect(x,BAR+1,w,TABS-2,C.field);
+                c.fillRect(x,BAR+TABS-3,w,3,C.accent);
+            }else c.fillRect(x+w,BAR+8,1,TABS-16,C.line);
+            const name=(t.loading?'... ':'')+(t.title||displayURL(t.url)||ascii('Neuer Tab'));
+            c.text(barText(c,i+1,name,19,w-62),x+16,BAR+27,19,selected?C.text:C.muted,{literal:true});
             c.target(x,BAR+3,w-39,TABS-5,()=>safe(()=>selectTab(t.id)),'tab-'+t.id);
             icon(c,'close',x+w-20,BAR+21,C.muted);
             c.target(x+w-38,BAR+3,38,TABS-5,()=>safe(()=>closeTab(t.id)),'tab-close-'+t.id);
         });
+        barLabels.length=tabs.length+1;
         const x=8+tabs.length*width;
-        c.roundRect(x,BAR+3,54,TABS-5,6,C.field);c.text('+',x+27,BAR+29,28,C.text,{align:'center'});
-        if(tabs.length<8)c.target(x,BAR+3,54,TABS-5,()=>safe(newTab),'tab-new');
+        if(tabs.length>=8)return;
+        c.text('+',x+27,BAR+29,28,C.text,{align:'center'});
+        c.target(x,BAR+3,54,TABS-5,()=>safe(newTab),'tab-new');
         tipLabels['tab-new']='Neuer Tab';
     }
-    function belowTabs(c,fn){
-        // Recorder.xf is an absolute device transform, not a logical translation.
-        // Offset drawing and hit targets together so placement scaling stays intact.
-        const methods=['text','fillRect','roundRect','target','image'],originals={};
-        methods.forEach(name=>{originals[name]=c[name];c[name]=function(){const args=Array.prototype.slice.call(arguments);args[name==='text'||name==='image'?2:1]+=TABS;return originals[name].apply(c,args);};});
+    // Secondary screens use the original 1600px grid. Center them on the
+    // wider screen, with the keyboard always docked to the physical right.
+    function belowTabs(c,fn,dockRight){
+        const dx=dockRight||keyboard?0:Math.floor((W-1600)/2);
+        const methods=['text','fillRect','card','roundRect','target','image'],originals={};
+        methods.forEach(name=>{
+            originals[name]=c[name];
+            c[name]=function(){
+                const args=Array.prototype.slice.call(arguments),i=name==='text'||name==='image'?1:0;
+                args[i]+=dx;args[i+1]+=TABS;
+                return originals[name].apply(c,args);
+            };
+        });
         try{fn();}finally{methods.forEach(name=>{c[name]=originals[name];});}
     }
     function drawVideoControls(c,bottom){
         if(Date.now()>mediaUntil&&!media.paused)return;
-        c.roundRect(320,bottom-112,960,98,12,'#0e131d');
+        const x=(W-960)/2;
+        c.roundRect(x,bottom-116,960,102,6,C.panel);
         const labels=['-10 s',media.paused?'Wiedergabe':'Pause','+10 s',media.muted?'Ton ein':'Stumm','Vollbild verlassen'];
-        labels.forEach((label,i)=>button(c,336+i*185,bottom-95,176,44,label,()=>{showMedia();return browser.mediaAction(videoActions[i]);},'video-'+videoActions[i],{primary:i===mediaIndex}));
-        const time=s=>Math.floor((s||0)/60)+':'+('0'+Math.floor((s||0)%60)).slice(-2);
-        c.text(time(media.currentTime)+' / '+time(media.duration)+'   '+ascii('Drehen: wählen | Drücken: ausführen | Neigen links/rechts: 10 s'),350,bottom-29,17,C.muted);
+        labels.forEach((label,i)=>button(c,x+16+i*185,bottom-95,176,44,label,()=>{showMedia();return browser.mediaAction(videoActions[i]);},'video-'+videoActions[i],{primary:i===mediaIndex,size:18}));
+        const time=s=>Number.isFinite(s)&&s>=0?Math.floor(s/60)+':'+('0'+Math.floor(s%60)).slice(-2):'--:--';
+        const elapsed=Number.isFinite(media.currentTime)?Math.max(0,media.currentTime):0;
+        if(Number.isFinite(media.duration)&&media.duration>0){
+            c.fillRect(x+16,bottom-108,916,4,C.line);
+            c.fillRect(x+16,bottom-108,916*Math.min(1,elapsed/media.duration),4,C.accent);
+        }
+        c.text(time(elapsed)+' / '+time(media.duration),x+20,bottom-26,18,C.text);
+        c.text('Drehen: wählen | Drücken: ausführen | Neigen links/rechts: 10 s',x+932,bottom-26,17,C.muted,{align:'right'});
     }
     // Quick access: the owner's pinned pages first, then the built-in ones while there is room (six tiles)
     const QUICK_DEFAULTS=[['Wikipedia','https://www.wikipedia.org/'],['DuckDuckGo','https://duckduckgo.com/'],['YouTube','https://www.youtube.com/'],['Invidious','https://yt.chocolatemoo53.com/'],['PeerTube','https://sepiasearch.org/'],['Internet Archive','https://archive.org/details/movies']];
@@ -653,55 +704,107 @@ mgu.run({async start(ctx){
         if(listTab==='history')return store.data.history;
         return store.frequent();
     }
-    function drawStart(c,bottom){
-        if(panel==='library'){c.text('Deine Seiten',64,118,38,C.text);c.text('Dein Web. Direkt im iDrive.',65,153,19,C.muted);}
-        else{mark(c,64,78,76,TABS);c.text('Beem-Net',156,122,40,C.text,{literal:true,font:'bold'});c.text('Dein Web. Direkt im iDrive.',157,151,19,C.muted);}
-        const tabs=[['quick','Schnellzugriff'],['frequent','Haeufig besucht'],['bookmarks','Lesezeichen'],['history','Verlauf']];
-        tabs.forEach((t,i)=>button(c,64+i*238,181,224,42,t[1],()=>{listTab=t[0];listOffset=0;},'list-'+t[0],{primary:listTab===t[0]}));
-        const items=rowsForList();
-        if(!items.length){
-            c.text(listTab==='bookmarks'?'Noch keine Lesezeichen':listTab==='history'?'Dein Verlauf beginnt mit der ersten Seite':'Hier erscheinen deine haeufig besuchten Seiten',65,282,24,C.text);
-            c.text('Waehle oben die Adressleiste. Drehen waehlt, Druecken bestaetigt.',65,319,19,C.muted);
-            return;
+    // Keep the launcher local. Loading icons from the sites would disclose
+    // history and delay the first paint on slow hotspots.
+    function shortcutIcon(c,item,x,y,host){
+        const name=item.builtin?item.title:'';
+        const triangle=(dx,dy,w,h,color)=>c.fill([[x+dx,y+dy],[x+dx+w,y+dy+h/2],[x+dx,y+dy+h]],color);
+        if(name==='YouTube'){
+            c.roundRect(x-29,y-20,58,40,9,'#d82929');triangle(-6,-10,17,20,C.text);
+        }else if(name==='PeerTube'){
+            triangle(-16,-24,20,24,'#ffc072');triangle(-16,0,20,24,'#e46936');triangle(4,-12,19,24,'#a2acb7');
+        }else if(name==='Internet Archive'){
+            c.fill([[x-25,y-10],[x,y-23],[x+25,y-10]],C.text);
+            for(let i=-2;i<=2;i++)c.fillRect(x+9*i-2,y-6,4,20,C.text);
+            c.fillRect(x-23,y+17,46,4,C.text);
+        }else if(name==='DuckDuckGo'){
+            c.circle(x,y,25,'#cd522e');
+            c.arc(x-3,y-3,9,12,0,360,C.text);c.line(x+5,y+5,x+14,y+14,3,C.text);
+        }else if(name==='Invidious'){
+            c.arc(x,y,21,24,0,360,'#99bedb');triangle(-7,-12,20,24,'#99bedb');
+        }else{
+            const wiki=name==='Wikipedia';
+            c.circle(x,y,25,wiki?'#e2e6eb':'#303741');
+            c.text(wiki?'W':(host[0]||'?').toUpperCase(),x,y+11,32,wiki?C.bg:C.text,{literal:true,font:'bold',align:'center'});
         }
-        const count=6,max=Math.max(0,items.length-count);listOffset=Math.min(listOffset,max);
-        items.slice(listOffset,listOffset+count).forEach((item,i)=>{
-            const col=i%3,row=Math.floor(i/3),x=64+col*492,y=240+row*94;
-            c.roundRect(x,y,470,80,10,C.panel);
-            c.text((item.title||displayURL(item.url)).slice(0,38),x+18,y+33,21,C.text,{literal:true});
-            c.text(displayURL(item.url).slice(0,52),x+18,y+61,16,C.muted,{literal:true});
-            c.target(x,y,item.builtin?470:356,80,()=>safe(()=>navigate(item.url)),'visit-'+i);
-            // (pin to Quick access / take off it; the built-in tiles make room on their own)
-            if(!item.builtin)button(c,x+362,y+20,98,40,store.pinned(item.url)?'Loesen':'Anheften',()=>pin(item),'pin-'+i);
+    }
+    function drawStart(c,bottom){
+        const left=40,grid=368,gap=14,w=Math.floor((W-left-grid-2*gap)/3);
+        const top=196,h=Math.floor((bottom-top-76-gap)/2);
+        globe(c,left+27,148);
+        c.text(panel==='library'?'Deine Seiten':'Beem-Net',left+70,160,35,C.text,{font:'bold'});
+        const sections=[['quick','Schnellzugriff','grid'],['frequent','Haeufig besucht','frequent'],['bookmarks','Lesezeichen','star'],['history','Verlauf','history']];
+        const rowHeight=(2*h+gap-12)/4;
+        sections.forEach(([key,label,symbol],i)=>{
+            const y=top+i*(rowHeight+4),selected=key===listTab;
+            if(selected){
+                c.card(left,y,290,rowHeight,4,surfaces.selected);
+                c.fillRect(left,y+2,4,rowHeight-4,C.accent);
+            }else c.fillRect(left,y+rowHeight,290,1,C.line);
+            icon(c,symbol,left+31,y+rowHeight/2,selected?C.accent:C.muted);
+            c.text(label,left+64,y+rowHeight/2+8,23,selected?C.text:C.muted);
+            c.target(left,y,290,rowHeight,()=>{listTab=key;listOffset=0;activity();},'list-'+key);
         });
-        if(listTab==='quick')c.text('Eigene Seiten: Lesezeichen oder Verlauf oeffnen und Anheften waehlen.',64,bottom-28,17,C.muted);
-        if(items.length>count){button(c,64,bottom-55,135,38,'Zurueck',()=>{listOffset=Math.max(0,listOffset-count);},'list-prev');button(c,212,bottom-55,135,38,'Weitere',()=>{listOffset=Math.min(max,listOffset+count);},'list-next');}
+        const items=rowsForList(),count=6,max=Math.max(0,items.length-count);
+        listOffset=Math.min(listOffset,max);
+        if(!items.length){
+            c.text(listTab==='bookmarks'?'Noch keine Lesezeichen':listTab==='history'?'Dein Verlauf beginnt mit der ersten Seite':'Hier erscheinen deine haeufig besuchten Seiten',grid,287,26,C.text);
+            c.text('Waehle oben die Adressleiste. Drehen waehlt, Druecken bestaetigt.',grid,330,20,C.muted);
+        }
+        items.slice(listOffset,listOffset+count).forEach((item,i)=>{
+            const x=grid+(i%3)*(w+gap),y=top+Math.floor(i/3)*(h+gap),cy=y+h/2;
+            const host=displayURL(item.url).replace(/^www\./,'').split('/')[0];
+            const visitWidth=item.builtin?w:w-98;
+            c.card(x,y,w,h,6,surfaces.tile);
+            c.fillRect(x+5,y,w-10,1,C.line);
+            shortcutIcon(c,item,x+50,cy,host);
+            const address=item.builtin?host:displayURL(item.url);
+            c.text(fit(c,item.title||host,25,visitWidth-104),x+94,cy-2,25,C.text,{literal:true});
+            c.text(fit(c,address,18,visitWidth-104),x+94,cy+26,18,C.muted,{literal:true});
+            c.target(x,y,visitWidth,h,()=>safe(()=>navigate(item.url)),'visit-'+i);
+            if(!item.builtin)button(c,x+w-94,cy-23,84,46,store.pinned(item.url)?'Loesen':'Anheften',()=>pin(item),'pin-'+i,{size:17});
+        });
+        if(listTab==='quick')c.text('Eigene Seiten: Lesezeichen oder Verlauf oeffnen und Anheften waehlen.',grid,bottom-29,18,C.muted);
+        if(items.length>count){
+            c.text((listOffset+1)+' - '+(listOffset+count)+' / '+items.length,grid,bottom-28,19,C.muted,{literal:true});
+            button(c,W-334,bottom-59,140,44,'Zurueck',()=>{listOffset=Math.max(0,listOffset-count);},'list-prev',{enabled:listOffset>0});
+            button(c,W-180,bottom-59,140,44,'Weitere',()=>{listOffset=Math.min(max,listOffset+count);},'list-next',{enabled:listOffset<max});
+        }
+        button(c,W-562,123,250,50,'Medien & Streaming',()=>openStreaming(true),'home-media',{icon:'play'});
+        button(c,W-298,123,258,50,'Mit Handy steuern (QR)',()=>openRemote(false,true),'home-remote',{icon:'phone'});
     }
     function drawSettings(c,bottom){
-        c.text('Einstellungen',64,114,36,C.text);
-        button(c,1170,79,364,42,'Internet / mobiler Hotspot',openNetwork,'network-settings');
-        button(c,1170,139,364,42,'Medien & Streaming',openStreaming,'streaming-settings');
-        button(c,1170,199,364,42,'Datenschutz & Logins',openPrivacy,'privacy-settings');
-        button(c,1170,259,364,42,'Mit Handy steuern (QR)',()=>openRemote(false),'remote-settings',{primary:true});
-        button(c,1170,319,364,42,store.data.blockAds?'Werbe- und Trackerblocker: Ein':'Werbe- und Trackerblocker: Aus',()=>{const next=!store.data.blockAds;store.set('blockAds',next);return browser.child?browser.syncPreferences(locale.language,next):null;},'block-ads');
-        button(c,1170,379,364,42,'Downloads',async()=>{await chrome.refreshFiles();chrome.offset=0;panel='browser-files';keyboard=null;webMode=false;},'downloads-settings');
-        button(c,800,384,344,42,'Website-Berechtigungen',async()=>{await chrome.refreshPermissions();panel='browser-permissions';keyboard=null;webMode=false;},'permissions-settings',{enabled:!!browser.child});
-        c.text('STARTSEITE',65,157,15,C.muted);
+        c.text('Einstellungen',64,112,34,C.text);
         const homeText=keyboard==='homepage'?draft:store.data.homepage;
-        c.text((homeText||ascii('Keine feste Seite - haeufig besuchte Seiten anzeigen')).slice(0,keyboard?67:115),65,190,21,C.text,{literal:true});
-        button(c,64,214,220,42,'Adresse bearbeiten',()=>editURL('homepage'),'home-edit');
-        button(c,298,214,244,42,'Aktuelle Seite',()=>{if(currentURL){store.set('homepage',currentURL);note('Startseite gespeichert');}else note('Zuerst eine Webseite oeffnen');},'home-current');
-        button(c,556,214,220,42,'Ohne Startseite',()=>{store.set('homepage','');note('Start ohne feste Seite');},'home-empty');
-        c.fillRect(64,281,keyboard?880:1076,1,C.line);
-        c.text('DARSTELLUNG',65,320,15,C.muted);
-        c.text('Seitenzoom',65,355,22,C.text);
-        button(c,420,324,210,42,store.data.zoom+' %',()=>{const values=ZOOMS;store.set('zoom',values[(values.indexOf(store.data.zoom)+1)%values.length]);resized='';},'zoom');
-        button(c,644,324,142,42,store.data.sharp?'Bild: Scharf':'Bild: Schnell',()=>{store.set('sharp',!store.data.sharp);resized='';},'picture',{tip:'Bild: Schnell'});
-        button(c,800,324,344,42,'Auf der Seite suchen',openFind,'find-settings',{enabled:!!browser.child});
-        c.text('Leiste beim Lesen ausblenden',65,415,22,C.text);
-        button(c,620,384,156,42,store.data.autoHide?'Ein':'Aus',()=>store.set('autoHide',!store.data.autoHide),'auto-hide');
-        c.text('Controller nach links oder die kleine Leiste oben holt die Bedienung zurueck.',65,462,17,C.muted);
-        if(!keyboard)button(c,W>1600?W-310:1288,bottom-60,246,42,'Fertig',()=>{panel=null;webMode=false;if(ctx.display)ctx.display.focusKey='tgt:settings';activity();},'settings-done',{primary:true});
+        c.text('STARTSEITE',65,157,17,C.accent);
+        c.text(fit(c,homeText||ascii('Schnellzugriff beim Start anzeigen'),22,764,!!keyboard),65,193,22,C.text,{literal:true});
+        button(c,64,211,244,48,'Adresse bearbeiten',()=>editURL('homepage'),'home-edit');
+        button(c,320,211,244,48,'Aktuelle Seite',()=>{if(store.set('homepage',currentURL))note('Startseite gespeichert');},'home-current',{enabled:!!currentURL});
+        button(c,576,211,244,48,'Ohne Startseite',()=>{if(store.set('homepage',''))note('Start ohne feste Seite');},'home-empty');
+        c.fillRect(64,280,756,1,C.line);
+        c.text('DARSTELLUNG',65,312,17,C.accent);
+        c.text('Seitenzoom',65,358,23,C.text);
+        button(c,420,325,178,46,store.data.zoom+' %',()=>{store.set('zoom',ZOOMS[(ZOOMS.indexOf(store.data.zoom)+1)%ZOOMS.length]);resized='';},'zoom');
+        button(c,610,325,210,46,store.data.sharp?'Bild: Scharf':'Bild: Schnell',()=>{store.set('sharp',!store.data.sharp);resized='';},'picture');
+        c.text('Leiste beim Lesen ausblenden',65,415,23,C.text);
+        button(c,610,382,210,46,store.data.autoHide?'Ein':'Aus',()=>store.set('autoHide',!store.data.autoHide),'auto-hide',{primary:store.data.autoHide});
+        c.text('Controller nach links oder die kleine Leiste oben holt die Bedienung zurueck.',65,460,18,C.muted);
+        if(keyboard)return;
+        c.fillRect(858,84,1,344,C.line);
+        const action=(col,row,label,fn,key,opt)=>button(c,896+col*326,136+row*67,314,55,label,fn,key,opt);
+        action(0,0,'Internet / mobiler Hotspot',openNetwork,'network-settings');
+        action(1,0,'Medien & Streaming',()=>openStreaming(false),'streaming-settings');
+        action(0,1,'Datenschutz & Logins',openPrivacy,'privacy-settings');
+        action(1,1,'Mit Handy steuern (QR)',()=>openRemote(false),'remote-settings');
+        action(0,2,store.data.blockAds?'Werbe- und Trackerblocker: Ein':'Werbe- und Trackerblocker: Aus',()=>{
+            const next=!store.data.blockAds;
+            if(!store.set('blockAds',next))return;
+            return browser.child?browser.syncPreferences(locale.language,next):null;
+        },'block-ads',{primary:store.data.blockAds,size:18});
+        action(1,2,'Downloads',async()=>{await chrome.refreshFiles();chrome.offset=0;panel='browser-files';keyboard=null;webMode=false;},'downloads-settings');
+        action(0,3,'Auf der Seite suchen',openFind,'find-settings',{enabled:!!currentURL&&!!browser.child});
+        action(1,3,'Website-Berechtigungen',async()=>{await chrome.refreshPermissions();panel='browser-permissions';keyboard=null;webMode=false;},'permissions-settings',{enabled:!!currentURL&&!!browser.child});
+        button(c,1222,bottom-65,314,48,'Fertig',()=>{panel=null;webMode=false;if(ctx.display)ctx.display.focusKey='tgt:settings';activity();},'settings-done',{primary:true});
     }
     function drawPrivacy(c,bottom){
         c.text('Datenschutz & Logins',64,114,34,C.text);
@@ -721,7 +824,7 @@ mgu.run({async start(ctx){
         button(c,470,354,290,42,'HTTP-Cache löschen',()=>confirmPrivacy('Gespeicherten HTTP-Cache löschen?',async()=>{setPrivacyState(await browser.request('clearBrowserData',{kind:'cache'}));}), 'clear-cache',{enabled});
         button(c,776,354,290,42,'Verlauf löschen',()=>confirmPrivacy('Den lokalen Browser-Verlauf löschen?',async()=>store.clearHistory()),'clear-history');
         button(c,1082,354,452,42,'Passwortverwaltung',openPasswords,'passwords',{enabled:vaultEnabled});
-        c.text('Cookies und Logins werden laufend gesichert, auch bei Zündung aus. Ohne Sitzungen bleiben sie nur bis zum Schließen.',65,439,17,C.muted);
+        c.text('Cookies und Logins werden laufend gesichert, auch bei Zündung aus. Ohne Sitzungen bleiben sie nur bis zum Schließen.',65,417,17,C.muted);
         button(c,64,bottom-52,680,42,'Sitzungsspeicher zurücksetzen',()=>confirmPrivacy('Gespeicherte Website-Anmeldungen und Cache zurücksetzen? Passwörter bleiben erhalten.',async()=>{setPrivacyState(await browser.request('clearBrowserData',{kind:'sessions-reset'}));landing=true;currentURL='';title='';}),'reset-sessions',{enabled});
         button(c,1288,bottom-52,246,42,'Zurueck',()=>{panel='settings';},'privacy-back');
     }
@@ -732,8 +835,8 @@ mgu.run({async start(ctx){
         if(!logins.length)c.text('Noch keine gespeicherten Zugänge',65,275,23,C.muted);
         logins.slice(loginOffset,loginOffset+4).forEach((entry,i)=>{
             const x=64+(i%2)*748,y=235+Math.floor(i/2)*88;c.roundRect(x,y,722,76,8,C.panel);
-            c.text(entry.origin.slice(0,34),x+14,y+29,20,C.text,{literal:true});
-            c.text(entry.username.slice(0,40),x+14,y+55,17,C.muted,{literal:true});
+            c.text(fit(c,entry.origin,20,404),x+14,y+29,20,C.text,{literal:true});
+            c.text(fit(c,entry.username,17,404),x+14,y+55,17,C.muted,{literal:true});
             button(c,x+438,y+18,148,38,'Ausfüllen',async()=>{await browser.request('vaultFill',{loginId:entry.id});panel=null;enterPage();note('Zugang ausgefüllt');},'vault-fill-'+i,{enabled:!!browser.child});
             button(c,x+596,y+18,112,38,'Löschen',()=>confirmPrivacy('Diesen gespeicherten Zugang löschen?',async()=>{await browser.request('vaultRemove',{loginId:entry.id});logins=await browser.request('vaultList');loginOffset=Math.max(0,Math.min(loginOffset,logins.length-1));},'passwords'),'vault-remove-'+i);
         });
@@ -758,7 +861,7 @@ mgu.run({async start(ctx){
         button(c,64,331,320,44,wifiBusy||wifiState.joining?'Verbindet ...':'Verbinden',()=>connectWifi(false),'wifi-connect',{primary:true,enabled:wifiState.supported&&!wifiBusy&&!wifiState.joining&&!!ssid&&!!secret});
         button(c,400,331,364,44,'Gespeichertes WLAN verbinden',()=>connectWifi(true),'wifi-reconnect',{enabled:wifiState.supported&&wifiState.saved&&!wifiBusy&&!wifiState.joining});
         const status=wifiState.message||wifiState.error||(wifiState.joining?'Verbindung wird aufgebaut ...':wifiState.connected?'WLAN verbunden: '+wifiState.ssid:'Keine WLAN-Verbindung');
-        c.text(ascii(status).slice(0,keyboard?78:145),65,412,18,C.muted);
+        c.text(fit(c,ascii(status),18,keyboard?910:1460),65,412,18,C.muted,{literal:true});
         c.text(wifiInternet===null?'Zugangsdaten bleiben im geschuetzten WLAN-Dienst der Headunit.':wifiInternet?'Internet erreichbar (HTTPS)':'Internet noch nicht erreichbar',65,446,17,C.muted);
         if(!keyboard){
             button(c,870,331,300,44,'Internet pruefen',async()=>{const r=await browser.request('network');wifiInternet=!!r.https;},'wifi-check',{enabled:!!wifiState.supported});
@@ -768,7 +871,7 @@ mgu.run({async start(ctx){
     function drawWifiList(c,bottom){
         c.text('WLAN-Netze in der Umgebung',64,114,34,C.text);
         if(wifiScanning)c.text('WLAN-Netze werden gesucht ...',65,164,21,C.muted);
-        else if(wifiScanError)c.text(ascii(wifiScanError).slice(0,140),65,164,19,C.muted);
+        else if(wifiScanError)c.text(fit(c,ascii(wifiScanError),19,1460),65,164,19,C.muted,{literal:true});
         else if(!wifiNetworks.length)c.text('Keine sichtbaren WLAN-Netze gefunden',65,164,21,C.muted);
         else{
             c.text('Netz auswählen, danach das Passwort eingeben.',65,154,18,C.muted);
@@ -786,19 +889,20 @@ mgu.run({async start(ctx){
     }
     function drawStreaming(c,bottom){
         c.text('Medien & Streaming',64,114,34,C.text);
+        c.fillRect(64,130,1470,1,C.line);
         c.text('Vollbild zeigt das ganze Video ohne Beschnitt. Drehen und Drücken bleiben aktiv.',65,164,20,C.text);
         if(mediaCaps){
             c.text(mediaCaps.mediaEnabled?'Videowiedergabe in dieser Laufzeit aktiviert':'Videowiedergabe auf der Headunit noch nicht freigegeben',65,205,22,C.text);
             const drm=mediaCaps.drm||{};
             let drmLabel='Widevine nicht verfügbar - geschützte Streams sind nicht bestätigt';
             if(drm.configuration==='configuration-rejected')drmLabel='DRM-Modul nicht verwendbar; Konfiguration prüfen';
-            else if(drm.configuration==='no-cdm')drmLabel='Widevine fehlt. Das private Widevine-Paket über USB installieren.';
+            else if(drm.configuration==='no-cdm')drmLabel='Widevine fehlt. Beem-Net im MGU Store aktualisieren.';
             else if(mediaCaps.secure===false)drmLabel='Widevine-Prüfung: zuerst eine HTTPS-Seite öffnen';
             else if(mediaCaps.widevine)drmLabel='Widevine erkannt - Anbieterwiedergabe noch einzeln zu prüfen';
             else if(drm.configured)drmLabel='Widevine installiert, konnte aber nicht geladen werden';
             const drmDetail=drm.configured?([drm.version,drm.error].filter(Boolean).join(' · ')):'';
-            c.text(ascii(drmLabel)+(drmDetail?' · '+drmDetail:''),65,235,20,C.muted,{literal:true});
-            c.text('H.264: '+(mediaCaps.h264?'Ja':'Nein')+'   VP9: '+(mediaCaps.vp9?'Ja':'Nein'),65,265,18,C.muted);
+            c.text(fit(c,ascii(drmLabel)+(drmDetail?' · '+drmDetail:''),20,1470),65,235,20,C.muted,{literal:true});
+            c.text('H.264: '+ascii(mediaCaps.h264?'Ja':'Nein')+'   VP9: '+ascii(mediaCaps.vp9?'Ja':'Nein'),65,265,18,C.muted,{literal:true});
             c.text(audioLabel(mediaCaps.audio),65,295,18,C.muted);
         }
         [['YouTube','https://www.youtube.com/'],['Netflix','https://www.netflix.com/login'],['Disney+','https://www.disneyplus.com/'],['Prime Video','https://www.primevideo.com/'],['Paramount+','https://www.paramountplus.com/']].forEach((item,i)=>button(c,64+i*296,320,278,44,item[0],()=>browser.newTab(item[1]),'stream-'+i));
@@ -815,7 +919,7 @@ mgu.run({async start(ctx){
         },'passenger-video-settings');
         if(process.env.MGU_EMULATOR_MODE==='1')button(c,644,bottom-52,250,42,mediaBusy?'Video wird erzeugt ...':'Vollbild testen',async()=>{mediaBusy=true;try{await browser.request('mediaDemo');}finally{mediaBusy=false;}},'media-demo',{enabled:!mediaBusy});
         if(process.env.MGU_EMULATOR_MODE==='1')button(c,920,bottom-52,250,42,'Widevine-Test öffnen',()=>browser.newTab('https://shaka-player-demo.appspot.com/demo/'),'drm-demo');
-        button(c,1288,bottom-52,246,42,'Zurueck',()=>{panel='settings';},'streaming-back');
+        button(c,1288,bottom-52,246,42,'Zurueck',()=>backFromPanel(mediaBack,'streaming'),'streaming-back');
     }
     function drawClusterSource(c,bottom){
         c.text('Quelle im Kombiinstrument',64,114,34,C.text);
@@ -847,22 +951,22 @@ mgu.run({async start(ctx){
     }
     function drawKeyboard(c,bottom){
         const x=W-SIDE;c.fillRect(x,BAR,SIDE,bottom-BAR,C.panel);c.fillRect(x,BAR,1,bottom-BAR,C.line);
-        c.text(String(keyboard).indexOf('vault-')===0?keyboard==='vault-confirm'?'Masterpasswort bestätigen':'Masterpasswort':keyboard==='browser-auth-username'?'Benutzername eingeben':keyboard==='browser-auth-password'?'Passwort eingeben':keyboard==='browser-find'?'Auf der Seite suchen':keyboard==='homepage'?'Startseite':keyboard==='url'?'Adresse oder Suche':keyboard==='wifi-ssid'?'WLAN-Name':keyboard==='structured'?'Datum / Uhrzeit':keyboard==='wifi-password'||password?'Passwort eingeben':'Text eingeben',x+22,96,24,C.text);
-        button(c,x+SIDE-66,70,44,34,'X',dismissKeyboard,'keyboard-close',{flat:true});
-        [['abc','ABC'],['123','123'],['symbols','#+=']].forEach((m,i)=>button(c,x+20+i*146,116,132,36,m[1],()=>{keyMode=m[0];},'mode-'+m[0],{primary:keyMode===m[0]}));
-        button(c,x+458,116,122,36,upper?'AA':'Aa',()=>{upper=!upper;},'shift');
+        c.text(String(keyboard).indexOf('vault-')===0?keyboard==='vault-confirm'?'Masterpasswort bestätigen':'Masterpasswort':keyboard==='browser-auth-username'?'Benutzername eingeben':keyboard==='browser-auth-password'?'Passwort eingeben':keyboard==='browser-find'?'Auf der Seite suchen':keyboard==='homepage'?'Startseite':keyboard==='url'?'Adresse oder Suche':keyboard==='wifi-ssid'?'WLAN-Name':keyboard==='structured'?'Datum / Uhrzeit':keyboard==='wifi-password'||password?'Passwort eingeben':'Text eingeben',x+22,90,24,C.text);
+        button(c,x+SIDE-66,61,46,39,'X',dismissKeyboard,'keyboard-close',{flat:true});
+        [['abc','ABC'],['123','123'],['symbols','#+=']].forEach((m,i)=>button(c,x+20+i*146,103,132,36,m[1],()=>{keyMode=m[0];},'mode-'+m[0],{primary:keyMode===m[0]}));
+        button(c,x+458,103,122,36,upper?'AA':'Aa',()=>{upper=!upper;},'shift');
         const rows=keyMode==='abc'?locale.keyboard():keyMode==='123'?['1234567890','.,:;?!@-_/','()[]{}%+=']:['.,:;!?@#','%&=+_-~$','/\\|()[]{}','<>*\'"^'];
         rows.forEach((row,r)=>row.split('').forEach((ch,i)=>{
             const value=upper?(ch==='ß'?'ẞ':ch.toUpperCase()):ch;
-            button(c,x+20+i*56+(10-row.length)*2,168+r*48,50,40,value,()=>type(value),'key-'+r+'-'+i);
+            button(c,x+20+i*56+(10-row.length)*28,146+r*44,50,39,value,()=>type(value),'key-'+r+'-'+i);
         }));
-        if(keyboard==='text')[['Links','ArrowLeft'],['Rechts','ArrowRight'],['Alles','a'],['Tab','Tab'],['Enter','Enter']].forEach((item,i)=>button(c,x+20+i*112,328,104,38,item[0],()=>browser.key(item[1],item[1]==='a'?{ctrl:true}:false),'edit-key-'+i));
-        if(keyboard!=='text')c.text(keyboard==='browser-auth-password'?'*'.repeat(Math.min(draft.length,36)):keyboard==='browser-auth-username'||keyboard==='browser-find'?draft.slice(0,58):keyboard==='structured'?(draft||({date:'JJJJ-MM-TT',month:'JJJJ-MM',week:'JJJJ-Www',time:'HH:MM', 'datetime-local':'JJJJ-MM-TTTHH:MM'})[inputType]):keyboard.indexOf('vault-')===0?'*'.repeat(Math.min(draft.length,36)):keyboard.indexOf('wifi-')===0?'WLAN-Daten werden nicht protokolliert.':replaceDraft?'Erstes Zeichen ersetzt die Adresse.':'HTTPS wird automatisch ergaenzt.',x+22,376,16,C.muted,{literal:keyboard==='browser-find'||String(keyboard).indexOf('browser-auth-')===0});
-        button(c,x+20,392,172,40,'Leerzeichen',()=>type(' '),'space');
-        button(c,x+204,392,172,40,keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com',()=>type(keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com'),'suffix');
-        button(c,x+388,392,192,40,'Loeschen',()=>{if(keyboard==='text')return browser.key('Backspace');if(replaceDraft){draft='';replaceDraft=false;}else draft=draft.slice(0,-1);},'delete');
-        button(c,x+20,444,172,44,'Abbrechen',dismissKeyboard,'cancel');
-        button(c,x+204,444,376,44,starting?'Laedt ...':keyboard==='homepage'?'Speichern':keyboard==='text'||keyboard.indexOf('wifi-')===0||keyboard.indexOf('vault-')===0?'Fertig':'Oeffnen',finishKeyboard,'done',{primary:true});
+        if(keyboard==='text')[['Links','ArrowLeft'],['Rechts','ArrowRight'],['Alles','a'],['Tab','Tab'],['Enter','Enter']].forEach((item,i)=>button(c,x+20+i*112,324,104,38,item[0],()=>browser.key(item[1],item[1]==='a'?{ctrl:true}:false),'edit-key-'+i));
+        if(keyboard!=='text')c.text(keyboard==='browser-auth-password'?'*'.repeat(Math.min(draft.length,36)):keyboard==='browser-auth-username'||keyboard==='browser-find'||keyboard==='browser-prompt'?fit(c,draft,18,SIDE-44,true):keyboard==='structured'?(draft||({date:'JJJJ-MM-TT',month:'JJJJ-MM',week:'JJJJ-Www',time:'HH:MM', 'datetime-local':'JJJJ-MM-TTTHH:MM'})[inputType]):keyboard.indexOf('vault-')===0?'*'.repeat(Math.min(draft.length,36)):keyboard.indexOf('wifi-')===0?'WLAN-Daten werden nicht protokolliert.':replaceDraft?'Erstes Zeichen ersetzt die Adresse.':'HTTPS wird automatisch ergaenzt.',x+22,351,18,C.muted,{literal:keyboard==='browser-find'||keyboard==='browser-prompt'||String(keyboard).indexOf('browser-auth-')===0});
+        button(c,x+20,370,172,40,'Leerzeichen',()=>type(' '),'space');
+        button(c,x+204,370,172,40,keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com',()=>type(keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com'),'suffix');
+        button(c,x+388,370,192,40,'Loeschen',()=>{if(keyboard==='text')return browser.key('Backspace');if(replaceDraft){draft='';replaceDraft=false;}else draft=draft.slice(0,-1);},'delete');
+        button(c,x+20,420,172,44,'Abbrechen',dismissKeyboard,'cancel');
+        button(c,x+204,420,376,44,starting?'Laedt ...':keyboard==='homepage'?'Speichern':keyboard==='text'||keyboard.indexOf('wifi-')===0||keyboard.indexOf('vault-')===0?'Fertig':'Oeffnen',finishKeyboard,'done',{primary:true});
     }
     renderLoop=ctx.loop('MAIN',12,()=>{
         W=(ctx.display&&ctx.display.browserWidth)||1600;
@@ -887,7 +991,7 @@ mgu.run({async start(ctx){
             page=null;tipLabels={};
             if(showPicture&&movie.playing)nativeBridge.drawMovie(ctx.display,cv,movie.surface.path,0,0,W,bottom-62);
             else cv.text('Film wird geöffnet ...',W/2,bottom/2,27,C.muted,{align:'center'});
-            cv.text(movie.name.slice(0,72),32,bottom-22,20,C.text,{literal:true});
+            cv.text(fit(cv,movie.name,20,W-300),32,bottom-22,20,C.text,{literal:true});
             button(cv,W-238,bottom-51,206,42,'Film schließen',()=>closeMovie(),'movie-close',{primary:true});
             cv.scroll=false;return ui.image('MAIN_GFX',cv);
         }
@@ -906,7 +1010,15 @@ mgu.run({async start(ctx){
         else if(panel==='network')belowTabs(cv,()=>drawNetwork(cv,bottom-TABS));
         else if(panel==='settings')belowTabs(cv,()=>drawSettings(cv,bottom-TABS));
         else if(panel==='remote')belowTabs(cv,()=>drawRemote(cv,bottom-TABS));
-        else if(landing||panel==='library')belowTabs(cv,()=>drawStart(cv,bottom-TABS));
+        else if(landing||panel==='library'){
+            if(!keyboard)drawStart(cv,bottom);
+            else{
+                globe(cv,68,152);
+                cv.text('Adresse oder Suche',115,163,34,C.text);
+                cv.text('Adresse eingeben oder das Web durchsuchen.',46,224,21,C.muted);
+                cv.text('Drehen zum Auswählen. Drücken zum Eingeben.',46,265,21,C.muted);
+            }
+        }
         else if(!showPicture){cv.text(parkedState().centerReason||'Bild nur im Stand und in P',W/2,280,27,C.muted,{align:'center'});}
         else if(frame&&gate.check().allowed){
             page={x:0,y:top,w:W-(keyboard?SIDE:0),h:bottom-top};
@@ -924,17 +1036,23 @@ mgu.run({async start(ctx){
             if(key!==resized&&Date.now()>=resizeRetry){resized=key;safe(async()=>{try{await browser.resize(width,height,zoom);resizeRetry=0;}catch(error){if(resized===key)resized='';resizeRetry=Date.now()+250;throw error;}});}
         }
         if(hidden&&!media.fullscreen){
-            cv.roundRect(12,8,60,28,9,'#131824');icon(cv,'more',42,22,C.text);
+            cv.roundRect(12,8,60,28,5,C.panel);icon(cv,'more',42,22,C.text);
             cv.target(12,8,60,28,()=>{browser.cancelController();webMode=false;reading=false;activity();},'show-toolbar');tipLabels['show-toolbar']='Browserleiste anzeigen';
         }
         if(showPicture&&media.fullscreen&&media.playerMode&&!nativePrompt()&&!panel&&!keyboard&&!media.hasSiteControls)drawVideoControls(cv,bottom);
-        if(keyboard){cv.targets=cv.targets.filter(t=>t.y<BAR+TABS||t.x+t.w<=W-SIDE);belowTabs(cv,()=>drawKeyboard(cv,bottom-TABS));}
+        if(keyboard){cv.targets=cv.targets.filter(t=>t.y<BAR+TABS||t.x+t.w<=W-SIDE);belowTabs(cv,()=>drawKeyboard(cv,bottom-TABS),true);}
         if(findBar&&!nativePrompt()&&!panel&&!keyboard)drawFind(cv,top);
         if(panel==='network'&&!wifiBusy&&Date.now()-wifiPoll>2500){wifiPoll=Date.now();safe(refreshWifi);}
         if(panel==='remote'&&remoteState&&remoteState.active&&!remoteBusy&&Date.now()-remotePoll>2000){remotePoll=Date.now();safe(async()=>{const s=await browser.request('remoteStatus');if(panel==='remote'){remoteState=s;showQR(s.url);}});}
         const focused=ctx.display&&ctx.display.focusKey,focusedKey=focused&&focused.slice(0,4)==='tgt:'?focused.slice(4):'';
         const hint=Date.now()<toastUntil?toast:storageIssue||!webMode&&!keyboard&&!panel&&!landing&&tipLabels[focusedKey];
-        if(hint&&!media.fullscreen){const w=Math.min(W-32,ascii(hint).length*10+42);cv.roundRect((W-w)/2,bottom-42,w,31,8,'#182236');cv.text(ascii(hint),(W-w)/2+20,bottom-20,17,C.text);}
+        if(hint&&!media.fullscreen){
+            const text=fit(cv,ascii(hint),19,W-80),w=Math.ceil(cv.textWidth(text,19,{literal:true}))+44;
+            const y=panel||keyboard?BAR+2:bottom-46;
+            cv.roundRect((W-w)/2,y,w,38,5,C.field);
+            cv.fillRect((W-w)/2,y+4,3,30,C.accent);
+            cv.text(text,W/2,y+26,19,C.text,{align:'center',literal:true});
+        }
         cv.scroll=false;return ui.image('MAIN_GFX',cv);
     });
     process.once('exit',()=>{clusterVideo.stop();if(movie)try{movie.surface.remove();}catch(e){}locale.close();browser.destroy();});

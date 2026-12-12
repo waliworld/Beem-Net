@@ -13,5 +13,11 @@ module.exports=function icon(c,name,x,y,color){
     else if(name==='expand'){poly([[-4,-10],[-11,-10],[-11,-3]]);poly([[4,-10],[11,-10],[11,-3]]);poly([[-4,10],[-11,10],[-11,3]]);poly([[4,10],[11,10],[11,3]]);}
     else if(name==='more'){for(let i=-1;i<=1;i++)c.circle(x+i*6,y,1.8,color);}
     else if(name==='search'){c.arc(x-2,y-2,6,8,0,360,color);line(4,4,10,10);}
+    else if(name==='grid'){
+        for(const a of [-10,2])for(const b of [-10,2])c.strokeRoundRect(x+a,y+b,8,8,1,1.8,color);
+    }
+    else if(name==='frequent')poly([[-11,8],[-11,1],[-11,8],[-3,8],[-3,-5],[-3,8],[5,8],[5,-10],[5,8],[11,8]]);
+    else if(name==='phone'){c.strokeRoundRect(x-7,y-12,14,24,3,2,color);line(-2,8,2,8);}
+    else if(name==='play'){c.arc(x,y,10,12,0,360,color);c.fill([[x-3,y-5],[x+5,y],[x-3,y+5]],color);}
     else if(name==='cursor'){poly([[-8,-11],[-8,10],[-2,4],[3,12],[7,10],[2,2],[10,2],[-8,-11]]);}
 };

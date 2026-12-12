@@ -85,3 +85,20 @@ test('Repeated navigation metadata leaves the current history file alone',()=>{
     store.visit('https://example.org/','Updated',false);
     assert.equal(saves,2);assert.equal(store.data.history[0].title,'Updated');
 });
+
+test('A failed preferences write keeps the last saved home page and bookmarks',()=>{
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'beem-preferences-'));
+    try{
+        const s=new BrowserState(dir),url='https://example.org/';
+        assert.equal(s.set('homepage',url),true);
+        assert.equal(s.toggleBookmark(url,'Page'),true);
+        fs.mkdirSync(s.file+'.partial');
+        assert.equal(s.set('homepage',''),false);
+        assert.equal(s.set('blockAds',true),false);
+        assert.equal(s.toggleBookmark(url),false);
+        assert.equal(s.data.homepage,url);
+        assert.equal(s.data.blockAds,false);
+        assert(s.bookmarked(url));
+        assert.deepEqual(new BrowserState(dir).data,s.data);
+    }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

@@ -87,7 +87,10 @@ class BrowserSession extends EventEmitter {
             await pipe.send('Target.setDiscoverTargets',{discover:true});
             if(epoch!==this.epoch)throw new Error('Browserstart abgebrochen');
             const store=this.options.profileStore,saved=launchOptions&&launchOptions.restore===true&&store&&typeof store.loadTabs==='function'?await store.loadTabs():null;
-            if(saved&&saved.tabs.length)await this.restoreSavedTabs(saved);
+            // A single empty start tab has no page to resume. Let a newly
+            // configured homepage open without discarding real saved sessions.
+            const emptyStart=saved&&saved.tabs.length===1&&saved.tabs[0]==='';
+            if(saved&&saved.tabs.length&&!(emptyStart&&url))await this.restoreSavedTabs(saved);
             else await this._newTab(url||'');
             this.requireAllowed();if(this.pipe!==pipe||this.epoch!==epoch)throw new Error('Browserstart abgebrochen');
             this.restoringTabs=false;this.checkpointTabs();

@@ -70,15 +70,40 @@ const signals={proxy:async iface=>iface,onAvailable:async(proxy,fn)=>fn(true),ca
 }};
 const ctx={ui,signals,display,dataDir:data,log:{info(){},warn(){}},controller:{onInput(fn){controllerInput=fn;}},hideButton(){},onTap(){},onScroll(){},loop(name,hz,fn){assert.equal(hz,12);tick=fn;},canvas(w,h){
     if(!recorder){recorder=new Recorder(w,h);const text=recorder.text.bind(recorder);recorder.text=(label,x,y,size,color,opts)=>{recorder.textCalls.push({label:String(label),x,y});return text(label,x,y,size,color,opts);};}
-    recorder.reset();recorder.textCalls=[];recorder.extra=13;return recorder;
+    recorder.reset();recorder.textCalls=[];recorder.extra=w===1960?0:13;return recorder;
 }};
 require.cache[require.resolve(root+'/kit/mgu')]={exports:{run:opts=>{ready=opts.start(ctx);}}};
 require.cache[require.resolve(root+'/browser_client')]={exports:FakeBrowser};
 const interval=global.setInterval;global.setInterval=(fn,ms)=>{const t=interval(fn,ms);timers.push(t);return t;};
 require(root+'/app');global.setInterval=interval;
-const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Missing target '+key);await t.run();tick();};
+function snapshot(name){
+    const canvas=new Canvas(display.browserWidth||1600,520+frame.extra);
+    play(frame.words(),canvas);
+    fs.writeFileSync(path.resolve(__dirname,'../.local/'+name+'-preview.png'),canvas.png());
+}
+function checkTargets(){
+    const targets=frame.targets.filter(t=>!t.controllerOnly);
+    for(let i=0;i<targets.length;i++){
+        const a=targets[i];
+        assert(a.x>=0&&a.y>=0&&a.x+a.w<=(display.browserWidth||1600)&&a.y+a.h<=520+frame.extra,'Outside display: '+a.key);
+        for(const b of targets.slice(i+1)){
+            assert(a.x+a.w<=b.x||b.x+b.w<=a.x||a.y+a.h<=b.y||b.y+b.h<=a.y,'Overlapping controls: '+a.key+' and '+b.key);
+        }
+    }
+}
+const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Missing target '+key);await t.run();tick();checkTargets();};
 (async()=>{try{
     await ready;browser.emit('ready');await new Promise(r=>setImmediate(r));tick();assert(frame.targets.some(t=>t.key==='home'));assert(!frame.targets.some(t=>t.key==='address'));
+    for(const width of [1960,1600]){
+        display.browserWidth=width;
+        tick();checkTargets();snapshot('home-'+width);
+        await press('home-media');
+        const yes=browser.locale.toLowerCase().startsWith('de')?'Ja':'Yes';
+        assert(frame.textCalls.some(t=>t.label==='H.264: '+yes+'   VP9: '+yes),'Codec support follows the active language');
+        await press('streaming-back');assert.equal(display.focusKey,'tgt:home-media');
+        await press('home-remote');await press('remote-back');assert.equal(display.focusKey,'tgt:home-remote');
+        await press('settings');snapshot('settings-'+width);await press('home-edit');await press('mode-symbols');await press('cancel');await press('settings-done');
+    }
     const frequent=frame.targets.find(t=>t.key==='list-frequent'),label=frame.textCalls.find(t=>['Frequently visited','Häufig besucht'].includes(t.label));
     assert(label&&label.y>frequent.y&&label.y<frequent.y+frequent.h,'Translated text and its hit target must share the tab-row offset');
     await press('urlbar');assert(frame.targets.some(t=>t.key==='mode-123'));await press('key-0-0');await press('suffix');await press('done');
@@ -212,7 +237,7 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     browser.request=function(op,args){if(op==='pageFocus'){controllerCalls.push(op);return new Promise(resolve=>finishController=resolve);}if(op==='pagePress'){controllerCalls.push(op);return Promise.resolve({});}return originalRequest.call(this,op,args);};
     const heldTurn=RealBrowserClient.prototype.focusPage.call(browser,1);await new Promise(r=>setImmediate(r));
     const queuedTurn=RealBrowserClient.prototype.focusPage.call(browser,2),queuedPress=RealBrowserClient.prototype.pressPage.call(browser);
-    browser.emit('input',{editable:true,password:false});tick();assert(frame.targets.some(t=>t.key==='keyboard-close'),'Editable input opens the native keyboard');
+    browser.emit('input',{editable:true,password:false});tick();checkTargets();assert(frame.targets.some(t=>t.key==='keyboard-close'),'Editable input opens the native keyboard');
     assert((await Promise.all([heldTurn,queuedTurn,queuedPress])).every(r=>r.cancelled),'Opening the keyboard cancels old page turns and activation');
     finishController({});await new Promise(r=>setImmediate(r));assert.deepEqual(controllerCalls,['pageFocus'],'No hidden webpage focus or activation follows the keyboard transition');browser.request=originalRequest;
     await press('keyboard-close');browser.emit('input',{editable:false});

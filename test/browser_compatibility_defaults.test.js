@@ -7,7 +7,7 @@ function fixture(){
 test('pages keep native codec detection, prefer reduced motion and opt into content blocking',async()=>{
     const f=fixture();await f.browser.applyPagePerformance('a');
     assert.deepEqual(f.calls,[{method:'Network.setBlockedURLs',params:{urls:[]},session:'a'},
-        {method:'Emulation.setEmulatedMedia',params:{features:[{name:'prefers-reduced-motion',value:'reduce'}]},session:'a'}]);
+        {method:'Emulation.setEmulatedMedia',params:{features:[{name:'prefers-reduced-motion',value:'reduce'},{name:'prefers-color-scheme',value:'dark'}]},session:'a'}]);
     await f.browser.setContentBlocking(true);
     assert(f.calls.slice(-2).every(call=>call.params.urls.some(url=>url.includes('doubleclick.net'))));
     await f.browser.applyPagePerformance('new');assert(f.calls[f.calls.length-2].params.urls.length>0,'Chosen blocking applies to newly opened tabs');

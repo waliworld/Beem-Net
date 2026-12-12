@@ -17,7 +17,10 @@ module.exports={
     async applyPagePerformance(session,pipe){
         pipe=pipe||this.pipe;
         await pipe.send('Network.setBlockedURLs',{urls:this.contentBlocking===true?BLOCK_PATTERNS:[]},session).catch(()=>{});
-        await pipe.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]},session).catch(()=>{});
+        await pipe.send('Emulation.setEmulatedMedia',{features:[
+            {name:'prefers-reduced-motion',value:'reduce'},
+            {name:'prefers-color-scheme',value:'dark'}
+        ]},session).catch(()=>{});
     },
     async setContentBlocking(enabled){
         this.contentBlocking=enabled!==false;

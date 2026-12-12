@@ -1,6 +1,7 @@
 'use strict';
 // Native browser prompts stay outside the website's rendered surface. Website
 // text is displayed as literal text and responses retain the broker's ID.
+const {colors:C,fit}=require('./browser_theme');
 class BrowserChrome {
     constructor(options){
         this.options=options;this.browser=options.browser;this.dialog=null;this.auth=null;this.authUsername='';this.authPassword='';this.filesState={downloads:[],chooser:null};this.offset=0;this.prompt='';this.busy=false;this.permissionRequests=new Map();this.permissions=null;
@@ -35,60 +36,60 @@ class BrowserChrome {
         const words=String(value||'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'').split(/\s+/),lines=[];let line='';
         for(const word of words){if((line+' '+word).length>105&&line){lines.push(line);line='';}for(let i=0;i<word.length;i+=105){const part=word.slice(i,i+105);if(i+105<word.length){lines.push(line?line+' '+part:part);line='';}else line+=(line?' ':'')+part;}}
         if(line)lines.push(line);const max=Math.max(0,lines.length-5);this.offset=Math.min(this.offset,max);
-        lines.slice(this.offset,this.offset+5).forEach((text,index)=>this.literal(c,text,64,y+index*29,22,'#f4f6f9',110));
+        lines.slice(this.offset,this.offset+5).forEach((text,index)=>this.literal(c,text,64,y+index*29,22,C.text,110));
         if(max){this.options.button(c,64,352,180,40,'Zurueck',()=>{this.offset=Math.max(0,this.offset-5);},'browser-message-prev');this.options.button(c,256,352,180,40,'Weitere',()=>{this.offset=Math.min(max,this.offset+5);},'browser-message-next');}
     }
     draw(c,bottom,mode){
         const button=this.options.button,dialog=this.dialog,auth=this.auth,permission=this.permission(),chooser=this.filesState.chooser;
-        c.fillRect(0,58,1600,bottom-58,'#1b222c');
+        c.fillRect(0,58,1600,bottom-58,C.bg);
         if(dialog){
-            c.text(dialog.type==='beforeunload'?'Seite verlassen?':'Meldung der Webseite',64,114,32,'#f4f6f9');
-            this.literal(c,dialog.origin||dialog.tabTitle,64,150,19,'#78bfff',120);this.lines(c,dialog.message,195);
+            c.text(dialog.type==='beforeunload'?'Seite verlassen?':'Meldung der Webseite',64,114,32,C.text);
+            this.literal(c,dialog.origin||dialog.tabTitle,64,150,19,C.accent,120);this.lines(c,dialog.message,195);
             if(dialog.type==='prompt')button(c,64,399,860,42,this.prompt?this.prompt.slice(0,65):this.text('Antwort eingeben'),()=>this.options.editPrompt(this.prompt),'browser-prompt-edit',{enabled:!this.busy,literal:true});
             if(dialog.type!=='alert')button(c,1020,bottom-58,246,42,'Abbrechen',()=>this.respondDialog(dialog.id,false),'browser-dialog-cancel',{enabled:!this.busy});
             button(c,1288,bottom-58,246,42,dialog.type==='beforeunload'?'Verlassen':'OK',()=>this.respondDialog(dialog.id,true),'browser-dialog-accept',{enabled:!this.busy,primary:true});return;
         }
         if(auth){
             const authBusy=this.busy||auth.busy;
-            c.text(auth.isProxy?'Proxy-Anmeldung':'Anmeldung der Webseite',64,114,32,'#f4f6f9');this.literal(c,auth.origin,64,154,20,'#78bfff',120);this.literal(c,auth.realm||'',64,190,19,'#a2afc0',120);
+            c.text(auth.isProxy?'Proxy-Anmeldung':'Anmeldung der Webseite',64,114,32,C.text);this.literal(c,auth.origin,64,154,20,C.accent,120);this.literal(c,auth.realm||'',64,190,19,C.muted,120);
             button(c,64,225,860,44,this.authUsername?this.authUsername.slice(0,65):this.text('Benutzername eingeben'),()=>this.options.editAuth(auth.id,'username',this.authUsername),'browser-auth-username',{enabled:!authBusy,literal:true});
             button(c,64,285,860,44,this.authPassword?'*'.repeat(Math.min(40,this.authPassword.length)):this.text('Passwort eingeben'),()=>this.options.editAuth(auth.id,'password',this.authPassword),'browser-auth-password',{enabled:!authBusy,literal:true});
-            if(/^http:/.test(auth.origin))c.text('HTTP-Verbindung ist nicht verschluesselt.',64,370,19,'#a2afc0');
+            if(/^http:/.test(auth.origin))c.text('HTTP-Verbindung ist nicht verschluesselt.',64,370,19,C.muted);
             button(c,1020,bottom-58,246,42,'Abbrechen',()=>this.respondAuth(auth.id,true),'browser-auth-cancel',{enabled:!authBusy});
             button(c,1288,bottom-58,246,42,'Anmelden',()=>this.respondAuth(auth.id,false),'browser-auth-submit',{enabled:!authBusy,primary:true});return;
         }
         if(permission){
-            c.text('Berechtigung fuer diese Webseite',64,114,32,'#f4f6f9');
-            this.literal(c,permission.origin,64,154,20,'#78bfff',120);
-            if(permission.embeddingOrigin!==permission.origin)this.literal(c,this.text('Eingebettet in')+' '+permission.embeddingOrigin,64,187,18,'#a2afc0',125);
+            c.text('Berechtigung fuer diese Webseite',64,114,32,C.text);
+            this.literal(c,permission.origin,64,154,20,C.accent,120);
+            if(permission.embeddingOrigin!==permission.origin)this.literal(c,this.text('Eingebettet in')+' '+permission.embeddingOrigin,64,187,18,C.muted,125);
             this.lines(c,(permission.permissions||[]).map(name=>this.permissionLabel(name)).join(', '),239);
             button(c,1020,bottom-58,246,42,'Blockieren',()=>this.browser.request('permissionAnswer',{permissionId:permission.id,setting:'denied'}),'browser-permission-deny');
             button(c,1288,bottom-58,246,42,'Erlauben',()=>this.browser.request('permissionAnswer',{permissionId:permission.id,setting:'granted'}),'browser-permission-allow',{primary:true});return;
         }
         if(chooser){
-            c.text('Datei fuer die Webseite auswaehlen',64,114,32,'#f4f6f9');
-            this.literal(c,chooser.origin||'',64,154,19,'#78bfff',125);
-            c.text('Datei auf dem Handy auswaehlen und an diese Webseite senden.',64,211,22,'#f4f6f9');
-            this.literal(c,chooser.accept?this.text('Dateitypen:')+' '+chooser.accept:this.text('Alle Dateitypen'),64,252,20,'#a2afc0',115);
-            c.text(chooser.multiple?'Mehrere Dateien sind erlaubt.':'Eine Datei ist erlaubt.',64,293,20,'#a2afc0');
+            c.text('Datei fuer die Webseite auswaehlen',64,114,32,C.text);
+            this.literal(c,chooser.origin||'',64,154,19,C.accent,125);
+            c.text('Datei auf dem Handy auswaehlen und an diese Webseite senden.',64,211,22,C.text);
+            this.literal(c,chooser.accept?this.text('Dateitypen:')+' '+chooser.accept:this.text('Alle Dateitypen'),64,252,20,C.muted,115);
+            c.text(chooser.multiple?'Mehrere Dateien sind erlaubt.':'Eine Datei ist erlaubt.',64,293,20,C.muted);
             button(c,64,343,450,46,'Handy verbinden / Datei senden',()=>this.options.openRemote(),'browser-chooser-phone',{primary:true});
             button(c,1288,bottom-58,246,42,'Abbrechen',()=>this.browser.request('cancelFileChooser',{chooserId:chooser.id}),'browser-chooser-cancel');return;
         }
         if(mode==='browser-permissions'){
-            const state=this.permissions||{};c.text('Website-Berechtigungen',64,114,32,'#f4f6f9');this.literal(c,state.origin||this.text(state.reason||'Zuerst eine Webseite oeffnen'),64,150,19,'#78bfff',125);
+            const state=this.permissions||{};c.text('Website-Berechtigungen',64,114,32,C.text);this.literal(c,state.origin||this.text(state.reason||'Zuerst eine Webseite oeffnen'),64,150,19,C.accent,125);
             (state.permissions||[]).forEach((item,index)=>{
-                const y=191+index*42;this.literal(c,this.permissionLabel(item.name),64,y,22,'#f4f6f9',45);this.literal(c,this.text(({granted:'Erlaubt',denied:'Blockiert',prompt:'Fragen',unsupported:'Nicht verfuegbar'})[item.state]||item.state),615,y,18,'#a2afc0',30);
+                const y=191+index*42;this.literal(c,this.permissionLabel(item.name),64,y,22,C.text,45);this.literal(c,this.text(({granted:'Erlaubt',denied:'Blockiert',prompt:'Fragen',unsupported:'Nicht verfuegbar'})[item.state]||item.state),615,y,18,C.muted,30);
                 [['Erlauben','granted'],['Blockieren','denied'],['Fragen','prompt']].forEach((choice,n)=>button(c,980+n*190,y-26,178,36,choice[0],()=>this.setPermission(item.name,choice[1],state.origin),'browser-permission-'+index+'-'+n,{enabled:state.available&&item.state!=='unsupported',primary:item.state===choice[1]}));
             });
             button(c,1288,bottom-58,246,42,'Fertig',()=>this.options.close(),'browser-permissions-done',{primary:true});return;
         }
-        c.text('Downloads',64,114,34,'#f4f6f9');
+        c.text('Downloads',64,114,34,C.text);
         const items=this.filesState.downloads||[],count=3,max=Math.max(0,items.length-count);this.offset=Math.min(this.offset,max);
-        if(!items.length)c.text('Noch keine Downloads.',64,180,24,'#a2afc0');
+        if(!items.length)c.text('Noch keine Downloads.',64,180,24,C.muted);
         items.slice(this.offset,this.offset+count).forEach((item,index)=>{
-            const y=160+index*85;this.literal(c,item.name,64,y,23,'#f4f6f9',77);
+            const y=160+index*85;this.literal(c,fit(c,item.name,23,850),64,y,23,C.text);
             const amount=Math.round((item.received||0)/1024)+' KiB'+(item.total?' / '+Math.round(item.total/1024)+' KiB':'');
-            this.literal(c,amount+' · '+this.text(({downloading:'Wird geladen',completed:'Abgeschlossen',cancelled:'Abgebrochen',failed:'Fehlgeschlagen'})[item.state]||item.state||''),64,y+29,18,'#a2afc0',115);
+            this.literal(c,amount+' · '+this.text(({downloading:'Wird geladen',completed:'Abgeschlossen',cancelled:'Abgebrochen',failed:'Fehlgeschlagen'})[item.state]||item.state||''),64,y+29,18,C.muted,115);
             const active=item.state==='downloading';button(c,1190,y-24,344,42,active?'Abbrechen':'Loeschen',()=>this.browser.request(active?'cancelDownload':'deleteDownload',{downloadId:item.id}),'browser-download-'+index);
             if(this.options.playMovie&&item.state==='completed'&&/\.mp4$/i.test(item.name))button(c,940,y-24,230,42,'Film abspielen',()=>this.options.playMovie(item),'browser-movie-'+index,{enabled:this.options.movieAllowed()});
         });

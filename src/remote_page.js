@@ -8,34 +8,37 @@ const {markup,literal}=phoneText(language);
 const HTML=`<!doctype html>
 <html lang="${language==='de'?'de':'en'}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="dark"><title>${markup("Beem-Net phone remote","BMW Browser – Fernbedienung")}</title>
+<meta name="color-scheme" content="dark"><meta name="theme-color" content="#050608"><title>${markup("Beem-Net phone remote","BMW Browser – Fernbedienung")}</title>
 <style>
-:root{--bg:#0e131a;--card:#18202b;--field:#222c39;--line:#2f3b4b;--text:#f2f5f9;--muted:#9eacbd;--accent:#78bfff;--warn:#ffbc8e;--ok:#7be0b5}
+:root{--bg:#050608;--card:#101318;--field:#1d2228;--line:#373e46;--text:#f5f6f8;--muted:#adb6c1;--accent:#ff906f;--warn:#ffbc8e;--ok:#7be0b5}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 main{max-width:720px;margin:0 auto;padding:12px 14px calc(24px + env(safe-area-inset-bottom))}
 header{display:flex;align-items:center;gap:10px;margin:4px 0 12px}
 header h1{font-size:18px;margin:0;flex:1}
 .dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}.dot.on{background:var(--ok)}.dot.off{background:var(--warn)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
-.card h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 8px;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px}
+.card h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);margin:0 0 10px;font-weight:600}
 .page{font-size:14px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:8px}
 .page b{color:var(--text);font-weight:600}
-.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
-input,textarea,select{width:100%;background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;font:inherit;font-size:17px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1 1 74px;min-width:0;overflow-wrap:anywhere}
+input,textarea,select{width:100%;background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:12px;font:inherit;font-size:17px}
+::placeholder{color:var(--muted);opacity:1}
 textarea{min-height:76px;resize:vertical}
-button{background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:inherit;font-weight:600;min-height:44px}
-button.primary{background:#2d5a83;border-color:#3d74a6}button:active{transform:scale(.98)}button:disabled{opacity:.45}
-.screen{position:relative;border-radius:10px;overflow:hidden;background:#000;touch-action:none;aspect-ratio:10/3}
+button{background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:11px 12px;font:inherit;font-weight:600;min-height:44px}
+button.primary{background:#9e3021;border-color:#d3513a}button:active{background:#41201c;border-color:var(--accent)}button:disabled{opacity:.45}
+.screen{position:relative;border-radius:6px;overflow:hidden;background:#000;touch-action:none;aspect-ratio:10/3}
 .screen img{display:block;width:100%;height:100%;object-fit:contain;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .screen .hint{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:14px;text-align:center;padding:16px}
 .ripple{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:2px solid var(--accent);pointer-events:none;animation:r .45s ease-out forwards}
 @keyframes r{from{opacity:1;transform:scale(.4)}to{opacity:0;transform:scale(1.6)}}
 .tabs{display:flex;flex-direction:column;gap:6px}.tab{text-align:left;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tab.active{border-color:var(--accent)}
-label.check{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:14px;margin-top:8px}label.check input{width:auto}
-#toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#253243;border:1px solid var(--line);padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
+label.check{display:flex;min-height:36px;align-items:center;gap:8px;color:var(--muted);font-size:14px;margin-top:8px}label.check input{width:22px;height:22px;flex-shrink:0;accent-color:#9e3021}
+#toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#262b32;border:1px solid var(--line);padding:10px 16px;border-radius:6px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:90vw}
 #toast.show{opacity:1}
 .small{font-size:13px;color:var(--muted);margin:6px 0 0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(prefers-reduced-motion:reduce){.ripple{animation:none}#toast{transition:none}}
 </style></head><body><main>
 <header><span id="dot" class="dot"></span><h1>Beem-Net</h1><span id="status" class="small" style="margin:0">${markup("Connecting…","Verbinde …")}</span></header>
 
@@ -51,7 +54,7 @@ label.check{display:flex;align-items:center;gap:8px;color:var(--muted);font-size
 <p class="small">${markup("Scroll at the point you touch. Choose Drag or select text to move items or select text.","Scrollen wirkt an der berührten Stelle. Zum Markieren oder Verschieben „Ziehen“ wählen.")}</p>
 <div class="row" style="margin-top:8px"><button data-op="back">${markup("‹ Back","‹ Zurück")}</button><button data-op="forward">${markup("Forward ›","Vor ›")}</button><button data-op="reload">${markup("Reload","Neu laden")}</button></div>
 <div class="row" style="margin-top:8px"><button data-scroll="-300">${markup("▲ Up","▲ Hoch")}</button><button data-scroll="300">${markup("▼ Down","▼ Runter")}</button></div>
-<div class="row" style="margin-top:8px"><button data-scroll-x="-300">${markup("◀ Left","◀ Links")}</button><button data-scroll-x="300">${markup("Right ▶","Rechts ▶")}</button></div>
+<div class="row" style="margin-top:8px"><button data-scroll-x="-300">${markup("‹ Left","‹ Links")}</button><button data-scroll-x="300">${markup("Right ›","Rechts ›")}</button></div>
 </section>
 
 <section class="card"><h2 id="texttitle">${markup("Enter text","Text eingeben")}</h2>
@@ -72,10 +75,10 @@ label.check{display:flex;align-items:center;gap:8px;color:var(--muted);font-size
 
 <section class="card"><h2>Tabs</h2><div class="tabs" id="tabs"></div></section>
 <p class="small">${markup("The remote works on the car’s Wi-Fi or hotspot. It disconnects after 30 minutes of inactivity.","Die Verbindung bleibt nur im WLAN des Fahrzeugs bzw. Hotspots und endet nach 30 Minuten ohne Nutzung.")}</p>
-</main><div id="toast"></div>
+</main><div id="toast" role="status"></div>
 <script>
 (function(){
-var token=location.pathname.split('/')[2]||'',state={},lastFrame=0,busy=false,shotURL=null,lastPoint=null,frameBusy=false,frameETag='';
+var token=location.pathname.split('/')[2]||'',state={},tabsKey='',shotURL=null,lastPoint=null,frameBusy=false,frameETag='';
 var $=function(id){return document.getElementById(id)};
 function modifiers(ev){return ev?{ctrl:!!ev.ctrlKey,alt:!!ev.altKey,meta:!!ev.metaKey,shift:!!ev.shiftKey}:{ctrl:$('mod-ctrl').checked,alt:$('mod-alt').checked,meta:$('mod-meta').checked,shift:$('mod-shift').checked}}
 function toast(t){var e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(function(){e.classList.remove('show')},2600)}
@@ -84,8 +87,12 @@ function api(path,body){
   .then(function(r){if(r.status===401){stop(${literal("Connection expired. Open a new QR code in Beem-Net.","Verbindung abgelaufen – am Browser einen neuen QR-Code anzeigen.")});throw new Error('expired')}return r.json().then(function(j){if(!r.ok)throw new Error(j.error||${literal("Request failed","Fehler")});return j})})
 }
 var stopped=false;
-function stop(t){stopped=true;$('dot').className='dot off';$('status').textContent=${literal("Disconnected","Getrennt")};toast(t)}
-function act(m,ok){if(stopped)return Promise.resolve();return api('/api/action',m).then(function(j){if(j.state)render(j.state);if(ok)toast(ok);refreshFrame(true);return j}).catch(function(e){if(e.message!=='expired')toast(e.message);return {ok:false}})}
+function clearFrame(){
+  if(shotURL){$('shot').removeAttribute('src');URL.revokeObjectURL(shotURL);shotURL=null}
+  frameETag='';$('hint').style.display='flex'
+}
+function stop(t){stopped=true;clearFrame();$('dot').className='dot off';$('status').textContent=${literal("Disconnected","Getrennt")};toast(t)}
+function act(m,ok){if(stopped)return Promise.resolve();return api('/api/action',m).then(function(j){if(j.state)render(j.state);if(ok)toast(ok);refreshFrame();return j}).catch(function(e){if(e.message!=='expired')toast(e.message);return {ok:false}})}
 function render(s){
   state=s;var on=s.running&&s.foreground;
   $('dot').className='dot '+(on?'on':'off');
@@ -97,18 +104,21 @@ function render(s){
   $('mask-option').style.display=structured||s.password?'none':'flex';$('replace-option').style.display=structured?'none':'flex';$('enter-option').style.display=structured?'none':'flex';
   if(structured&&$('structured').getAttribute('data-field-type')!==s.type){$('structured').setAttribute('data-field-type',s.type);$('structured').type=s.type;$('structured').step='any';$('structured').placeholder=s.type==='week'?${literal("YYYY-Www","JJJJ-Www")}:s.type==='month'?${literal("YYYY-MM","JJJJ-MM")}:s.type==='time'?'HH:MM':s.type==='date'?${literal("YYYY-MM-DD","JJJJ-MM-TT")}:${literal("YYYY-MM-DDTHH:MM","JJJJ-MM-TTTHH:MM")};$('structured').value=''}
   $('texttitle').textContent=structured?${literal("Enter a date or time","Datum oder Zeit eingeben")}:pw?${literal("Enter password","Passwort eingeben")}:s.editable?${literal("Text for the selected field","Text für das ausgewählte Feld")}:${literal("Enter text","Text eingeben")};
+  // Preserve keyboard focus and taps while the periodic state poll runs.
+  var nextTabs=JSON.stringify(s.tabs||[]);
+  if(nextTabs===tabsKey)return;
+  tabsKey=nextTabs;
   var list=$('tabs');list.innerHTML='';(s.tabs||[]).forEach(function(t){var e=document.createElement('button');e.className='tab'+(t.active?' active':'');e.textContent=(t.title||t.url||${literal("New tab","Neuer Tab")});e.onclick=function(){act({op:'selectTab',id:t.id})};list.appendChild(e)});
   if(!(s.tabs||[]).length){var p=document.createElement('p');p.className='small';p.textContent=${literal("No open tabs.","Keine offenen Tabs.")};list.appendChild(p)}
 }
 function poll(){if(stopped)return;api('/api/state').then(render).catch(function(){}).then(function(){setTimeout(poll,1500)})}
-function refreshFrame(soon){
+function refreshFrame(){
   if(stopped||document.hidden||frameBusy)return;frameBusy=true;
   var headers={'X-Remote-Token':token};if(frameETag)headers['If-None-Match']=frameETag;
   fetch('/api/frame',{headers:headers,cache:'no-store'}).then(function(r){
-    if(r.status===200)return r.blob().then(function(b){frameETag=r.headers.get('ETag')||'';var u=URL.createObjectURL(b);$('shot').src=u;if(shotURL)URL.revokeObjectURL(shotURL);shotURL=u;$('hint').style.display='none'});
-    if(r.status===204){$('hint').style.display='flex'}
+    if(r.status===200)return r.blob().then(function(b){if(stopped)return;frameETag=r.headers.get('ETag')||'';var u=URL.createObjectURL(b);$('shot').src=u;if(shotURL)URL.revokeObjectURL(shotURL);shotURL=u;$('hint').style.display='none'});
+    if(r.status===204)clearFrame()
   }).catch(function(){}).then(function(){frameBusy=false});
-  if(soon){setTimeout(function(){refreshFrame()},350);setTimeout(function(){refreshFrame()},1000)}
 }
 setInterval(function(){refreshFrame()},250);
 document.addEventListener('visibilitychange',function(){if(!document.hidden){refreshFrame();}});

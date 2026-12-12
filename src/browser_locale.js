@@ -1,6 +1,9 @@
 'use strict';
 // Language comes from the same CurrentVehicleUnits object the BMW SDK uses.
 const en={
+ 'Schnellzugriff beim Start anzeigen':'Show Quick access on startup',
+ 'Adresse eingeben oder das Web durchsuchen.':'Enter a web address or search the web.',
+ 'Drehen zum Auswählen. Drücken zum Eingeben.':'Turn to choose a key. Press to type.',
  'Drehen zum Scrollen. Drücken zum Auswählen. Links zur Leiste.':'Turn to scroll. Press to select. Tilt left for the toolbar.',
  'Drehen zum Auswählen. Drücken zum Öffnen. Rechts zum Scrollen.':'Turn to select. Press to open. Tilt right to scroll.',
  'Anmeldeeingabe ist zu lang':'The sign-in entry is too long',
@@ -30,7 +33,7 @@ Object.assign(en,{
  'Fahrzeug-Audioausgabe nicht bereit.':'Vehicle audio output is not ready.',
  'Kein Audio-Ausgang erkannt':'No audio output detected',
  'DRM-Modul nicht verwendbar; Konfiguration prüfen':'DRM module unavailable; check its configuration',
- 'Widevine fehlt. Das private Widevine-Paket über USB installieren.':'Widevine is missing. Install the private Widevine package through USB.',
+ 'Widevine fehlt. Beem-Net im MGU Store aktualisieren.':'Widevine is missing. Update Beem-Net in the MGU Store.',
  'Widevine installiert, konnte aber nicht geladen werden':'Widevine is installed but could not load',
  'Kein Widevine-Modul installiert; geschützte Streams benötigen ein eigenes Modul':'Widevine is not installed; protected streams require your own module',
  'Audioquelle wird bereits verwendet.':'The audio source is already in use.',

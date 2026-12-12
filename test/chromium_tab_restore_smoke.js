@@ -21,6 +21,10 @@ async function loaded(addresses){for(let i=0;i<100;i++){if(addresses.every(url=>
     const activeSession=browser.session;await browser.closeTab(browser.tabs[1].id);
     assert.equal(browser.session,activeSession);assert.equal(browser.tabs.length,1);assert.deepEqual(requests,['/first']);
     browser.stop('closed inactive tab');await browser.closing;assert.deepEqual(await store.loadTabs(),{tabs:[first],active:0});
+    await store.saveTabs([{id:'blank',url:''}],'blank');
+    await browser.start(first,{restore:true});await loaded([first]);
+    assert.equal(browser.tabs.length,1,'An empty saved tab does not suppress the configured homepage');
+    browser.stop('homepage after blank tab');await browser.closing;
     await browser.start(second);await loaded([second]);assert.equal(browser.tabs.length,1,'Explicit navigation starts only the requested page');browser.stop('explicit tab');await browser.closing;await store.configure({rememberSessions:false});await browser.start('',{restore:true});assert.equal(browser.tabs.length,1);assert.equal(browser.tabs[0].url,'');
     browser.stop('before interrupted restoration');await browser.closing;await store.configure({rememberSessions:true});await store.saveTabs([{id:'first',url:first},{id:'second',url:second}],'second');const complete=await store.loadTabs(),original=browser._newTab;let interrupted=false;browser._newTab=async function(...args){const result=await original.apply(this,args);if(!interrupted){interrupted=true;assert.equal(this.activeTab,this.tabs[1].id);this.stop('foreground lost during restore fixture');}return result;};let stoppedError;try{await browser.start('',{restore:true});}catch(e){stoppedError=e;}finally{browser._newTab=original;}await browser.closing;assert(stoppedError,'Interrupted restoration must stop');assert.deepEqual(await store.loadTabs(),complete,'The complete saved list survives a partial restore');
     console.log('TAB_RESTORE_RESULT '+JSON.stringify({success:true,twoURLs:true,activeTab:true,lazyRequests:true,closeInactive:true,explicitOverride:true,repeatedStop:true,disabledClears:true,interruptedRestore:true,getURLsOnly:true,sandbox:true}));
