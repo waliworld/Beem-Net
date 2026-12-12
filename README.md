@@ -29,6 +29,8 @@ from a local web server; the scroll and the tap in them were sent as touches.
 New in 1.2.1: the app retries a failed picture stream restart and skips intermediate pictures when the renderer is
 busy. Websites see Chromium's video format support. Quick access confirms a pin or unpin once it has been saved.
 
+Beem-Net 1.2.8 raises the iDrive 7 cluster preview limit from 10 to **60 fps**. The source video, head unit and renderer bandwidth determine the displayed frame rate. [Cluster playback and benchmark](docs/cluster-media-handoff.md)
+
 Beem-Net 1.2.7 installs licensed Widevine with the MGU Store update and reports its status in Media & Streaming. [Widevine installation](docs/DRM.md)
 
 Beem-Net 1.2.5 loads saved background tabs on demand, avoids repeated renderer setup during navigation, and reduces the amount of picture data Fast mode processes during fullscreen web video.

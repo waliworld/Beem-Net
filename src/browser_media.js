@@ -220,7 +220,7 @@ module.exports={
         const tab=this.tabs.find(item=>item.id===this.activeTab);
         if(this.options.mediaDisabled||!tab||!youtubeVideoURL(tab.url))return {};
         const context=this.mediaContext(true);
-        const reply=await context.send('Runtime.evaluate',{expression:captureScript,returnByValue:true},700);
+        const reply=await context.send('Runtime.evaluate',{expression:captureScript,awaitPromise:true,returnByValue:true},700);
         const atlas=reply.result&&reply.result.value;
         if(!context.valid()||reply.exceptionDetails||typeof atlas!=='string'||atlas.length!==ATLAS_BYTES*4/3)return {};
         return {atlas};

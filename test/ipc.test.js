@@ -13,3 +13,25 @@ test('IPC erhält große Pixelframes über viele Teile und den nächsten JSON-Be
     const text=Buffer.from('{"ready":true}'),j=Buffer.alloc(8);j.writeUInt32LE(1);j.writeUInt32LE(text.length,4);socket.write(Buffer.concat([j,text]));
     assert(frame.equals(pixels));assert.equal(message.ready,true);assert.equal(c.body,null);
 });
+
+test('Cluster replies use a fixed-size binary payload only when the frontend asks',()=>{
+    const {ATLAS_BYTES}=require('../src/cluster_video_source');
+    const socket=new PassThrough(),channel=new Channel(socket,ATLAS_BYTES);
+    const messages=[];
+    channel.on('json',message=>messages.push(message));
+    const pixels=Buffer.alloc(ATLAS_BYTES,0xe1),atlas=pixels.toString('base64');
+    channel.clusterReply({id:23,binary:true},{atlas});
+    channel.clusterReply({id:24},{atlas});
+    channel.clusterReply({id:25,binary:true},{});
+    channel.clusterReply({id:26,binary:true},{atlas:'!'.repeat(atlas.length)});
+    channel.json({event:'ready'});
+    assert.deepEqual(messages,[
+        {id:23,result:{atlas:pixels}},{id:24,result:{atlas}},
+        {id:25,result:{}},{id:26,result:{}},{event:'ready'}
+    ]);
+    channel.send(3,Buffer.alloc(ATLAS_BYTES+3));
+    assert(socket.destroyed);
+    const backend=new Channel(new PassThrough());
+    backend.send(3,Buffer.alloc(ATLAS_BYTES+4));
+    assert(backend.socket.destroyed);
+});

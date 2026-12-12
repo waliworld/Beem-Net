@@ -126,3 +126,66 @@ test('A busy or older map service keeps navigation and receives no hold command'
     }
     assert.equal(commands,'');
 });
+
+test('Cluster capture waits for presentation and rechecks eligibility before reading pixels',async()=>{
+    for(const changes of [{},{paused:true},{mediaKeys:{}},{seeking:true},{isConnected:false}]){
+        const page=videoContext();
+        let present,draws=0;
+        const create=page.document.createElement;
+        page.document.createElement=()=>{draws++;return create();};
+        page.video.requestVideoFrameCallback=callback=>{present=callback;return 1;};
+        const pending=vm.runInNewContext(captureScript,Object.assign(page,{setTimeout,clearTimeout}));
+        assert.equal(draws,0);
+        Object.assign(page.video,changes);
+        present();
+        const frame=await pending;
+        if(Object.keys(changes).length){
+            assert.equal(frame,null);
+            assert.equal(draws,0);
+        }else{
+            assert.equal(Buffer.from(frame,'base64').length,ATLAS_BYTES);
+            assert.equal(draws,1);
+        }
+    }
+});
+
+test('Cluster paces itself between UI ticks, observes renderer caps and stops without another UI tick',{timeout:5000},async t=>{
+    const services=await clusterServices();
+    const pixels=Buffer.alloc(ATLAS_BYTES,128);
+    let allowed=true,requests=0,finish;
+    const video=new ClusterVideo({
+        socketPath:services.socketPath,controlPath:services.controlPath,standalone:()=>true,
+        allowed:()=>allowed,failed:()=>assert.fail('renderer rejected video'),
+        capture:()=>{
+            requests++;
+            if(requests===4)return new Promise(resolve=>{finish=resolve;});
+            return pixels;
+        }
+    });
+    t.after(()=>{video.stop();return services.close();});
+    const wait=async predicate=>{
+        const end=Date.now()+1800;
+        while(!predicate()){
+            if(Date.now()>end)throw Error('Timeout waiting for '+predicate);
+            await new Promise(resolve=>setTimeout(resolve,5));
+        }
+    };
+    video.update();
+    await wait(()=>finish);
+    assert.equal(services.messages.find(m=>m.op==='layer').fps,60);
+    services.cap(30);
+    await wait(()=>video.fps===30);
+    await new Promise(resolve=>setTimeout(resolve,60));
+    assert.equal(requests,4,'slow capture must not queue more requests');
+    finish(pixels);
+    await wait(()=>services.frameCount()>=5);
+    services.cap(0);
+    await wait(()=>video.fps===60);
+    const before=services.frameCount();
+    await wait(()=>services.frameCount()>before);
+    allowed=false;
+    await wait(()=>services.holds.includes(0));
+    assert.equal(video.timer,null);
+    assert.equal(video.socket,null);
+    assert.equal(services.messages.filter(m=>m.op==='drop').length,1);
+});

@@ -6,6 +6,7 @@ const {WIDTH,HEIGHT,FPS,ATLAS_BYTES}=require('./cluster_video_source');
 const SOCKET='/dev/shm/cluster-render/render.sock';
 const JSON_TYPE=0x4a,FRAME_TYPE=0x46,REF=1;
 const MAX_MESSAGE=65536;
+const nowMs=()=>process.uptime()*1000;
 
 function jsonMessage(value){
     const body=Buffer.from(JSON.stringify(value));
@@ -36,7 +37,7 @@ class ClusterVideo {
         this.layer=false;
         this.inFlight=false;
         this.hold=null;this.retiring=null;this.frameAt=0;
-        this.nextFrame=0;
+        this.nextFrame=0;this.timer=null;this.fps=FPS;
         this.retryAt=0;
         this.sequence=0;
     }
@@ -56,8 +57,7 @@ class ClusterVideo {
             clearTimeout(timeout);
             this.finishRelease(socket);
             if(this.socket!==socket)return;
-            if(this.hold){this.hold.close();this.hold=null;}
-            this.socket=null;this.targets=null;this.placement=null;this.layer=false;this.retryAt=(process.uptime()*1000)+2000;
+            this.stop();this.retryAt=nowMs()+2000;
         });
         socket.on('data',chunk=>{
             if(this.socket!==socket&&!(this.retiring&&this.retiring.socket===socket))return;
@@ -91,6 +91,13 @@ class ClusterVideo {
                         this.placement=videoPlacement({into:'map',shown:1,x:0,y:0,w:map.w,h:map.h},targets);
                     }
                     clearTimeout(timeout);
+                }else if(event.ev==='fps_cap'){
+                    // The renderer shares bandwidth with other layers (e.g. gauges).
+                    if(Number.isInteger(event.fps)&&(event.fps===0||event.fps>=15&&event.fps<=FPS)){
+                        this.fps=event.fps||FPS;
+                        this.nextFrame=nowMs()+1000/this.fps;
+                        clearTimeout(this.timer);this.timer=null;
+                    }
                 }else if(event.ev==='host'&&event.target==='map'&&!(this.options.standalone&&this.options.standalone())){
                     const next=videoPlacement(event,this.targets);
                     const previous=this.placement;
@@ -106,9 +113,12 @@ class ClusterVideo {
                     this.options.failed();return;
                 }
             }
+            if(this.socket===socket&&this.placement)this.update();
         });
     }
     stop(){
+        clearTimeout(this.timer);this.timer=null;
+        this.nextFrame=0;this.fps=FPS;
         const socket=this.socket,hold=this.hold,hadLayer=this.layer;
         this.socket=null;this.hold=null;this.targets=null;this.placement=null;this.layer=false;
         if(!socket)return;
@@ -122,19 +132,33 @@ class ClusterVideo {
     }
     update(){
         if(!this.options.allowed()){this.stop();return;}
-        const now=(process.uptime()*1000),socket=this.socket;
+        const now=nowMs(),socket=this.socket;
         if(!socket){if(!this.retiring&&now>=this.retryAt)this.connect();return;}
         if(this.hold&&now-this.frameAt>=500){this.stop();return;}
         const placement=this.placement;
-        if(!placement||this.inFlight||socket.bufferSize>0||now<this.nextFrame)return;
+        // The UI visibility check runs at 10 Hz. Once placed, pace pictures
+        // independently. Keep one request in flight and never queue missed frames.
+        if(!placement||this.inFlight||this.timer)return;
+        const interval=1000/this.fps;
+        if(socket.bufferSize>0||(this.hold&&!this.hold.held)){
+            this.nextFrame=now+interval;
+        }
+        if(this.nextFrame-now>0.5){
+            this.timer=setTimeout(()=>{this.timer=null;this.update();},Math.ceil(this.nextFrame-now));
+            return;
+        }
         this.inFlight=true;
-        this.nextFrame=now+1000/FPS;
+        this.nextFrame=now-this.nextFrame>=interval?now+interval:this.nextFrame+interval;
         Promise.resolve().then(this.options.capture).then(atlas=>{
             if(socket!==this.socket)return;
             if(!this.options.allowed()){this.stop();return;}
             if(placement!==this.placement)return;
-            const pixels=typeof atlas==='string'&&atlas.length===ATLAS_BYTES*4/3?Buffer.from(atlas,'base64'):null;
-            if(!pixels||pixels.length!==ATLAS_BYTES||(process.uptime()*1000)-now>500){if(this.hold)this.stop();return;}
+            const pixels=Buffer.isBuffer(atlas)?atlas:typeof atlas==='string'&&atlas.length===ATLAS_BYTES*4/3?Buffer.from(atlas,'base64'):null;
+            if(!pixels||pixels.length!==ATLAS_BYTES||nowMs()-now>500){
+                if(this.hold)this.stop();
+                else this.nextFrame=nowMs()+100;
+                return;
+            }
             this.frameAt=now;
             if(!this.hold){
                 this.hold=new MapOutputHold(this.options.controlPath,()=>{
@@ -151,7 +175,12 @@ class ClusterVideo {
             head.writeUInt32LE(pixels.length+15);
             head[4]=FRAME_TYPE;head.writeUInt32LE(REF,5);head.writeUInt32LE(++this.sequence>>>0,9);
             socket.cork();socket.write(head);socket.write(pixels);socket.uncork();
-        }).catch(()=>{if(socket===this.socket&&this.hold)this.stop();}).then(()=>{this.inFlight=false;});
+        }).catch(()=>{
+            if(socket===this.socket)this.stop();
+        }).then(()=>{
+            this.inFlight=false;
+            if(this.socket&&this.placement)this.update();
+        });
     }
     drop(socket){
         if(this.layer){socket.write(jsonMessage({op:'drop',ref:REF}));this.layer=false;}

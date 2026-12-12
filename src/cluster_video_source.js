@@ -1,7 +1,7 @@
 'use strict';
 
 const {URL}=require('url');
-const WIDTH=320,HEIGHT=180,FPS=10;
+const WIDTH=320,HEIGHT=180,FPS=60;
 const ATLAS_BYTES=WIDTH*HEIGHT*3/2;
 
 function youtubeVideoURL(value){
@@ -36,26 +36,44 @@ function videoAtlas(pixels,width,height){
 }
 
 const captureScript=`(()=>{
-    if(!(${youtubeVideoURL.toString()})(location.href))return null;
-    const fullscreen=document.fullscreenElement;
-    if(!fullscreen)return null;
-    const video=fullscreen instanceof HTMLVideoElement?fullscreen:fullscreen.querySelector('video');
-    if(!(video instanceof HTMLVideoElement)||video.ownerDocument!==document||!video.isConnected||
-        video.paused||video.ended||video.seeking||video.readyState<2||video.mediaKeys||video.srcObject||!video.videoWidth||!video.videoHeight)return null;
-    const width=${WIDTH},height=${HEIGHT},canvas=document.createElement('canvas');
-    canvas.width=width;canvas.height=height;
-    const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
-    if(!ctx)return null;
-    const scale=Math.min(width/video.videoWidth,height/video.videoHeight);
-    const w=video.videoWidth*scale,h=video.videoHeight*scale;
-    try{
-        ctx.drawImage(video,(width-w)/2,(height-h)/2,w,h);
-        const pixels=ctx.getImageData(0,0,width,height).data;
-        const atlas=(${videoAtlas.toString()})(pixels,width,height);
-        let bytes='';
-        for(let i=0;i<atlas.length;i+=8192)bytes+=String.fromCharCode.apply(null,atlas.subarray(i,i+8192));
-        return btoa(bytes);
-    }catch(error){return null;}
+    const eligible=()=>{
+        if(!(${youtubeVideoURL.toString()})(location.href))return null;
+        const fullscreen=document.fullscreenElement;
+        if(!fullscreen)return null;
+        const video=fullscreen instanceof HTMLVideoElement?fullscreen:fullscreen.querySelector('video');
+        if(!(video instanceof HTMLVideoElement)||video.ownerDocument!==document||!video.isConnected||
+            video.paused||video.ended||video.seeking||video.readyState<2||video.mediaKeys||video.srcObject||!video.videoWidth||!video.videoHeight)return null;
+        return video;
+    };
+    const video=eligible();
+    if(!video)return null;
+    function capture(){
+        const width=${WIDTH},height=${HEIGHT},canvas=document.createElement('canvas');
+        canvas.width=width;canvas.height=height;
+        const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
+        if(!ctx)return null;
+        const scale=Math.min(width/video.videoWidth,height/video.videoHeight);
+        const w=video.videoWidth*scale,h=video.videoHeight*scale;
+        try{
+            ctx.drawImage(video,(width-w)/2,(height-h)/2,w,h);
+            const pixels=ctx.getImageData(0,0,width,height).data;
+            const atlas=(${videoAtlas.toString()})(pixels,width,height);
+            if(atlas.toBase64)return atlas.toBase64();
+            let bytes='';
+            for(let i=0;i<atlas.length;i+=8192)bytes+=String.fromCharCode.apply(null,atlas.subarray(i,i+8192));
+            return btoa(bytes);
+        }catch(error){return null;}
+    }
+    // Follow actual video presentation. A 24/30 fps clip should not be
+    // converted to YUV and sent over both sockets 60 times a second.
+    if(!video.requestVideoFrameCallback)return capture();
+    return new Promise(resolve=>{
+        const id=video.requestVideoFrameCallback(()=>{
+            clearTimeout(timer);
+            resolve(eligible()===video?capture():null);
+        });
+        const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve(null);},300);
+    });
 })()`;
 
 module.exports={WIDTH,HEIGHT,FPS,ATLAS_BYTES,captureScript,youtubeVideoURL};

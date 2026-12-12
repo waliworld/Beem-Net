@@ -1,0 +1,93 @@
+'use strict';
+// Local, synthetic video only. Count changed pictures at a mock renderer,
+// including the real browser and both Unix socket hops. No vehicle required.
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),net=require('node:net'),os=require('node:os'),path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const {once}=require('node:events'),{setTimeout:delay}=require('node:timers/promises');
+const backend=process.env.MGU_BROWSER_BACKEND||path.resolve(__dirname,'../src');
+const Browser=require(backend+'/browser_session'),Client=require('../src/browser_client');
+const Channel=require(backend+'/ipc_protocol'),FrameDelta=require(backend+'/frame_delta');
+const ClusterVideo=require('../src/cluster_video'),servicesFixture=require('./fixtures/cluster_services');
+const {ATLAS_BYTES}=require('../src/cluster_video_source');
+
+async function run(rate,standalone){
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'cluster-pacing-'));
+    const movie=path.join(root,'fixture.mp4'),address='https://www.youtube.com/watch?v=beem-fixture';
+    const socketPath=path.join(root,'browser.sock');
+    const gate={check:()=>({allowed:true})};
+    let owner,generation=0,client,video,timer,selected=true,received=0,changes=0,previous,center=0,failed=false;
+    const services=await servicesFixture(pixels=>{
+        assert.equal(pixels.length,ATLAS_BYTES);
+        received++;
+        if(!previous||!previous.equals(pixels))changes++;
+        previous=pixels;
+    });
+    const sender=FrameDelta.sender({owner:()=>owner,generation:()=>generation,allowed:()=>true});
+    const browser=new Browser({binary:process.env.MGU_BROWSER_BINARY||'/usr/bin/chromium',
+        profileRoot:path.join(root,'profiles'),gate,viewport:{width:768,height:250},frameReady:()=>sender.canSend()});
+    browser.on('frame',frame=>sender.send(frame));
+    const server=net.createServer(socket=>{
+        const channel=owner=new Channel(socket);
+        channel.on('json',async message=>{
+            if(message.op==='state'){generation=message.generation;channel.frameProtocol=message.frames;return;}
+            if(message.op==='keyframe'){sender.reset();return;}
+            assert.equal(message.op,'clusterVideoFrame');
+            try{channel.clusterReply(message,await browser.clusterVideoFrame());}
+            catch(error){channel.json({id:message.id,error:error.message});}
+        });
+        channel.json({event:'ready'});
+    });
+    const until=async predicate=>{
+        const end=performance.now()+4000;
+        while(!await predicate()){if(performance.now()>end)throw Error('Timed out: '+predicate);await delay(10);}
+    };
+    try{
+        execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate='+rate,'-t','8',
+            '-threads','2','-c:v','libx264','-pix_fmt','yuv420p',movie]);
+        const html=Buffer.from('<style>body{margin:0}</style><video loop muted controls src="data:video/mp4;base64,'+
+            fs.readFileSync(movie).toString('base64')+'"></video>').toString('base64');
+        const original=browser.event.bind(browser);
+        browser.event=event=>{
+            if(event.method==='Fetch.requestPaused'&&event.params.request.url===address){
+                browser.pipe.send('Fetch.fulfillRequest',{requestId:event.params.requestId,responseCode:200,
+                    responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'}],body:html},event.sessionId);
+            }else original(event);
+        };
+        server.listen(socketPath);await once(server,'listening');
+        client=new Client({socketPath,gate:{check:gate.check}});
+        client.on('frame',()=>center++);
+        await once(client,'ready');
+        await browser.start('');
+        await browser.send('Fetch.enable',{patterns:[{urlPattern:address}]});
+        await browser.send('Page.navigate',{url:address});
+        await until(async()=>(await browser.send('Runtime.evaluate',{expression:'document.querySelector("video")?.readyState>=2'})).result.value);
+        await browser.mediaAction('play');
+        await browser.mediaAction('fullscreen');
+        video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,standalone:()=>standalone,
+            allowed:()=>selected,failed:()=>{failed=true;selected=false;},
+            capture:()=>client.clusterVideoFrame()});
+        timer=setInterval(()=>video.update(),100);
+        await until(()=>video.targets);
+        if(!standalone)services.host();
+        await until(()=>changes>=5);
+        await delay(400);
+        received=changes=center=0;
+        const start=performance.now();
+        await delay(4000);
+        const seconds=(performance.now()-start)/1000;
+        console.log({rate,standalone,codec:browser.performance.codec,received,changes,
+            distinctFps:+(changes/seconds).toFixed(2),centerFps:+(center/seconds).toFixed(2)});
+        assert(changes>0&&center>0&&!failed);
+        await browser.mediaAction('pause');
+        await until(()=>services.holds.includes(0));
+        assert(services.messages.some(m=>m.op==='drop'));
+    }finally{
+        selected=false;clearInterval(timer);
+        if(video)video.stop();
+        if(client)client.destroy();
+        server.close();browser.destroy();await browser.closing;await services.close();
+        fs.rmSync(root,{recursive:true,force:true});
+    }
+}
+(async()=>{await run(30,false);await run(60,true);})().catch(e=>{console.error(e);process.exitCode=1;});

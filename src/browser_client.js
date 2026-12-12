@@ -1,5 +1,6 @@
 'use strict';
 const net=require('net'),EventEmitter=require('events'),Channel=require('./ipc_protocol');
+const {ATLAS_BYTES}=require('./cluster_video_source');
 class BrowserClient extends EventEmitter {
     constructor(options){
         super();this.gate=options.gate;this.frameInFlight=options.frameInFlight;this.channel=null;this.child=null;this.pending=new Map();this.next=0;this.generation=1;this.lastAllowed=false;
@@ -9,7 +10,7 @@ class BrowserClient extends EventEmitter {
     }
     connect(){
         const socket=net.createConnection(this.socketPath);let connected=false;
-        socket.on('error',e=>{this.emit('diagnostic','Browser-Verbindung: '+e.code);});socket.on('connect',()=>{connected=true;this.cancelController();this.surface=null;this.channel=new Channel(socket);this.channel.on('json',m=>this.receive(m));this.channel.on('frame',b=>this.frame(b));this.state();});
+        socket.on('error',e=>{this.emit('diagnostic','Browser-Verbindung: '+e.code);});socket.on('connect',()=>{connected=true;this.cancelController();this.surface=null;this.channel=new Channel(socket,ATLAS_BYTES);this.channel.on('json',m=>this.receive(m));this.channel.on('frame',b=>this.frame(b));this.state();});
         socket.once('close',()=>{
             this.cancelController();this.channel=null;this.preferences=null;this.child=null;this.surface=null;this.controllerFullscreen=undefined;this.scrollRest=0;
             this.pending.forEach(p=>{clearTimeout(p.timer);p.reject(new Error('Browser-Dienst getrennt'));});this.pending.clear();
@@ -146,6 +147,7 @@ class BrowserClient extends EventEmitter {
     clearTab(){this.cancelController();return this.request('clearTab');}
     focusPage(delta){return this.controller('pageFocus',delta,'page');}pressPage(){return this.controller('pagePress',null,'page');}leavePage(){this.cancelController();return this.request('pageLeave');}
     focusMedia(delta){return this.controller('mediaFocus',delta,'media');}pressMedia(){return this.controller('mediaPress',null,'media');}
+    clusterVideoFrame(){return this.request('clusterVideoFrame',{binary:true}).then(result=>result.atlas);}
     mediaAction(action){if(action==='fullscreen'||action==='exit')this.cancelController();return this.request('mediaAction',{action});}
     setLocale(locale){return this.request('locale',{locale});}
     syncPreferences(locale,blockAds){

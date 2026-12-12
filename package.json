@@ -1,6 +1,6 @@
 {
   "name": "mgu-native-browser",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "private": true,
   "description": "Beem-Net: the iDrive 8 version of MGU Browser (a native UI and a separate Chromium backend)",
   "scripts": {

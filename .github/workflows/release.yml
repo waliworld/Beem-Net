@@ -104,6 +104,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - The parked iDrive 7 cluster preview now follows video frames up to 60 fps. Actual frame rate depends on the video, head unit and available renderer bandwidth.
           - The Beem-Net runtime includes licensed Widevine. Update Beem-Net through the Store to install it, then reopen Beem-Net. Media & Streaming shows whether Chromium loaded it.
           - Beem-Net opens the selected tab first and loads other saved tabs when selected.
           - Navigations avoid a second renderer restart when a page finishes loading. Identical frames reuse the previous decoded picture.

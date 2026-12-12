@@ -23,7 +23,7 @@ function listen(server, socketPath) {
     });
 }
 
-async function clusterServices() {
+async function clusterServices(onFrame) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'beem-cluster-'));
     const socketPath = path.join(directory, 'render.sock');
     const controlPath = path.join(directory, 'ctl.sock');
@@ -80,6 +80,7 @@ async function clusterServices() {
                         peer.write(hello.subarray(4));
                     }
                 } else {
+                    if (onFrame) onFrame(body.subarray(14));
                     messages.push({type, ref:body.readUInt32LE(0), rects:body.readUInt16LE(12), bytes:body.length - 14});
                 }
             }
@@ -109,6 +110,7 @@ async function clusterServices() {
             acknowledge = true;
             controlPeer.write('{"ev":"status","map_held":1}\n');
         },
+        cap(fps) { rendererPeer.write(packet({ev:'fps_cap', fps})); },
         host(changes) {
             rendererPeer.write(packet(Object.assign({
                 ev:'host', target:'map', into:'panel', shown:1, x:100, y:80, w:640, h:400

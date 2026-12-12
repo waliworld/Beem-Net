@@ -77,7 +77,7 @@ mgu.run({async start(ctx){
         standalone:()=>clusterSource==='slot',
         allowed:()=>clusterSource!=='maps'&&!closing&&!movie&&!panel&&!nativePrompt()&&gate.check().allowed&&isParked()&&
             media.fullscreen&&!media.paused&&youtubeVideoURL(currentURL),
-        capture:()=>browser.request('clusterVideoFrame').then(result=>result.atlas),
+        capture:()=>browser.clusterVideoFrame(),
         failed:()=>{clusterSource='maps';clusterVideo.stop();note('Kombi-Video ist hier nicht verfügbar.');}
     });
     const vehicleAudio=new VehicleAudio({signals:ctx.signals,visible:()=>gate.check().allowed,

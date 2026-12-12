@@ -112,7 +112,9 @@ const server=net.createServer(socket=>{
                 case 'mediaFocus':result=await browser.focusMediaControl(message.delta);break;
                 case 'mediaPress':result=await browser.pressMediaControl();break;
                 case 'mediaCapabilities':result=await browser.mediaCapabilities();break;
-                case 'clusterVideoFrame':if(!movie.active)result=await browser.clusterVideoFrame();break;
+                case 'clusterVideoFrame':
+                    if(!movie.active)result=await browser.clusterVideoFrame();
+                    return channel.clusterReply(message,result);
                 case 'audioTest':result=await browser.audioTest();break;
                 case 'audioStatus':result=browser.audioStatus();break;
                 case 'audioRoute':result=await browser.audioRoute(message.enabled);break;
