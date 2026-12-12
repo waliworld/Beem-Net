@@ -53,6 +53,7 @@ const server=net.createServer(socket=>{
     if(lastNetwork)channel.json({event:'network',value:lastNetwork});
     status();
     channel.on('closed',()=>{if(owner===channel){owner=null;stop('Browser-App getrennt');}});
+    socket.on('drain',()=>{if(owner===channel)browser.frontendDrained();});
     channel.on('frame',()=>socket.destroy());
     channel.on('json',async message=>{
         if(!message||typeof message!=='object')return socket.destroy();
@@ -105,6 +106,7 @@ const server=net.createServer(socket=>{
                 case 'selectTab':result=await browser.selectTab(message.tabId);break;
                 case 'closeTab':result=await browser.closeTab(message.tabId);break;
                 case 'clearTab':result=await browser.clearTab();break;
+                case 'pageSelect':result=await browser.selectVisible();break;
                 case 'pageFocus':result=await browser.focusPage(message.delta);break;
                 case 'pagePress':result=await browser.pressPage();break;
                 case 'pageLeave':result=await browser.leavePage();break;

@@ -46,6 +46,9 @@ class BrowserState{
         if(!Policy.allowed(url)||!this.data.historyEnabled)return;
         url=historyURL(url);if(!url)return;
         const now=Date.now(),old=this.data.history.find(i=>i.url===url),entry=old||{url,count:0};
+        // A history refresh after load often repeats the current title.
+        // Keep the timestamp of the visit and avoid rewriting the whole file.
+        if(count===false&&old&&old===this.data.history[0]&&(!title||old.title===String(title).slice(0,140)))return;
         if(!old||(count!==false&&now-old.at>2000))entry.count++;
         entry.at=now;if(title)entry.title=String(title).slice(0,140);
         this.data.history=[entry].concat(this.data.history.filter(i=>i!==entry)).slice(0,120);this.save();

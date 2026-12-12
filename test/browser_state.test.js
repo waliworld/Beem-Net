@@ -75,3 +75,13 @@ test('the passenger acknowledgement requires an explicit saved opt-in',()=>{
         assert.equal(new BrowserState(dir).data.passengerVideo,false);
     }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('Repeated navigation metadata leaves the current history file alone',()=>{
+    const store=new BrowserState(os.tmpdir()+'/beem-history-unused');let saves=0;
+    store.save=()=>saves++;
+    store.visit('https://example.org/','Example');
+    for(let n=0;n<50;n++)store.visit('https://example.org/','Example',false);
+    assert.equal(saves,1);
+    store.visit('https://example.org/','Updated',false);
+    assert.equal(saves,2);assert.equal(store.data.history[0].title,'Updated');
+});

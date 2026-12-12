@@ -1,6 +1,8 @@
 'use strict';
 // Language comes from the same CurrentVehicleUnits object the BMW SDK uses.
 const en={
+ 'Drehen zum Scrollen. Drücken zum Auswählen. Links zur Leiste.':'Turn to scroll. Press to select. Tilt left for the toolbar.',
+ 'Drehen zum Auswählen. Drücken zum Öffnen. Rechts zum Scrollen.':'Turn to select. Press to open. Tilt right to scroll.',
  'Anmeldeeingabe ist zu lang':'The sign-in entry is too long',
  'Dialogantwort ist zu lang (maximal 4096 Byte)':'The dialog answer is too long (maximum 4096 bytes)',
  'HTTP- oder HTTPS-Adresse erforderlich':'An HTTP or HTTPS address is required',

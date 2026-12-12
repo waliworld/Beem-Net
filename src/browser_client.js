@@ -136,7 +136,11 @@ class BrowserClient extends EventEmitter {
     request(op,args){
         if(!this.channel)return Promise.reject(new Error(require('./browser_service_status').explain()||'Browser-Dienst noch nicht bereit'));
         if(op!=='stop'&&!this.gate.check().allowed)return Promise.reject(new Error(this.gate.check().reason||'Browser nicht freigegeben'));
-        this.state();const id=++this.next;
+        // The regular heartbeat maintains the backend lease. Sending a state
+        // packet before every wheel or cluster frame doubles the request count.
+        const continuous=op==='scroll'||op==='clusterVideoFrame'||op==='pageFocus'||op==='mediaFocus';
+        if(!continuous||!this.lastAllowed)this.state();
+        const id=++this.next;
         return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error('Browser-Dienst: Zeitlimit'));},['start','navigate','mediaDemo','wifiScan','vaultUnlock','moviePrepare','movieStop'].includes(op)?30000:15000);this.pending.set(id,{resolve,reject,timer});this.channel.json(Object.assign({},args||{},{id,op}));});
     }
     start(url,options){this.cancelController();return this.request('start',{url,options});}navigate(url){this.cancelController();return this.request('navigate',{url});}tap(x,y,options){this.cancelController();return this.request('tap',{x,y,options});}
@@ -145,6 +149,7 @@ class BrowserClient extends EventEmitter {
     forward(){this.cancelController();return this.request('forward');}reload(){this.cancelController();return this.request('reload');}stopLoading(){return this.request('stopLoading');}resize(width,height,zoom){this.cancelController();return this.request('resize',{width,height,zoom});}
     newTab(url){this.cancelController();return this.request('newTab',{url:url||''});}selectTab(tabId){this.cancelController();return this.request('selectTab',{tabId});}closeTab(tabId){this.cancelController();return this.request('closeTab',{tabId});}
     clearTab(){this.cancelController();return this.request('clearTab');}
+    selectVisible(){return this.controller('pageSelect',null,'page');}
     focusPage(delta){return this.controller('pageFocus',delta,'page');}pressPage(){return this.controller('pagePress',null,'page');}leavePage(){this.cancelController();return this.request('pageLeave');}
     focusMedia(delta){return this.controller('mediaFocus',delta,'media');}pressMedia(){return this.controller('mediaPress',null,'media');}
     clusterVideoFrame(){return this.request('clusterVideoFrame',{binary:true}).then(result=>result.atlas);}

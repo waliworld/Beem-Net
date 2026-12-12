@@ -63,3 +63,11 @@ test('Local navigation cancels pending controller intent before the remote navig
 test('A replaced connection cannot inherit a queued turn or press',async()=>{
     const {client:c,calls,release}=fixture(),old=c.focusMedia(1);await tick();const press=c.pressMedia();c.channel={};release();assert.equal((await old).cancelled,true);assert.equal((await press).cancelled,true);assert.equal(calls.length,1);
 });
+
+test('Entering link mode is ordered ahead of a rapid turn and press',async()=>{
+    const {client,calls,release}=fixture();
+    const work=[client.selectVisible(),client.focusPage(2),client.pressPage()];
+    await tick();assert.deepEqual(calls.map(c=>c.op),['pageSelect']);
+    release();await tick();release();await tick();release();await Promise.all(work);
+    assert.deepEqual(calls.map(c=>c.op),['pageSelect','pageFocus','pagePress']);
+});

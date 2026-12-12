@@ -1,4 +1,5 @@
 'use strict';
+process.env.MGU_EMULATOR_MODE='1';
 const fs=require('fs'),path=require('path'),assert=require('assert'),EventEmitter=require('events');
 const root=path.resolve(process.env.MGU_UI_SMOKE_ROOT||path.join(__dirname,'../dist/mgu_browser/source/javascript')),data=path.resolve(__dirname,'../.local/ui-smoke-070');
 fs.mkdirSync(data,{recursive:true});const storeFile=path.join(data,'browser-state.json');
@@ -17,6 +18,8 @@ class FakeBrowser extends EventEmitter{
     async wifiStatus(){return {supported:true,connected:false};}async wifiConnect(ssid,password){this.wifi={ssid,password};return {supported:true,joining:true};}
     async wifiScan(){return {supported:true,networks:[{ssid:'Test-Hotspot',signal:-53,secure:true}]};}
     async wifiReconnect(){}async mediaAction(action){this.calls.push('video-'+action);}
+    async syncPreferences(locale,blockAds){await this.setLocale(locale);return this.request('contentBlocking',{enabled:blockAds});}
+    async selectVisible(){this.calls.push('web-select');}
     async setLocale(locale){this.locale=locale;}
     async navigate(url){this.url=url;if(this.tabs[0])this.tabs.find(t=>t.active).url=url;this.emit('navigation',url);}
     async request(op,args){
@@ -37,7 +40,7 @@ class FakeBrowser extends EventEmitter{
         if(op==='remoteStop'){this.remote={active:false};return this.remote;}
         if(op==='contentBlocking'){this.calls.push('block-'+args.enabled);return {enabled:args.enabled};}
         if(op==='audioTest'){this.calls.push('audio-test');return {generated:true,audibleVerified:false,durationMs:1000};}
-        if(op==='audioStatus')return {route:this.vehicleRoute?'mgu-smartx':'none',bridgeReady:!!this.vehicleRoute&&this.helperReady!==false,routeAvailable:false};
+        if(op==='audioStatus')return {route:this.vehicleRoute?'mgu-smartx':this.audioRoute?'local':'none',bridgeReady:!!this.vehicleRoute&&this.helperReady!==false,routeAvailable:false};
         if(op==='audioRoute'){this.calls.push(args.enabled?'audio-route-start':'audio-route-stop');return {route:'mgu-smartx',routeAvailable:args.enabled};}
         if(op==='mediaFocus'||op==='mediaPress'){this.calls.push(op);return {};}
         if(op==='vaultUnlock'){assert.equal(args.password,'w'.repeat(12));this.privacy.locked=false;this.privacy.needsSetup=false;return this.privacy;}
@@ -80,7 +83,7 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     assert(label&&label.y>frequent.y&&label.y<frequent.y+frequent.h,'Translated text and its hit target must share the tab-row offset');
     await press('urlbar');assert(frame.targets.some(t=>t.key==='mode-123'));await press('key-0-0');await press('suffix');await press('done');
     assert.equal(browser.url,'https://q.com/','Address should open with automatic HTTPS');
-    await new Promise(resolve=>setImmediate(resolve));assert(browser.size&&browser.size[0]===1280,'The frontend bootstraps its viewport before the first image arrives');
+    await new Promise(resolve=>setImmediate(resolve));assert(browser.size&&browser.size[0]===960,'The frontend bootstraps its viewport before the first image arrives');
     browser.emit('frame',{width:1280,height:380,rgba:Buffer.alloc(1280*380*4)});tick();
     browser.emit('navigationState',{url:'https://q.com/',title:'Q',canBack:true,canForward:true});tick();
     await press('back');await press('forward');assert(browser.calls.includes('back')&&browser.calls.includes('forward'));
@@ -115,11 +118,12 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     const remotePreview=new Canvas(1600,533);play(frame.words(),remotePreview);fs.writeFileSync(path.resolve(__dirname,'../.local/remote-preview.png'),remotePreview.png());
     browser.emit('remote',{event:'connected'});tick();assert(!frame.targets.some(t=>t.key==='remote-stop'),'panel closes when the phone connects');
     await press('settings');await press('remote-settings');await new Promise(r=>setImmediate(r));tick();await press('remote-stop');assert.equal(browser.remote.active,false);
-    await press('block-ads');assert(browser.calls.indexOf('block-false')<0||true);await press('block-ads');await press('settings-done');
+    await press('block-ads');assert.equal(browser.calls[browser.calls.length-1],'block-true');await press('block-ads');assert.equal(browser.calls[browser.calls.length-1],'block-false');await press('settings-done');
     await press('settings');await press('streaming-settings');
     frame.targets.forEach(t=>assert(t.x>=0&&t.y>=0&&t.x+t.w<=1600&&t.y+t.h<=533,'Streaming control outside display'));
     assert(frame.textCalls.some(t=>/No audio output detected|Kein Audio-Ausgang erkannt/.test(t.label)),'Missing audio output must be explained');
-    await press('audio-test');assert(browser.calls.includes('audio-test'));
+    await press('audio-test');assert(!browser.calls.includes('audio-test'),'No tone can start when the audio route is missing');
+    browser.audioRoute=true;await press('audio-test');assert(browser.calls.includes('audio-test'));
     assert(frame.textCalls.some(t=>/Check audible output|Hörbare Ausgabe/.test(t.label)),'Generating a test tone must ask the user to check audibility');
     await press('media-fullscreen');assert(browser.calls.includes('video-fullscreen'));
     await press('media-toggle');assert(browser.calls.includes('video-toggle'));
@@ -184,15 +188,21 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     await press('tab-close-test-2');
     browser.emit('frame',{width:1280,height:380,rgba:Buffer.alloc(1280*380*4)});tick();
     let knob=100;const feed=async(delta,pb)=>{knob+=delta;const v={frontRotaryEncoderOperation:knob,frontRotaryEncoderPushButton:pb||0,frontRotaryEncoderDeflection:0};controllerInput(v);controllerInput(v);await new Promise(r=>setImmediate(r));tick();};
+    await feed(0,0);await feed(1,0);assert.equal(browser.scrollDelta,72,'Knob scrolls the page without a touch');
+    controllerInput({frontRotaryEncoderOperation:knob,frontRotaryEncoderPushButton:0,frontRotaryEncoderDeflection:10});
     await feed(0,0);display.focusKey='tgt:tab-test-1';await feed(0,1);await feed(0,0);await feed(1,0);
     assert.equal(display.focusKey,'tgt:tab-close-test-1','Selecting current tab must keep browser controls active');
-    display.focusKey='tgt:library';await feed(0,1);await feed(0,0);await feed(1,0);assert.equal(display.focusKey,'tgt:list-bookmarks');
+    display.focusKey='tgt:library';await feed(0,1);await feed(0,0);await feed(1,0);assert.equal(display.focusKey,'tgt:list-frequent');await feed(1,0);assert.equal(display.focusKey,'tgt:list-bookmarks');
     await feed(0,1);await feed(0,0);await feed(1,0);assert.equal(display.focusKey,'tgt:list-history');await feed(0,1);await feed(0,0);
     assert(!browser.calls.some(c=>/^web-(key|focus|press)$/.test(c)),'Browser controls must never send their rotary/press input into the web page');
     await press('library');
     display._touch(1,500,300);display._touch(2,500,250);display._touch(3,500,250);
     await new Promise(r=>setImmediate(r));
     assert(Number.isFinite(browser.scrollDelta)&&browser.scrollDelta>0,'Released drag must retain its queued scroll delta');
+    await feed(1,0);await feed(0,1);await feed(0,0);
+    assert(browser.calls.includes('web-select'),'First press enters selection mode');
+    browser.emit('input',{editable:true,controllerFocus:true});tick();
+    assert(!frame.targets.some(t=>t.key==='keyboard-close'),'Selecting a field does not interrupt rotary movement');
     await feed(1,0);await feed(0,1);await feed(0,0);
     assert(browser.calls.includes('web-focus')&&browser.calls.includes('web-press'),'Active webpages receive rotary selection and activation');
     // A native keyboard must cancel held page-controller work, while keeping

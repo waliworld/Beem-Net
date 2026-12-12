@@ -124,7 +124,20 @@ module.exports={
         try{await pipe.send('Emulation.setLocaleOverride',{locale:this.locale},session);}
         catch(e){if(e.message!=='Another locale override is already in effect')throw e;}
     },
-    emitTabs(){this.emit('tabs',this.tabs.map(t=>({id:t.id,url:Policy.allowed(t.url)?t.url:'',title:Metadata.title(t.title),loading:!!t.loading,active:t.id===this.activeTab})));if(this.checkpointTabs)this.checkpointTabs();},
+    emitTabs(){
+        const list=this.tabs.map(t=>({id:t.id,url:Policy.allowed(t.url)?t.url:'',title:Metadata.title(t.title),loading:!!t.loading,active:t.id===this.activeTab}));
+        const previous=this.lastTabs;
+        let save=!previous||previous.length!==list.length,changed=save;
+        if(!save)for(let i=0;i<list.length;i++){
+            const a=previous[i],b=list[i];
+            if(a.id!==b.id||a.url!==b.url||a.active!==b.active){save=changed=true;break;}
+            if(a.title!==b.title||a.loading!==b.loading)changed=true;
+        }
+        if(!changed)return;
+        this.lastTabs=list;this.emit('tabs',list);
+        // The encrypted session contains only URLs, order and active tab.
+        if(save&&this.checkpointTabs)this.checkpointTabs();
+    },
     async updateTab(tab){
         const pipe=this.pipe;if(!pipe)return;
         try{

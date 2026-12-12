@@ -29,6 +29,33 @@ const inspectExpression='('+function(mark){
     return {editable,password:type==='password',type,embedded,nativePdf:document.contentType==='application/pdf',tag:e&&e.tagName||'',multiline:!!e&&(e.tagName==='TEXTAREA'||e.isContentEditable),token:editable?token:'',identity:token,adjustmentIdentity,adjustable,focused:!!e&&e.tagName!=='BODY'&&e.tagName!=='HTML',activation:/^(checkbox|radio)$/.test(type)?' ':'Enter'};
 }.toString()+')';
 
+// Start selection where the user scrolled. Never click on entering selection,
+// and let Chromium handle Tab order across frames, shadow roots and PDFs.
+const visibleControl='('+function(){
+    const candidates=document.querySelectorAll('a[href],button,input,select,textarea,summary,[tabindex],[contenteditable=true]');
+    for(let i=0;i<candidates.length&&i<512;i++){
+        const e=candidates[i];
+        if(e.tabIndex<0||e.disabled||e.closest('[inert],[hidden],[aria-hidden=true],[aria-disabled=true]'))continue;
+        const r=e.getBoundingClientRect();
+        const x=(Math.max(0,r.left)+Math.min(innerWidth,r.right))/2;
+        const y=(Math.max(0,r.top)+Math.min(innerHeight,r.bottom))/2;
+        if(!r.width||!r.height||x<=0||y<=0||x>=innerWidth||y>=innerHeight)continue;
+        if(!e.contains(document.elementFromPoint(x,y)))continue;
+        e.focus({preventScroll:true});
+        if(document.activeElement===e)return true;
+    }
+    return false;
+}.toString()+')()';
+function completedFocus(browser,context,info){
+    context.check();
+    if(info){
+        browser.lastInput=JSON.stringify(info);
+        // Turning past an input must not open the keyboard or eat a queued press.
+        browser.emit('input',Object.assign({},info,{controllerFocus:true}));
+    }
+    return info;
+}
+
 module.exports={
     inputTask(fn){
         const pipe=this.pipe,session=this.session,epoch=this.epoch,view=this.pageGeneration,frameView=this.inputFrameGeneration||0;
@@ -41,6 +68,14 @@ module.exports={
         };
         const work=(this.inputQueue||Promise.resolve()).catch(()=>{}).then(()=>{check();return fn({send,key,check,session});});
         this.inputQueue=work;return work;
+    },
+    selectVisible(){
+        return this.inputTask(async context=>{
+            this.rotaryControl=null;
+            const result=await context.send('Runtime.evaluate',{expression:visibleControl,returnByValue:true});
+            if(!result.result||result.result.value!==true)await context.key('Tab');
+            return completedFocus(this,context,await this.inspectFocusedInput(context,true));
+        });
     },
     focusPage(delta){
         if(!Number.isInteger(delta)||!delta||Math.abs(delta)>16)return Promise.reject(new Error('Ungueltige Controller-Drehung'));
@@ -58,12 +93,20 @@ module.exports={
             }
             for(let n=0;n<Math.abs(delta);n++){
                 await context.key('Tab',delta<0);
+                // Intermediate detents need only the document boundary check.
+                // Avoid measuring, scrolling and outlining every transient link.
+                if(n+1<Math.abs(delta)){
+                    const boundary=await context.send('Runtime.evaluate',{expression:
+                        'document.contentType!=="application/pdf"&&(!document.activeElement||document.activeElement===document.body||document.activeElement===document.documentElement)',returnByValue:true});
+                    if(boundary.result&&boundary.result.value===true)await context.key('Tab',delta<0);
+                    continue;
+                }
                 info=await this.inspectFocusedInput(context,true);
                 // Chromium includes its document boundary in the focus cycle.
                 // Skip that boundary so every detent has a visible selection.
                 if(info&&!info.focused&&!info.nativePdf){await context.key('Tab',delta<0);info=await this.inspectFocusedInput(context,true);}
             }
-            context.check();if(info){this.lastInput=JSON.stringify(info);this.emit('input',info);}return info;
+            return completedFocus(this,context,info);
         });
     },
     pressPage(){

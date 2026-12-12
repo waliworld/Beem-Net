@@ -74,3 +74,13 @@ test('A pending tab selection cannot act on a replacement engine after shutdown'
     const selecting=b._selectTab('second');b.epoch++;b.tabs=[];b.pipe={send:async()=>{replacementCalls++;return {};}};finish({});
     await assert.rejects(selecting,/abgebrochen/);assert.equal(replacementCalls,0);
 });
+
+test('Repeated tab metadata skips IPC and title-only changes skip encrypted session writes',()=>{
+    const {b}=fixture();let updates=0,saves=0;
+    b.on('tabs',()=>updates++);b.checkpointTabs=()=>saves++;
+    b.emitTabs();b.emitTabs();
+    b.tabs[0].loading=true;b.emitTabs();b.tabs[0].title='Live';b.emitTabs();b.emitTabs();
+    assert.deepEqual([updates,saves],[3,1]);
+    b.tabs[0].url='https://example.org';b.emitTabs();
+    assert.deepEqual([updates,saves],[4,2]);
+});

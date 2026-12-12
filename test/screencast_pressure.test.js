@@ -56,3 +56,14 @@ test('Shutdown acknowledges and cancels a held compressed frame',async()=>{
     const {b,ack,frames,release,valid}=make();send(b,1,valid);b.destroy();release();await pause(20);
     assert.deepEqual(ack,[1]);assert.equal(b.pendingFrame,null);assert.equal(b.frameTimer,null);assert.equal(frames.length,0);
 });
+
+test('A socket drain wakes the pending frame before the backpressure timeout',async()=>{
+    const {b,ack,frames,release,valid}=make();
+    try{
+        b.frameInterval=1000;b.lastDecodeStart=-10000;
+        send(b,1,valid);send(b,2,valid);
+        assert(b.frameTimer);release();b.frontendDrained();
+        assert.deepEqual(ack,[1,2]);assert.equal(b.frameTimer,null);
+        await until(()=>frames.length===1);
+    }finally{b.destroy();}
+});

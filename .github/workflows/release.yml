@@ -52,6 +52,7 @@ jobs:
             --version "$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")" \
             --source apps/mgu_browser --release-package --keep-stage "$RUNNER_TEMP/stage"
           node test/id8/layout_smoke.js "$RUNNER_TEMP/stage"
+          MGU_UI_SMOKE_ROOT="$RUNNER_TEMP/stage/dist/mgu_browser/source/javascript" node test/chromium_ui_smoke.js
 
       - name: Verify the licensed Widevine files from the packaged runtime
         shell: bash
@@ -104,6 +105,8 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - Turn the center knob to scroll web pages. Press to select, turn to move between controls and press again to activate. Tilt right to switch modes or left for the toolbar.
+          - Fewer idle redraws, history updates and controller messages reduce work during scrolling and playback.
           - The parked iDrive 7 cluster preview now follows video frames up to 60 fps. Actual frame rate depends on the video, head unit and available renderer bandwidth.
           - The Beem-Net runtime includes licensed Widevine. Update Beem-Net through the Store to install it, then reopen Beem-Net. Media & Streaming shows whether Chromium loaded it.
           - Beem-Net opens the selected tab first and loads other saved tabs when selected.

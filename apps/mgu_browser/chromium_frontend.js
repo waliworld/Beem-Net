@@ -170,7 +170,7 @@ mgu.run({async start(ctx){
     shutdown.register(()=>{
         closing=true;
         clusterVideo.stop();
-        const stop=()=>Promise.all([browser.stop('Browser beendet'),park&&park.close()]);
+        const stop=()=>Promise.all([browser.stop('Browser beendet'),park&&park.close(),controllerInput.close()]);
         return closeMovie('',false).then(()=>syncVehicleAudio(false)).then(stop,stop);
     });
     async function openMovie(item){
@@ -272,8 +272,10 @@ mgu.run({async start(ctx){
         if(resume)safe(()=>navigate(resume,{restore:true}));
         else {landing=true;webMode=false;panel=null;safe(async()=>{await browser.syncPreferences(locale.language,store.data.blockAds===true);await browser.start('',{restore:true});});}
     }
+    let renderLoop,lastWebDraw;
     const visible=()=>{
-        const v=ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'));gate.setVisible(v);
+        const v=ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'));
+        gate.setVisible(v);controllerInput.sync();
         const picture=pictureAllowed();
         if(clusterSource!=='maps'&&(!v||!isParked()))clusterSource='maps';
         clusterVideo.update();
@@ -283,12 +285,17 @@ mgu.run({async start(ctx){
             if(!picture){page=null;finger=null;browser.cancelController();}
             if(ctx.display&&ctx.display.browserSetFullscreen)ctx.display.browserSetFullscreen(picture&&(movie?movie.playing:!!media.fullscreen));
         }
-        if(!v&&wasVisible)syncVehicleAudio(false).catch(()=>{});
+        if(!v&&wasVisible){lastWebDraw=null;syncVehicleAudio(false).catch(()=>{});}
         if(v&&!wasVisible){closing=false;pendingLaunch=true;launch();}wasVisible=v;
     };
-    ui.onVisible(visible);if(ui.onFocus)ui.onFocus(visible);visible();setInterval(visible,100);
     browser.on('ready',()=>{serviceReady=true;resized='';if(!browser.child){pendingLaunch=true;if(!frame)landing=true;}launch();});
-    browser.on('frame',f=>{frame=f;setImage(IMAGE,f.width,f.height,f.rgba);nativeBridge.markDirty(IMAGE,f.dirty);});
+    browser.on('frame',f=>{
+        frame=f;setImage(IMAGE,f.width,f.height,f.rgba);nativeBridge.markDirty(IMAGE,f.dirty);
+        // An idle GPU loop otherwise polls for a picture every 16 ms.
+        const display=ctx.display;
+        if(renderLoop&&renderLoop.kick&&page&&!panel&&!keyboard&&display&&display.active&&display.active('MAIN')&&
+            display.gpu.native&&!display.gpu.waiting)renderLoop.kick();
+    });
     browser.on('started',()=>{landing=!currentURL;resized='';activity();safe(()=>browser.syncPreferences(locale.language,store.data.blockAds===true));safe(async()=>setPrivacyState(await browser.request('privacyStatus')));});
     browser.on('remote',v=>{
         if(!v)return;
@@ -301,8 +308,8 @@ mgu.run({async start(ctx){
         clusterVideo.stop();
         currentURL=t.url;title=t.title;landing=!t.url&&!t.popup;frame=null;page=null;finger=null;
         canBack=false;canForward=false;editable=false;loading=!!t.loading;resized='';
-        keyboard=null;draft='';panel=null;reading=false;webMode=false;activity();
-        if(ctx.display)ctx.display.focusKey='tgt:'+(t.url?'tab-'+t.id:'urlbar');
+        keyboard=null;draft='';panel=null;reading=false;webMode=landing?false:'scroll';activity();
+        if(ctx.display)ctx.display.focusKey=landing?'tgt:urlbar':null;
     });
     browser.on('blocked',reason=>{
         clusterVideo.stop();
@@ -324,8 +331,9 @@ mgu.run({async start(ctx){
             browser.cancelController();
             if(ctx.display&&ctx.display.browserSetFullscreen)ctx.display.browserSetFullscreen(pictureAllowed()&&!!state.fullscreen);
             resized='';reading=false;keyboard=null;panel=null;webMode=false;mediaIndex=1;mediaUntil=Date.now()+5000;
-            if(state.fullscreen){landing=false;webMode=true;}
-            else if(ctx.display)ctx.display.focusKey='tgt:tab-'+activeTab;
+            if(state.fullscreen)landing=false;
+            webMode=landing?false:'scroll';
+            if(ctx.display)ctx.display.focusKey=null;
         }
     });
     browser.on('fault',e=>{loading=false;note(e.message);log.warn(e.message);});
@@ -333,7 +341,13 @@ mgu.run({async start(ctx){
     browser.on('privacy',setPrivacyState);
     browser.on('find',value=>{findState=value||{active:false,query:'',found:false};findBar=!!findState.active;});
     browser.on('findOpen',()=>openFind());
-    browser.on('navigation',url=>{clusterVideo.stop();currentURL=url;landing=false;resized='';resizeRetry=0;store.visit(url,'');});
+    browser.on('navigation',url=>{
+        clusterVideo.stop();currentURL=url;landing=false;resizeRetry=0;store.visit(url,'');
+        if(!keyboard&&!panel&&!nativePrompt()&&!findBar){
+            webMode='scroll';editable=false;
+            if(ctx.display)ctx.display.focusKey=null;
+        }
+    });
     browser.on('loading',value=>{loading=value;});
     browser.on('navigationState',s=>{
         canBack=s.canBack;canForward=s.canForward;currentURL=s.url;title=s.title||'';
@@ -343,18 +357,32 @@ mgu.run({async start(ctx){
     browser.on('input',info=>{
         editable=!!info.editable;password=!!info.password;inputType=info.type||'';multiline=!!info.multiline;
         if(info.adjusting)note('Drehen: Wert ändern. Drücken: fertig. Links: Browserleiste.');
-        if(editable&&webMode&&!keyboard&&!panel&&!landing)openText();
+        if(editable&&!info.controllerFocus&&webMode&&!keyboard&&!panel&&!landing)openText();
     });
     let diagnostic='';browser.on('diagnostic',s=>{if(s!==diagnostic){diagnostic=s;log.warn(s.slice(0,400));}});
     for(const id of ['BTN_OPEN','BTN_BACK','BTN_STOP'])ctx.hideButton(id);
     ui.onClick('BTN_OPEN',()=>safe(home));ui.onClick('BTN_BACK',()=>safe(()=>media.fullscreen?browser.mediaAction('exit'):browser.child?browser.back():home()));ui.onClick('BTN_STOP',()=>safe(closeApp));
     const webActions={
-        toolbar:()=>{browser.cancelController();safe(()=>browser.leavePage());webMode=false;reading=false;if(ctx.display&&activeTab)ctx.display.focusKey='tgt:tab-'+activeTab;activity();},
-        keyboard:openText,
-        scroll:d=>{activity();safe(()=>browser.scroll(d));},
-        press:()=>{activity();safe(()=>browser.pressPage());},
-        focus:d=>{activity();safe(()=>browser.focusPage(d));}
+        toolbar:()=>{browser.cancelController();safe(()=>browser.leavePage());webMode=false;reading=false;if(ctx.display)ctx.display.focusKey=activeTab?'tgt:tab-'+activeTab:'tgt:urlbar';activity();},
+        keyboard:()=>webMode==='select'?scrollMode():selectMode(),
+        scroll:d=>{if(webMode==='select')scrollMode();activity();safe(()=>browser.scroll(d));},
+        press:()=>{activity();if(webMode==='select')safe(()=>browser.pressPage());else selectMode();},
+        focus:d=>{
+            activity();
+            if(webMode==='select')safe(()=>browser.focusPage(d));
+            else safe(()=>browser.scroll(Math.max(-1000,Math.min(1000,d*72))));
+        }
     };
+    function scrollMode(){
+        webMode='scroll';activity();
+        safe(()=>browser.leavePage());
+        note('Drehen zum Scrollen. Drücken zum Auswählen. Links zur Leiste.');
+    }
+    function selectMode(){
+        webMode='select';activity();
+        note('Drehen zum Auswählen. Drücken zum Öffnen. Rechts zum Scrollen.');
+        safe(()=>media.playerMode&&media.hasSiteControls?browser.focusMedia(1):browser.selectVisible());
+    }
     const showMedia=()=>{mediaUntil=Date.now()+5000;activity();};
     const mediaActions={
         toolbar:()=>{showMedia();safe(()=>browser.mediaAction('back'));},
@@ -383,14 +411,28 @@ mgu.run({async start(ctx){
         activity();if(display._repaint)display._repaint();
     }
     const uiActions={
-        focus:focusUI,toolbar:()=>tiltUI('W'),keyboard:()=>tiltUI('E'),scroll:d=>tiltUI(d<0?'N':'S'),
+        focus:focusUI,toolbar:()=>tiltUI('W'),keyboard:()=>tiltUI('E'),
+        scroll:d=>{
+            if(d>0&&page&&frame&&pictureAllowed()&&!landing&&!keyboard&&!panel&&!findBar&&!nativePrompt())enterPage();
+            else tiltUI(d<0?'N':'S');
+        },
         press:()=>{const display=ctx.display,target=display&&(display.pageTargets||[]).find(t=>'tgt:'+t.key===display.focusKey);if(target)safe(()=>target.run());}
     };
-    const fullscreenWebActions=Object.assign({},webActions,{toolbar:()=>safe(()=>browser.mediaAction('exit'))});
-    const actions=()=>movie||!pictureAllowed()||nativePrompt()||keyboard||panel||findBar&&!webMode?uiActions:media.fullscreen?(media.playerMode?(media.hasSiteControls?siteMediaActions:mediaActions):fullscreenWebActions):webMode&&!landing&&browser.child?(media.playerMode&&media.hasSiteControls?siteMediaActions:webActions):uiActions;
+    const fullscreenWebActions=Object.assign({},webActions,{
+        toolbar:()=>safe(()=>browser.mediaAction('exit')),
+        focus:d=>safe(()=>browser.focusPage(d)),press:()=>safe(()=>browser.pressPage()),keyboard:openText
+    });
+    const inlineMediaActions=Object.assign({},webActions,{focus:siteMediaActions.focus,press:siteMediaActions.press});
+    function actions(){
+        if(movie||!pictureAllowed()||nativePrompt()||keyboard||panel||findBar&&!webMode)return uiActions;
+        if(media.fullscreen)return media.playerMode?(media.hasSiteControls?siteMediaActions:mediaActions):fullscreenWebActions;
+        if(!webMode||landing||!browser.child)return uiActions;
+        if(webMode==='select'&&media.playerMode&&media.hasSiteControls)return inlineMediaActions;
+        return webActions;
+    }
     const controller=new Controller({focus:d=>actions().focus(d),toolbar:()=>actions().toolbar(),keyboard:()=>actions().keyboard(),scroll:d=>actions().scroll(d),press:()=>actions().press()});
-    const input=v=>{if(!gate.check().allowed){controller.reset();return false;}controller.feed(v);return true;};
-    nativeBridge.setControllerHandler(input);ctx.controller.onInput(input);
+    const controllerInput=controller.connect(ctx,nativeBridge,()=>gate.check().allowed&&!closing,emulator);
+    ui.onVisible(visible);if(ui.onFocus)ui.onFocus(visible);visible();setInterval(visible,100);
     let finger=null;
     const cssViewport=()=>browser.viewport||frame;
     const pagePoint=(x,y)=>{const view=cssViewport();return {x:(x-page.x)*view.width/page.w,y:(y-page.y)*view.height/page.h};};
@@ -411,7 +453,7 @@ mgu.run({async start(ctx){
         };
     }
     ctx.onTap((x,y)=>{if(pictureAllowed()&&!nativePrompt()&&!keyboard&&!panel&&!landing&&page&&frame&&x>=page.x&&x<page.x+page.w&&y>=page.y&&y<page.y+page.h){enterPage();const point=pagePoint(x,y);safe(()=>browser.tap(point.x,point.y));}});
-    ctx.onScroll(d=>{activity();if(nativePrompt())return true;if(panel==='library'){listOffset=Math.max(0,listOffset+(d>0?1:-1));return true;}if(pictureAllowed()&&browser.child&&!panel){safe(()=>browser.scroll(d));return true;}return false;});
+    ctx.onScroll(d=>{activity();if(nativePrompt()||keyboard||movie||media.fullscreen)return true;if(panel==='library'){listOffset=Math.max(0,listOffset+(d>0?1:-1));return true;}if(pictureAllowed()&&browser.child&&!panel&&!landing){safe(()=>browser.scroll(d));return true;}return false;});
     async function refreshWifi(){
         try{wifiState=await browser.wifiStatus();if(!wifiSSID&&wifiState.ssid)wifiSSID=wifiState.ssid;}
         catch(e){wifiState={supported:false,error:e.message};}
@@ -429,8 +471,15 @@ mgu.run({async start(ctx){
         finally{wifiScanning=false;}
     }
     async function selectTab(id){webMode=false;if(id===activeTab){panel=null;keyboard=null;return;}await browser.selectTab(id);}
-    async function closeTab(id){await browser.closeTab(id);webMode=false;if(ctx.display)ctx.display.focusKey='tgt:tab-'+activeTab;}
-    function enterPage(){if(!webMode&&browser.child)safe(()=>browser.leavePage());webMode=true;activity();note('Webseite aktiv. Controller nach links: Browserleiste.');if(ctx.display)ctx.display.focusKey=null;}
+    async function closeTab(id){
+        // A tabSelected event may already have focused the replacement page
+        // by the time the close request resolves.
+        await browser.closeTab(id);
+    }
+    function enterPage(){
+        if(webMode!=='scroll'&&browser.child)scrollMode();
+        activity();if(ctx.display)ctx.display.focusKey=null;
+    }
     async function newTab(){await browser.newTab('');if(ctx.display)ctx.display.focusKey='tgt:urlbar';}
     async function openStreaming(){
         panel='streaming';keyboard=null;webMode=false;reading=false;activity();
@@ -815,10 +864,25 @@ mgu.run({async start(ctx){
         button(c,x+20,444,172,44,'Abbrechen',dismissKeyboard,'cancel');
         button(c,x+204,444,376,44,starting?'Laedt ...':keyboard==='homepage'?'Speichern':keyboard==='text'||keyboard.indexOf('wifi-')===0||keyboard.indexOf('vault-')===0?'Fertig':'Oeffnen',finishKeyboard,'done',{primary:true});
     }
-    ctx.loop('MAIN',12,()=>{
+    renderLoop=ctx.loop('MAIN',12,()=>{
         W=(ctx.display&&ctx.display.browserWidth)||1600;
+        const showPicture=pictureAllowed(),display=ctx.display,now=Date.now();
+        const hidden=showPicture&&!nativePrompt()&&!findBar&&!panel&&!keyboard&&(media.fullscreen||(!landing&&webMode&&frame&&(reading||(store.data.autoHide&&now-lastAction>6500))));
+        // Skip rebuilding toolbar glyphs, tab targets and display lists on idle
+        // ticks. Repaint on every changed picture, layout, hint or focus. Keep
+        // the kit's one-second heartbeat and retry unsent frames normally.
+        const previous=lastWebDraw;
+        lastWebDraw=null;
+        if(display&&display.lastWords&&display.own&&display.own()&&display.active('MAIN')&&
+            !display.sheet&&!(display.gpu.sock&&display.gpu.sock.bufferSize>0)&&now-display.lastSent<950&&showPicture&&
+            !loading&&!landing&&!movie&&!panel&&!keyboard&&!findBar&&!nativePrompt()&&frame&&resized&&
+            !resizeRetry&&now>=toastUntil&&!storageIssue&&(!media.fullscreen||media.hasSiteControls)){
+            const key=[frame,display.place,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,
+                canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized];
+            lastWebDraw=key;
+            if(previous&&key.every((value,i)=>previous[i]===value))return;
+        }
         const cv=ctx.canvas(W,H).clear(C.bg),bottom=H+cv.extra;
-        const showPicture=pictureAllowed();
         if(movie){
             page=null;tipLabels={};
             if(showPicture&&movie.playing)nativeBridge.drawMovie(ctx.display,cv,movie.surface.path,0,0,W,bottom-62);
@@ -827,7 +891,6 @@ mgu.run({async start(ctx){
             button(cv,W-238,bottom-51,206,42,'Film schließen',()=>closeMovie(),'movie-close',{primary:true});
             cv.scroll=false;return ui.image('MAIN_GFX',cv);
         }
-        const hidden=showPicture&&!nativePrompt()&&!findBar&&!panel&&!keyboard&&(media.fullscreen||(!landing&&webMode&&frame&&(reading||(store.data.autoHide&&Date.now()-lastAction>6500))));
         const top=hidden?0:BAR+TABS;tipLabels={};page=null;
         const webSurface=showPicture&&!nativePrompt()&&!panel&&!landing&&gate.check().allowed;
         if(webSurface)page={x:0,y:top,w:W-(keyboard?SIDE:0),h:bottom-top};

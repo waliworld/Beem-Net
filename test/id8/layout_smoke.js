@@ -164,6 +164,54 @@ function checkMovieRenderer() {
     browser.resize = async (...dimensions) => { raster.push(dimensions); };
     await hu.loopFn();
     assert.equal(raster.at(-1)[0], 960, 'Fast mode keeps the usual size when browsing');
+    // Count actual compositions, independent of CPU speed. A fresh picture
+    // must invalidate the idle path even if its shape stays the same.
+    const present=disp.present;
+    let redraws=0;
+    disp.present=function(...args){redraws++;return present.apply(this,args);};
+    await hu.loopFn();
+    redraws=0;
+    for(let n=0;n<60;n++)await hu.loopFn();
+    assert(redraws<3,'Idle browser frames should not rebuild the toolbar '+redraws+' times');
+    browser.emit('frame',{width:32,height:16,rgba:Buffer.alloc(32*16*4,170)});
+    const before=redraws;
+    await hu.loopFn();
+    assert.equal(redraws,before+1,'New pixels bypass the idle cache');
+    disp.present=present;
+    // No touch or toolbar selection precedes the first knob turn.
+    const moves=[],restore={};
+    for(const key of ['scroll','selectVisible','focusPage','pressPage','leavePage','focusMedia','pressMedia']){
+        restore[key]=browser[key];
+        browser[key]=async delta=>{moves.push([key,delta]);};
+    }
+    const raw=sources.find(s=>s.statusRotaryEncoderState).statusRotaryEncoderState;
+    const signal=k=>raw({frontRotaryEncoderOperation:k,frontRotaryEncoderPushButton:'DREHGEBER_NICHT_GEDRUECKT',frontRotaryEncoderDeflection:'NICHT_GEDRUECKT'});
+    signal(65535);signal(0);
+    const packet=(k,pb=0,df=0)=>{
+        const p=Buffer.alloc(13);
+        p.writeUInt32LE(0x4d520103);p.writeUInt32LE(5,4);
+        p.writeUInt16BE(k,9);p[11]=pb;p[12]=df;
+        disp.gpu._data(p);
+    };
+    packet(0);packet(65535);signal(1);
+    packet(65535,1);packet(65535,2);packet(65535);
+    packet(1);packet(1,1);packet(1);
+    await sleep(10);
+    assert.deepEqual(moves,[['scroll',72],['scroll',-72],['selectVisible',undefined],['focusPage',2],['pressPage',undefined]]);
+    packet(1,0,4);packet(1);packet(2);
+    await sleep(10);assert.deepEqual(moves.slice(-2),[['leavePage',undefined],['scroll',72]]);
+    packet(2,0,10);packet(2);packet(3);
+    await sleep(10);assert(disp.focusKey&&disp.focusKey.startsWith('tgt:'),'Left tilt returns to browser controls');
+    const count=moves.length;
+    packet(4);await sleep(10);assert.equal(moves.length,count,'Toolbar detents stay out of the page');
+    packet(4,0,7);packet(4);packet(5);await sleep(10);
+    assert.deepEqual(moves.at(-1),['scroll',72],'Down tilt reenters the page');
+    browser.emit('media',{fullscreen:true,playerMode:true,hasSiteControls:true});
+    packet(6);packet(6,1);packet(6);await sleep(10);
+    assert.deepEqual(moves.slice(-2),[['focusMedia',1],['pressMedia',undefined]]);
+    Object.assign(browser,restore);
+    console.log('ok   BMW FrontCCU and renderer packets scroll, select, press, tilt and operate fullscreen media');
+
     browser.emit('media', { fullscreen: true, hasMedia: false, playerMode: false });
     await hu.loopFn();
     assert.equal(raster.at(-1)[0], 960, 'Fullscreen documents keep their web raster');

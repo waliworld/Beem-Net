@@ -29,6 +29,19 @@ from a local web server; the scroll and the tap in them were sent as touches.
 New in 1.2.1: the app retries a failed picture stream restart and skips intermediate pictures when the renderer is
 busy. Websites see Chromium's video format support. Quick access confirms a pin or unpin once it has been saved.
 
+**Beem-Net 1.2.9** adds direct iDrive scrolling, cuts repeated work during navigation and skips idle redraws. On supported head units it can also read the BMW FrontCCU signal when the renderer does not deliver knob events.
+
+| BMW center controller | Action on a web page |
+|---|---|
+| Turn | Scroll the page immediately |
+| Press | Highlight a visible control, then turn to move between controls |
+| Press again | Activate the highlighted control or open its keyboard |
+| Tilt right | Switch between scrolling and selection |
+| Tilt up or down | Scroll by a larger step |
+| Tilt left | Return to the toolbar. Tilt down from the toolbar to return to the page. |
+
+On the start page, menus and keyboard, turn to highlight an item and press to choose it. Fullscreen video keeps its player controls. Touch and the phone remote still work. The controller mapping has been tested with simulated BMW packets and Chromium. Physical support depends on the head unit and firmware.
+
 Beem-Net 1.2.8 raises the iDrive 7 cluster preview limit from 10 to **60 fps**. The source video, head unit and renderer bandwidth determine the displayed frame rate. [Cluster playback and benchmark](docs/cluster-media-handoff.md)
 
 Beem-Net 1.2.7 installs licensed Widevine with the MGU Store update and reports its status in Media & Streaming. [Widevine installation](docs/DRM.md)

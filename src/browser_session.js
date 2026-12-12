@@ -129,12 +129,15 @@ class BrowserSession extends EventEmitter {
         if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId){this.clearDialogs(event.sessionId);if(active){this.pageGeneration++;this.focusedMediaControl=null;this.focusedMediaObject=null;this.lastMedia=null;this.emit('media',Object.assign({fullscreen:false},this.mediaActivityState||{}));}tab.mainFrame=event.params.frame.id;tab.url=URLPolicy.allowed(event.params.frame.url)?event.params.frame.url:'';this.emitTabs();}
         if(event.method==='Page.navigatedWithinDocument'&&event.params.frameId===tab.mainFrame){tab.url=URLPolicy.allowed(event.params.url)?event.params.url:'';this.emitTabs();}
         if(event.method==='Page.frameStartedLoading'&&event.params.frameId===tab.mainFrame){tab.loading=true;this.emitTabs();}
-        if(event.method==='Page.loadEventFired'){tab.loading=false;this.updateTab(tab);}
+        if(event.method==='Page.loadEventFired'){tab.loading=false;if(active)this.emitTabs();else this.updateTab(tab);}
         if(active&&(event.method==='Page.frameNavigated'&&!event.params.frame.parentId||event.method==='Page.loadEventFired'))require('./browser_viewport').scheduleReapply.call(this);
         if(!active&&event.method!=='Fetch.requestPaused')return;
         if(event.method==='Page.frameStartedLoading'&&event.params.frameId===this.mainFrame)this.emit('loading',true);
         if(event.method==='Page.loadEventFired'||(event.method==='Page.frameStoppedLoading'&&event.params.frameId===this.mainFrame)){this.emit('loading',false);this.scheduleNavigation();}
-        if(event.method==='Page.frameNavigated'||event.method==='Page.navigatedWithinDocument')this.scheduleNavigation();
+        // A child frame must not trigger a top-level history query or delay
+        // the toolbar on pages with continuously loading embeds.
+        if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId||
+            event.method==='Page.navigatedWithinDocument'&&event.params.frameId===this.mainFrame)this.scheduleNavigation();
         if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId&&URLPolicy.allowed(event.params.frame.url))this.emit('navigation',event.params.frame.url);
         if(event.method==='Page.navigatedWithinDocument'&&event.params.frameId===this.mainFrame&&URLPolicy.allowed(event.params.url))this.emit('navigation',event.params.url);
         if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId)this.mainFrame=event.params.frame.id;
@@ -155,13 +158,20 @@ class BrowserSession extends EventEmitter {
         this.pendingFrame={params,ack,epoch:this.epoch,view:this.pageGeneration};
         this.pumpFrames();
     }
+    frontendDrained(){
+        // Wake a blocked decoder as soon as the socket drains. pumpFrames
+        // still enforces the ordinary frame interval and the session gate.
+        if(!this.pendingFrame||!this.frameTimer||!this.waitingForFrontend)return;
+        clearTimeout(this.frameTimer);this.frameTimer=null;this.pumpFrames();
+    }
     pumpFrames(){
         if(this.decoding||!this.pendingFrame||this.frameTimer)return;
         // Keep the newest compressed picture while the frontend socket is
         // congested. Decoding it now would allocate a full RGBA surface only
         // for the sender to discard it. Retry even for a static final frame;
         // Chromium need not produce another frame after the socket drains.
-        if(this.options.frameReady&&!this.options.frameReady()){
+        this.waitingForFrontend=!!(this.options.frameReady&&!this.options.frameReady());
+        if(this.waitingForFrontend){
             this.frameTimer=setTimeout(()=>{this.frameTimer=null;this.pumpFrames();},this.frameInterval);
             return;
         }
@@ -198,7 +208,7 @@ class BrowserSession extends EventEmitter {
                 await context.send('Input.dispatchMouseEvent',Object.assign({type:'mousePressed',button:o.button,buttons:o.buttons,clickCount:click,modifiers:o.modifiers},p));
                 await context.send('Input.dispatchMouseEvent',Object.assign({type:'mouseReleased',button:o.button,buttons:0,clickCount:click,modifiers:o.modifiers},p));
             }
-            this.inspectInput();
+            this.lastInput=null;this.inspectInput();
             // Consent banners and logins set cookies right after a tap.
             this.scheduleCookieCheckpoint(2500);
         });

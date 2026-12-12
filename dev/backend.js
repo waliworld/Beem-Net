@@ -56,6 +56,7 @@ const server=net.createServer(socket=>{
                 case 'selectTab':result=await browser.selectTab(m.tabId);break;
                 case 'closeTab':result=await browser.closeTab(m.tabId);break;
                 case 'clearTab':result=await browser.clearTab();break;
+                case 'pageSelect':result=await browser.selectVisible();break;
                 case 'pageFocus':result=await browser.focusPage(m.delta);break;
                 case 'pagePress':result=await browser.pressPage();break;
                 case 'pageLeave':result=await browser.leavePage();break;
