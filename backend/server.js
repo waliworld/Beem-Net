@@ -58,7 +58,7 @@ const server=net.createServer(socket=>{
     channel.on('json',async message=>{
         if(!message||typeof message!=='object')return socket.destroy();
         if(message.op==='keyframe'){frameSender.reset();return;}
-        if(message.op==='state'){if(message.frames===2)channel.frameProtocol=2;
+        if(message.op==='state'){if(message.frames===2){channel.frameProtocol=2;channel.frameRects=message.frameRects===true;}
             if(typeof message.allowed!=='boolean'||!Number.isInteger(message.generation)||message.generation<0||message.generation>0xffffffff)return socket.destroy();
             const changed=allowed!==(message.allowed===true)||generation!==(Number(message.generation)>>>0);
             const next=message.allowed===true;generation=Number(message.generation)>>>0;updated=now();

@@ -1,5 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),Input=require('../src/browser_input'),Controller=require('../src/browser_controller');
+const Browser=require('../src/browser_session');
 test('iDrive ignores unavailable samples and rotates before activating a combined sample',()=>{
     const calls=[],actions={focus:d=>calls.push(['focus',d]),press:()=>calls.push(['press'])};
     const controller=new Controller(actions),sample=(k,pb,df)=>({frontRotaryEncoderOperation:k,frontRotaryEncoderPushButton:pb||0,frontRotaryEncoderDeflection:df||0});
@@ -28,4 +29,26 @@ test('Native input aborts queued work when its focused embedded document changes
     const queued=browser.inputTask(context=>context.send('must-not-type'));
     await new Promise(resolve=>setImmediate(resolve));browser.inputFrameGeneration++;finish({});
     await assert.rejects(first,/gewechselt/);await assert.rejects(queued,/gewechselt/);assert.deepEqual(calls,['old-focus']);
+});
+
+test('Hover bursts keep one waiting position and preserve click and key ordering',async()=>{
+    const browser=new Browser({gate:{check:()=>({allowed:true})},viewport:{width:640,height:320}});
+    const received=[];
+    let release;
+    const blocked=new Promise(resolve=>{release=resolve;});
+    browser.session='fixture';
+    browser.pipe={closed:false,send:async(method,params)=>{
+        if(method==='blocked')return blocked;
+        received.push(params);
+        return {};
+    },close(){this.closed=true;}};
+    try{
+        const first=browser.inputTask(context=>context.send('blocked'));
+        const moves=Array.from({length:100},(_,i)=>browser.hover(i,20));
+        const key=browser.key('Escape');
+        const later=browser.hover(300,40);
+        release();
+        await Promise.all([first,...moves,key,later]);
+        assert.deepEqual(received.map(value=>value.x===undefined?value.type:value.x),[99,'keyDown','keyUp',300]);
+    }finally{browser.destroy();}
 });

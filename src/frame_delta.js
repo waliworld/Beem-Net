@@ -33,21 +33,58 @@ class FrameDelta {
     commit(frame){this.sent=frame;}
 }
 FrameDelta.HEADER=20;
+FrameDelta.RECT_HEADER=28;
+const RECT_FLAG=0x80000000;
+
+// Most fullscreen videos have side bars on the wide head unit. Verify both
+// margins against the delivered frame before omitting them. A few probes
+// reject normal scrolling and edge-to-edge motion before a full margin scan.
+function narrow(frame,previous,band){
+    if(!previous||frame.width<640||band.rows<64||
+        frame.width!==previous.width||frame.height!==previous.height)return band;
+    const margin=Math.floor(frame.width/64)*8;
+    const stride=frame.width*4,bytes=margin*4,end=band.y+band.rows;
+    const current=frame.rgba,old=previous.rgba;
+    const unchanged=column=>{
+        function matches(row){
+            const start=row*stride+column;
+            return current.compare(old,start,start+bytes,start,start+bytes)===0;
+        }
+        if(!matches(band.y)||!matches(end-1)||!matches(band.y+Math.floor(band.rows/2)))return false;
+        for(let row=band.y+1;row<end-1;row++)if(!matches(row))return false;
+        return true;
+    };
+    const left=unchanged(0)?margin:0,right=unchanged(stride-bytes)?margin:0;
+    return left||right?{x:left,y:band.y,w:frame.width-left-right,rows:band.rows}:band;
+}
 // Wire format of a type-2 message: u32 generation, width, height, y, rows,
-// followed by rows*width*4 RGBA bytes for that band.
+// followed by rows*width*4 RGBA bytes. With rectangular updates negotiated,
+// the high bit of y indicates two more u32 fields (x and rectangle width).
+// The payload then contains only those columns in each row.
 FrameDelta.header=(generation,frame,band)=>{
-    const h=Buffer.alloc(FrameDelta.HEADER);
-    h.writeUInt32LE(generation>>>0,0);h.writeUInt32LE(frame.width,4);h.writeUInt32LE(frame.height,8);h.writeUInt32LE(band.y,12);h.writeUInt32LE(band.rows,16);
+    const rectangle=band.w!==undefined;
+    const h=Buffer.alloc(rectangle?FrameDelta.RECT_HEADER:FrameDelta.HEADER);
+    h.writeUInt32LE(generation>>>0,0);h.writeUInt32LE(frame.width,4);h.writeUInt32LE(frame.height,8);h.writeUInt32LE(band.y+(rectangle?RECT_FLAG:0),12);h.writeUInt32LE(band.rows,16);
+    if(rectangle){h.writeUInt32LE(band.x,20);h.writeUInt32LE(band.w,24);}
     return h;
 };
-FrameDelta.band=(frame,band)=>{const stride=frame.width*4;return frame.rgba.slice(band.y*stride,(band.y+band.rows)*stride);};
+FrameDelta.band=(frame,band)=>{
+    const stride=frame.width*4;
+    if(band.w===undefined||band.w===frame.width)return frame.rgba.slice(band.y*stride,(band.y+band.rows)*stride);
+    const rowBytes=band.w*4,pixels=Buffer.allocUnsafe(rowBytes*band.rows);
+    let source=band.y*stride+band.x*4;
+    for(let row=0;row<band.rows;row++,source+=stride)frame.rgba.copy(pixels,row*rowBytes,source,source+rowBytes);
+    return pixels;
+};
 module.exports=FrameDelta;
 // Sends decoded frames to the frontend channel: only the changed band, never
 // a frame for an unchanged picture, and a full frame after any reset
 // (new connection, new foreground generation, keyframe request).
 FrameDelta.sender=function(options){
     const delta=new FrameDelta();let channel=null,generation=null;
-    const maxPending=options.maxPending||2*1024*1024;
+    // A pending pixel write can already be several megabytes. Keep only
+    // one queued write by default so control replies can pass when it drains.
+    const maxPending=options.maxPending===undefined?0:options.maxPending;
     // Let the decoder wait before allocating an RGBA frame when the frontend
     // socket is already backed up. send() rechecks this after decoding too.
     const canSend=owner=>!!owner&&options.allowed()&&owner.pending()<=maxPending;
@@ -65,7 +102,8 @@ FrameDelta.sender=function(options){
                 const h=Buffer.alloc(12);h.writeUInt32LE(gen,0);h.writeUInt32LE(frame.width,4);h.writeUInt32LE(frame.height,8);
                 owner.sendParts(2,[h,frame.rgba]);return true;
             }
-            const band=delta.diff(frame);if(!band)return false;
+            let band=delta.diff(frame);if(!band)return false;
+            if(owner.frameRects)band=narrow(frame,delta.sent,band);
             owner.sendParts(2,[FrameDelta.header(gen,frame,band),FrameDelta.band(frame,band)]);delta.commit(frame);return true;
         }
     };

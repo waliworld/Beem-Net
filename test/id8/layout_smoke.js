@@ -28,7 +28,7 @@ function checkSlowRenderer() {
     Object.assign(client, { generation: 1, gate: { check: () => ({ allowed: true }) }, frameInFlight: bridge.frameInFlight });
     client.on('frame', f => {
         setImage(700, f.width, f.height, f.rgba);
-        bridge.markDirty(700, f.dirty);
+        bridge.markDirty(700, f.dirty, f.patch);
     });
     function deliver(y, rows, fill) {
         const header = Buffer.alloc(20);
@@ -53,6 +53,33 @@ function checkSlowRenderer() {
     assert.equal(latestUpload.bytes.length, 32 * 4, 'the renderer can resume with the dirty band');
     assert.equal(latestUpload.bytes[0], 30, 'the next upload contains the latest pixels');
     latestUpload.complete();
+    const rect = (x, y, width, rows, fill) => {
+        const header = Buffer.alloc(28);
+        [1, 32, 16, 0x80000000 + y, rows, x, width].forEach((value, index) => header.writeUInt32LE(value, index * 4));
+        client.frame(Buffer.concat([header, Buffer.alloc(width * rows * 4, fill)]));
+        const frame = new Recorder(32, 16);
+        frame.image(700, 0, 0, 32, 16);
+        return renderer.frame(frame);
+    };
+    const afterBand = writes.length;
+    socket.bufferSize = 0;
+    rect(8, 3, 10, 4, 40);
+    const rectHeader = writes.slice(afterBand).find(write => write.bytes.length === 32 && write.bytes.readUInt32LE(0) === 0x4d520004);
+    assert.deepEqual([16,20,24,28].map(offset => rectHeader.bytes.readUInt32LE(offset)),[8,3,10,4]);
+    const patch = writes[writes.indexOf(rectHeader)+1];
+    assert.equal(patch.bytes.length,160);
+    assert(patch.bytes.every(byte=>byte===40));
+    assert.equal(bridge.frameInFlight(client.surface.rgba),false,'Packed patch uploads do not lock the full surface');
+    rect(5, 4, 9, 5, 50);
+    const afterStall=writes.length;
+    socket.bufferSize=0;
+    rect(11, 8, 12, 2, 60);
+    const recovered = writes.slice(afterStall).find(write => write.bytes.length === 32 && write.bytes.readUInt32LE(0) === 0x4d520004);
+    assert.deepEqual([16,20,24,28].map(offset=>recovered.bytes.readUInt32LE(offset)),[5,4,18,6],'A missed upload sends the union of both rectangles');
+    const pixels=writes[writes.indexOf(recovered)+1].bytes;
+    assert.equal(pixels.length,18*6*4);
+    assert.equal(pixels[0],50);
+    assert.equal(pixels[(4*18+6)*4],60);
 }
 function checkMovieRenderer() {
     const js = path.join(stage, 'source', 'javascript');

@@ -11,7 +11,7 @@ const profileStore=new SecureBrowserData(path.join(base,'protected'),fs.existsSy
 const now=()=>{const t=process.hrtime();return t[0]*1000+t[1]/1e6;};
 let owner=null,allowed=false,updated=0,generation=0,phase='idle',lastURL=null,frames=0;
 const gate={check:()=>({allowed:allowed&&now()-updated<1500})};
-const browser=new Browser({gate,mediaDisabled:false,cdmDirectory:process.env.MGU_BROWSER_CDM_DIRECTORY,binary:process.env.MGU_CHROMIUM,profileRoot:path.join(base,'profiles'),profileStore,viewport:{width:1280,height:384},env:{HOME:process.env.HOME}});
+const browser=new Browser({gate,frameReady:()=>frameSender.canSend(),mediaDisabled:false,cdmDirectory:process.env.MGU_BROWSER_CDM_DIRECTORY,binary:process.env.MGU_CHROMIUM,profileRoot:path.join(base,'profiles'),profileStore,viewport:{width:1280,height:384},env:{HOME:process.env.HOME}});
 function status(){fs.writeFileSync(path.join(base,'service-state.json'),JSON.stringify({laptop:true,uid:process.getuid(),pid:process.pid,connected:!!owner,allowed:gate.check().allowed,phase,url:lastURL,frames,codec:browser.performance.codec}));}
 function stop(reason){allowed=false;browser.stop(reason);phase='idle';status();}
 const {RemoteControl}=require('./remote_control');
@@ -33,11 +33,12 @@ const server=net.createServer(socket=>{
     owner=new Channel(socket);const ch=owner;
     ch.json({event:'ready'});ch.json({event:'network',value:{https:true,laptop:true}});status();
     ch.on('closed',()=>{if(owner===ch){owner=null;stop('Emulator-App getrennt');}});
+    socket.on('drain',()=>{if(owner===ch)browser.frontendDrained();});
     ch.on('frame',()=>socket.destroy());
     ch.on('json',async m=>{
         if(!m||typeof m!=='object')return socket.destroy();
         if(m.op==='keyframe'){frameSender.reset();return;}
-        if(m.op==='state'){if(m.frames===2)ch.frameProtocol=2;
+        if(m.op==='state'){if(m.frames===2){ch.frameProtocol=2;ch.frameRects=m.frameRects===true;}
             const next=m.allowed===true;if(allowed&&!next)stop('App nicht im Vordergrund');
             allowed=next;generation=Number(m.generation)>>>0;updated=now();status();return;
         }

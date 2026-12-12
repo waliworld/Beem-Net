@@ -1,6 +1,7 @@
 'use strict';
 // Adapt this app's pixel images to the repo renderer's documented native pixmap
 // protocol. Keeps the framework's native touch, layout and controller handling.
+const {band}=require('./frame_delta');
 let controllerHandler=null;
 const MOVIE=702, MOVIE_MARKER=0xffffffff;
 const fixed={1:2,2:6,4:7,5:8,7:9,8:12,9:7,12:4,13:5,14:1,15:10,16:2,17:4,18:7};
@@ -51,24 +52,27 @@ function dropMovie(display){
     if(client.registeredMovie&&client.connected&&client.native)client._write(packet(14,ints([MOVIE])));
     client.registeredMovie=null;
 }
-function markDirty(id,dirty){
+function markDirty(id,dirty,patch){
     const rec=require('./kit/record'),im=rec.imageById.get(id);if(!im)return;
     const log=im.dirtyLog||(im.dirtyLog=[]);
+    im.latestPatch=patch?{version:im.ver,pixels:patch}:null;
     if(!dirty||!(dirty.rows>0)){log.length=0;return;}
-    log.push({ver:im.ver,y:dirty.y,end:dirty.y+dirty.rows,w:im.w,h:im.h});if(log.length>DIRTY_LOG)log.shift();
+    const x=dirty.x||0;
+    log.push({ver:im.ver,x,right:x+(dirty.w||im.w),y:dirty.y,end:dirty.y+dirty.rows,w:im.w,h:im.h});if(log.length>DIRTY_LOG)log.shift();
 }
 function dirtySince(im,sentVer){
     const log=im.dirtyLog;if(!log||!log.length||typeof sentVer!=='number')return null;
-    let y=Infinity,end=0,expected=(sentVer+1)>>>0,found=false;
+    let x=im.w,right=0,y=Infinity,end=0,expected=(sentVer+1)>>>0,found=false;
     for(const entry of log){
         if(!found){if(entry.ver!==expected)continue;found=true;}
         else if(entry.ver!==expected)return null;
         if(entry.w!==im.w||entry.h!==im.h)return null;
+        x=Math.min(x,entry.x||0);right=Math.max(right,entry.right||im.w);
         y=Math.min(y,entry.y);end=Math.max(end,entry.end);expected=(expected+1)>>>0;
     }
     // Every version up to the current one must be covered.
     if(!found||((expected-1)>>>0)!==im.ver)return null;
-    return {y,rows:end-y};
+    return x===0&&right===im.w?{y,rows:end-y}:{x,y,w:right-x,rows:end-y};
 }
 function install(){
     const rec=require('./kit/record'),{RenderClient}=require('./kit/renderd'),{Display}=require('./kit/display');
@@ -92,24 +96,32 @@ function install(){
         if(!this.native)return oldImage.call(this,id);
         const im=rec.imageById.get(id);if(!im||!im.data||this.sent.image.get(id)===im.ver)return;
         this.browserShapes=this.browserShapes||new Map();const shape=im.w+'x'+im.h;
+        const sent=this.sent.image.get(id);
         let rect=null;
-        if(!this.sent.image.has(id)||this.browserShapes.get(id)!==shape){
+        if(sent===undefined||this.browserShapes.get(id)!==shape){
             this._write(packet(0x4d520003,ints([id,im.w,im.h,2,1])));this.browserShapes.set(id,shape);
-        }else rect=dirtySince(im,this.sent.image.get(id));
+        }else rect=dirtySince(im,sent);
+        const patch=rect&&im.latestPatch;
+        const reuse=patch&&patch.version===im.ver&&((sent+1)>>>0)===im.ver;
         if(!rect)rect={y:0,rows:im.h};
         // X_PIXELS: id, one rect (x, y, w, h), then that rect's rows. Header and
         // pixels are written separately so the band is not copied again.
-        const data=im.data,stride=im.w*4,pixels=Buffer.from(data.buffer,data.byteOffset+rect.y*stride,rect.rows*stride);
+        const data=im.data,rgba=Buffer.isBuffer(data)?data:Buffer.from(data.buffer,data.byteOffset,data.byteLength);
+        const pixels=reuse?patch.pixels:band({width:im.w,rgba},rect);
+        const shared=!reuse&&rect.w===undefined;
         const head=Buffer.alloc(8);head.writeUInt32LE(0x4d520004);head.writeUInt32LE(24+pixels.length,4);
-        this._write(Buffer.concat([head,ints([id,1,0,rect.y,im.w,rect.rows])]));
+        this._write(Buffer.concat([head,ints([id,1,rect.x||0,rect.y,rect.w||im.w,rect.rows])]));
         if(this.sock&&this.connected){
             // Keep the frame immutable until the socket releases its view.
             // BrowserClient copies only when a delta would modify these bytes.
-            uploads.set(data,(uploads.get(data)||0)+1);
-            this.sock.write(pixels,()=>{
-                const remaining=uploads.get(data)-1;
-                if(remaining)uploads.set(data,remaining);else uploads.delete(data);
-            });
+            if(!shared)this.sock.write(pixels);
+            else{
+                uploads.set(data,(uploads.get(data)||0)+1);
+                this.sock.write(pixels,()=>{
+                    const remaining=uploads.get(data)-1;
+                    if(remaining)uploads.set(data,remaining);else uploads.delete(data);
+                });
+            }
         }else this._write(pixels);
         this.sent.image.set(id,im.ver);
     };

@@ -134,3 +134,49 @@ test('Frame comparison preserves exact dirty rows across block boundaries',()=>{
         assert.deepEqual(delta.diff(changed),{y:top,rows:bottom-top+1,full:top===0&&bottom===height-1});
     }
 });
+
+test('Negotiated rectangular updates reduce pillarbox traffic and reconstruct exact pixels',()=>{
+    const BrowserClient=require('../src/browser_client');
+    const client=Object.create(BrowserClient.prototype);EE.call(client);
+    let requests=0;
+    Object.assign(client,{gate:{check:()=>({allowed:true})},generation:5,channel:{json(){requests++;}}});
+    const socket=new PassThrough(),writer=new Channel(socket),reader=new Channel(new PassThrough());
+    writer.frameProtocol=2;writer.frameRects=true;
+    reader.on('frame',message=>client.frame(message));
+    let bytes=0,last;
+    socket.on('data',data=>{bytes+=data.length;reader.receive(data);});
+    client.on('frame',picture=>{last=picture;});
+    const width=768,height=288;
+    const sender=FrameDelta.sender({owner:()=>writer,allowed:()=>true,generation:()=>5});
+    const baseline=frame(width,height,10);
+    assert(sender.send(baseline));
+    assert.deepEqual(last.dirty,{y:0,rows:height});
+    const next=frame(width,height,10),margin=96;
+    for(let y=0;y<height;y++)next.rgba.fill(33,(y*width+margin)*4,((y+1)*width-margin)*4);
+    bytes=0;assert(sender.send(next));
+    assert.equal(bytes,8+28+(width-2*margin)*height*4);
+    assert.deepEqual(last.dirty,{x:margin,y:0,w:width-2*margin,rows:height});
+    assert.deepEqual(last.rgba,next.rgba);
+    const bothEdges=frame(width,height,19);
+    assert(sender.send(bothEdges));
+    assert.deepEqual(last.dirty,{y:0,rows:height},'changed edges still receive a full picture');
+    assert.deepEqual(last.rgba,bothEdges.rgba);
+    writer.frameRects=false;assert(sender.send(baseline));assert(sender.send(next));
+    assert.deepEqual(last.dirty,{y:0,rows:height},'older apps still receive ordinary row updates');
+    assert.deepEqual(last.rgba,next.rgba);
+    // A shape change or a missing client baseline needs a complete picture.
+    writer.frameRects=true;assert(sender.send(baseline));client.surface=null;assert(sender.send(next));
+    assert.equal(requests,1);
+    sender.reset();assert(sender.send(next));assert.deepEqual(last.rgba,next.rgba);
+});
+
+test('A single blocked write keeps a second picture out of the default send queue',()=>{
+    let queued=0;
+    const owner={pending:()=>queued,frameProtocol:2,sendParts(){queued=300000;}};
+    const sender=FrameDelta.sender({owner:()=>owner,allowed:()=>true,generation:()=>1});
+    assert(sender.send(frame(768,288,15)));
+    assert.equal(sender.canSend(),false);
+    assert.equal(sender.send(frame(768,288,22)),false);
+    queued=0;
+    assert(sender.send(frame(768,288,22)));
+});

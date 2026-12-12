@@ -35,8 +35,8 @@ mgu.run({async start(ctx){
     let clusterSource='maps';
     let mediaCaps=null,mediaBusy=false,audioBusy=false;
     let vehicleAudioStatus={reason:'idle'},audioWanted=false,audioSync=null,audioNote='',audioRetries=0,audioRetryTimer=null,audioKnownUntil=0,audioUnknownTimer=null;
-    let wifiNetworks=[],wifiScanning=false,wifiScanError='',wifiOffset=0;
-    let remoteState=null,remoteBusy=false,remoteQR='',remotePoll=0;
+    let wifiNetworks=[],wifiScanning=false,wifiScanError='',wifiOffset=0,wifiStatusWork=null,wifiRevision=0;
+    let remoteState=null,remoteBusy=false,remoteQR='',remotePoll=0,remoteStatusWork=null,remoteRevision=0;
     let privacyState=null,privacyBusy=false,logins=[],loginOffset=0,privacyConfirmation=null,vaultSetup='',storageIssue='';
     const videoActions=['back','toggle','forward','mute','exit'];
     const browser=new Browser({gate,frameInFlight:nativeBridge.frameInFlight});
@@ -291,7 +291,7 @@ mgu.run({async start(ctx){
     };
     browser.on('ready',()=>{serviceReady=true;resized='';if(!browser.child){pendingLaunch=true;if(!frame)landing=true;}launch();});
     browser.on('frame',f=>{
-        frame=f;setImage(IMAGE,f.width,f.height,f.rgba);nativeBridge.markDirty(IMAGE,f.dirty);
+        frame=f;setImage(IMAGE,f.width,f.height,f.rgba);nativeBridge.markDirty(IMAGE,f.dirty,f.patch);
         // An idle GPU loop otherwise polls for a picture every 16 ms.
         const display=ctx.display;
         if(renderLoop&&renderLoop.kick&&page&&!panel&&!keyboard&&display&&display.active&&display.active('MAIN')&&
@@ -302,7 +302,7 @@ mgu.run({async start(ctx){
         if(!v)return;
         if(v.event==='connected'){if(remoteState)remoteState.phoneConnected=true;note('Handy verbunden');if(panel==='remote'){panel=null;landing=landing&&!currentURL;}}
         else if(v.event==='opened'){note('Link vom Handy geöffnet');panel=panel==='remote'?null:panel;}
-        else if(v.event==='stopped'){remoteState=null;remoteQR='';}
+        else if(v.event==='stopped'){remoteRevision++;remoteState=null;remoteQR='';}
     });
     browser.on('tabs',value=>{tabs=value;activeTab=(tabs.find(t=>t.active)||{}).id||'';});
     browser.on('tabSelected',t=>{
@@ -456,13 +456,23 @@ mgu.run({async start(ctx){
     }
     ctx.onTap((x,y)=>{if(pictureAllowed()&&!nativePrompt()&&!keyboard&&!panel&&!landing&&page&&frame&&x>=page.x&&x<page.x+page.w&&y>=page.y&&y<page.y+page.h){enterPage();const point=pagePoint(x,y);safe(()=>browser.tap(point.x,point.y));}});
     ctx.onScroll(d=>{activity();if(nativePrompt()||keyboard||movie||media.fullscreen)return true;if(panel==='library'||(!panel&&landing)){listOffset=Math.max(0,listOffset+(d>0?1:-1));return true;}if(pictureAllowed()&&browser.child&&!panel&&!landing){safe(()=>browser.scroll(d));return true;}return false;});
-    async function refreshWifi(){
-        try{wifiState=await browser.wifiStatus();if(!wifiSSID&&wifiState.ssid)wifiSSID=wifiState.ssid;}
-        catch(e){wifiState={supported:false,error:e.message};}
+    function refreshWifi(){
+        if(wifiStatusWork)return wifiStatusWork;
+        wifiPoll=Date.now();
+        const revision=wifiRevision;
+        wifiStatusWork=browser.wifiStatus().then(result=>{
+            if(revision!==wifiRevision)return;
+            wifiState=result;
+            if(!wifiSSID&&wifiState.ssid)wifiSSID=wifiState.ssid;
+        },error=>{
+            if(revision===wifiRevision)wifiState={supported:false,error:error.message};
+        }).then(()=>{wifiStatusWork=null;});
+        return wifiStatusWork;
     }
     async function openNetwork(){panel='network';keyboard=null;draft='';webMode=false;reading=false;wifiInternet=null;activity();await refreshWifi();}
     async function connectWifi(reconnect){
-        wifiBusy=true;wifiInternet=null;
+        if(wifiBusy)return;
+        wifiRevision++;wifiBusy=true;wifiInternet=null;
         try{wifiState=await(reconnect?browser.wifiReconnect():browser.wifiConnect(wifiSSID,wifiPassword));wifiPassword='';note('WLAN-Verbindung wird aufgebaut');}
         finally{wifiBusy=false;}
     }
@@ -512,6 +522,8 @@ mgu.run({async start(ctx){
     }
     // Phone remote control: show a QR code with a one-time link.
     async function openRemote(fresh,shortcut){
+        if(remoteBusy)return;
+        remoteRevision++;
         if(!fresh)remoteBack=shortcut?panel:'settings';
         if(ctx.display)ctx.display.focusKey='tgt:remote-back';
         panel='remote';keyboard=null;webMode=false;reading=false;remoteBusy=true;activity();
@@ -527,7 +539,23 @@ mgu.run({async start(ctx){
         const code=QR.encode(url),scale=Math.max(4,Math.floor(300/(code.size+8))),img=QR.toRGBA(code,scale,[12,17,24],[255,255,255]);
         setImage(QR_IMAGE,img.width,img.height,img.rgba);remoteQR=url;
     }
-    async function stopRemote(){remoteState=await browser.request('remoteStop');remoteQR='';backFromPanel(remoteBack,'remote');}
+    async function stopRemote(){
+        if(remoteBusy)return;
+        remoteRevision++;remoteBusy=true;
+        try{
+            remoteState=await browser.request('remoteStop');remoteQR='';
+            if(panel==='remote')backFromPanel(remoteBack,'remote');
+        }finally{remoteBusy=false;}
+    }
+    function refreshRemote(){
+        if(remoteStatusWork)return remoteStatusWork;
+        remotePoll=Date.now();
+        const revision=remoteRevision;
+        remoteStatusWork=browser.request('remoteStatus').then(status=>{
+            if(panel==='remote'&&revision===remoteRevision){remoteState=status;showQR(status.url);}
+        }).then(()=>{remoteStatusWork=null;},error=>{remoteStatusWork=null;throw error;});
+        return remoteStatusWork;
+    }
     function drawRemote(c,bottom){
         c.text('Mit Handy steuern',64,114,36,C.text);
         const s=remoteState||{};
@@ -1042,8 +1070,8 @@ mgu.run({async start(ctx){
         if(showPicture&&media.fullscreen&&media.playerMode&&!nativePrompt()&&!panel&&!keyboard&&!media.hasSiteControls)drawVideoControls(cv,bottom);
         if(keyboard){cv.targets=cv.targets.filter(t=>t.y<BAR+TABS||t.x+t.w<=W-SIDE);belowTabs(cv,()=>drawKeyboard(cv,bottom-TABS),true);}
         if(findBar&&!nativePrompt()&&!panel&&!keyboard)drawFind(cv,top);
-        if(panel==='network'&&!wifiBusy&&Date.now()-wifiPoll>2500){wifiPoll=Date.now();safe(refreshWifi);}
-        if(panel==='remote'&&remoteState&&remoteState.active&&!remoteBusy&&Date.now()-remotePoll>2000){remotePoll=Date.now();safe(async()=>{const s=await browser.request('remoteStatus');if(panel==='remote'){remoteState=s;showQR(s.url);}});}
+        if(panel==='network'&&!wifiStatusWork&&!wifiBusy&&now-wifiPoll>2500)safe(refreshWifi);
+        if(panel==='remote'&&remoteState&&remoteState.active&&!remoteBusy&&!remoteStatusWork&&now-remotePoll>2000)safe(refreshRemote);
         const focused=ctx.display&&ctx.display.focusKey,focusedKey=focused&&focused.slice(0,4)==='tgt:'?focused.slice(4):'';
         const hint=Date.now()<toastUntil?toast:storageIssue||!webMode&&!keyboard&&!panel&&!landing&&tipLabels[focusedKey];
         if(hint&&!media.fullscreen){

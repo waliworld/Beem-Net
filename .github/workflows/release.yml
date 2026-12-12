@@ -105,6 +105,8 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - Widescreen playback sends narrower pixel updates when the edges are unchanged. The browser socket holds fewer pending frames while the renderer catches up.
+          - Rapid pointer movement, repeated page errors and slow network status checks create less work during playback.
           - The dark start screen offers direct access to media and the phone remote. Compatible websites receive a dark mode preference.
           - Larger controls, clearer controller focus and a revised keyboard fit both iDrive layouts. Long titles stay clear of the Pin and Close buttons.
           - A saved blank tab no longer overrides the homepage. Beem-Net reports failed bookmark and settings saves, and the phone remote keeps focus when it refreshes.

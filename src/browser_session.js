@@ -144,12 +144,20 @@ class BrowserSession extends EventEmitter {
         if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId&&URLPolicy.allowed(event.params.frame.url))this.emit('navigation',event.params.frame.url);
         if(event.method==='Page.navigatedWithinDocument'&&event.params.frameId===this.mainFrame&&URLPolicy.allowed(event.params.url))this.emit('navigation',event.params.url);
         if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId)this.mainFrame=event.params.frame.id;
-        if(event.method==='Runtime.exceptionThrown')this.emit('diagnostic','[page] JavaScript exception (content omitted)');
-        if(event.method==='Log.entryAdded'&&event.params.entry.level==='error')this.emit('diagnostic','[page] Browser error (content omitted)');
-        if(event.method==='Network.loadingFailed')this.emit('diagnostic','[page-network] Request failed');
+        if(event.method==='Runtime.exceptionThrown')this.pageDiagnostic('exception','[page] JavaScript exception (content omitted)');
+        if(event.method==='Log.entryAdded'&&event.params.entry.level==='error')this.pageDiagnostic('console','[page] Browser error (content omitted)');
+        if(event.method==='Network.loadingFailed')this.pageDiagnostic('network','[page-network] Request failed');
         if(event.method==='Inspector.targetCrashed'){this.emit('fault',new Error('Webseite abgestürzt. Browser erneut öffnen.'));this.stop('Webseite abgestürzt');return;}
         if(event.method==='Page.loadEventFired')this.scheduleCookieCheckpoint(3000);
         if(event.method==='Page.screencastFrame')this.screencastFrame(event);
+    }
+    pageDiagnostic(category,message){
+        const marks=this.pageDiagnosticMarks||(this.pageDiagnosticMarks={});
+        const time=monotonic(),previous=marks[category];
+        if(previous&&time-previous.time<5000){previous.suppressed++;return;}
+        marks[category]={time,suppressed:0};
+        if(previous&&previous.suppressed)message+=' ('+previous.suppressed+' repeats suppressed)';
+        this.emit('diagnostic',message);
     }
     // Latest-frame-wins pipeline. A frame is acknowledged when its decode
     // starts, so Chromium already encodes the next one meanwhile; frames that
@@ -216,7 +224,25 @@ class BrowserSession extends EventEmitter {
             this.scheduleCookieCheckpoint(2500);
         });
     }
-    hover(x,y,modifiers){return this.inputTask(context=>context.send('Input.dispatchMouseEvent',Object.assign({type:'mouseMoved',modifiers:InputEvents.modifiers(modifiers)},InputEvents.point(x,y,this.viewport))));}
+    async hover(x,y,modifiers){
+        const point=InputEvents.point(x,y,this.viewport),mask=InputEvents.modifiers(modifiers);
+        const pending=this.pendingHover;
+        // Only replace movement still waiting at the end of the same page's
+        // input queue. Clicks, drags, keys and viewport changes are barriers.
+        if(pending&&pending.work===this.inputQueue&&pending.pipe===this.pipe&&
+            pending.view===this.pageGeneration&&pending.frame===(this.inputFrameGeneration||0)){
+            pending.point=point;pending.mask=mask;
+            return pending.work;
+        }
+        const job={point,mask,pipe:this.pipe,view:this.pageGeneration,frame:this.inputFrameGeneration||0};
+        this.pendingHover=job;
+        job.work=this.inputTask(context=>{
+            if(this.pendingHover===job)this.pendingHover=null;
+            return context.send('Input.dispatchMouseEvent',Object.assign({type:'mouseMoved',modifiers:job.mask},job.point));
+        });
+        try{return await job.work;}
+        finally{if(this.pendingHover===job)this.pendingHover=null;}
+    }
     drag(points,options){
         return this.inputTask(async context=>{
             if(!Array.isArray(points)||points.length<2||points.length>64)throw new Error('Ungueltiger Ziehpfad');
