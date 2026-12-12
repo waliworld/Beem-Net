@@ -53,8 +53,36 @@ jobs:
             --source apps/mgu_browser --release-package --keep-stage "$RUNNER_TEMP/stage"
           node test/id8/layout_smoke.js "$RUNNER_TEMP/stage"
 
+      - name: Verify the licensed Widevine files from the packaged runtime
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          seed="$RUNNER_TEMP/widevine-seed"
+          cdm="$RUNNER_TEMP/widevine"
+          mkdir -p "$seed" "$cdm"
+          if gh release download catalog --repo "$GITHUB_REPOSITORY" --dir "$seed" --pattern 'mgu-browser@1.2.7.tgz'; then
+            while read -r digest file; do
+              mkdir -p "$cdm/$(dirname "$file")"
+              tar -xOzf "$seed/mgu-browser@1.2.7.tgz" "files/WidevineCdm/$file" > "$cdm/$file"
+            done < tools/widevine-release.sha256
+          else
+            # Seed the first bundled release from the verified Google package.
+            curl -fLsS --retry 2 --max-time 120 -o "$seed/chrome.deb" \
+              https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_157.0.8103.38-1_amd64.deb
+            (cd "$seed" && printf '%s\n' 'a62b277dc03da2cff50cc04589deb66f6875be339c066d46adb49b49eedb629d  chrome.deb' | sha256sum --check)
+            files=()
+            while read -r digest file; do
+              files+=("./opt/google/chrome/WidevineCdm/$file")
+            done < tools/widevine-release.sha256
+            dpkg-deb --fsys-tarfile "$seed/chrome.deb" | tar -xf - -C "$cdm" --strip-components=5 "${files[@]}"
+          fi
+          (cd "$cdm" && sha256sum --check "$GITHUB_WORKSPACE/tools/widevine-release.sha256")
+
       - name: Build the release (dist/release/)
-        run: python3 tools/release.py --kit "$RUNNER_TEMP/kit"
+        run: |
+          python3 tools/release.py --kit "$RUNNER_TEMP/kit" --widevine-dir "$RUNNER_TEMP/widevine" \
+            --base "https://github.com/$GITHUB_REPOSITORY/releases/download/catalog/"
 
       - name: Keep Beta 2 as the release beta2 (once)
         env:
@@ -76,7 +104,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
-          - Beem-Net detects a licensed Widevine component installed privately through MGU Store's USB page. Media & Streaming shows whether Chromium could load it. The public release ships without the vendor CDM.
+          - The Beem-Net runtime includes licensed Widevine. Update Beem-Net through the Store to install it, then reopen Beem-Net. Media & Streaming shows whether Chromium loaded it.
           - Beem-Net opens the selected tab first and loads other saved tabs when selected.
           - Navigations avoid a second renderer restart when a page finishes loading. Identical frames reuse the previous decoded picture.
           - Fast mode uses a smaller picture for fullscreen web video to reduce processing and transfer.

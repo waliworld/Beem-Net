@@ -12,12 +12,17 @@ extracts, redistributes, patches or decrypts a CDM. Only use a module whose
 license permits the intended installation and use. Device integration and
 provisioning remain subject to Google's and the content provider's requirements.
 
-## Bundle Widevine with Beem-Net
+## Install Widevine with the Store update
 
-Beem-Net 1.2.7 can carry Widevine within its required runtime package. MGU
-Store installs it with Beem-Net, and the backend loads it on launch. Use the
-licensed vendor directory and a checkout of the app kit at the revision pinned
-in `tools/build_store.py`.
+The Beem-Net 1.2.7 Store release carries licensed Widevine within its required
+runtime package. Update Beem-Net from **Releases** and reopen it. On an HTTPS
+page, open **Settings → Media & Streaming** to check whether Chromium loaded it.
+
+The release workflow reads the vendor files from the `mgu-browser@1.2.7.tgz`
+catalog asset and verifies each file against `tools/widevine-release.sha256`.
+The first build uses the pinned official Chrome package as its source.
+Use the licensed vendor directory to build an authorized release locally, with
+the app kit at the revision pinned in `tools/build_store.py`.
 
 ```sh
 python3 tools/release.py --kit /path/to/kit --widevine-dir /path/to/WidevineCdm \
@@ -56,8 +61,8 @@ uses the standard public packaging.
 
 The USB component contains the original vendor files. MGU Deploy owns the
 installed version and Beem-Net checks its location and permissions at startup.
-The public catalog distributes the browser and runtime. Build the private USB
-ZIP on Linux from the licensed `WidevineCdm` directory as follows.
+Build the separate USB ZIP on Linux from a licensed `WidevineCdm` directory as
+follows. This option can also be used with builds that omit the vendor module.
 
 ```sh
 python3 tools/build_widevine_usb.py /absolute/path/to/WidevineCdm --out beem-net-widevine-usb.zip
