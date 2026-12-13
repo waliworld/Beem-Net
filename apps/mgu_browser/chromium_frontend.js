@@ -39,6 +39,35 @@ mgu.run({async start(ctx){
     const clusterLabels={
         maps:'Navigation', follow:'Video (Maps-Layout)', host:'Video (Design)', slot:'Video (Kartenfeld)'
     };
+    const clusterReasons={
+        navigation:'Navigation ausgewählt.',
+        'park-required':'Video nur im Stand und in P.',
+        'app-hidden':'Beem-Net ist nicht mehr im Vordergrund.',
+        'settings-open':'Das Kombi-Video pausiert in den Einstellungen.',
+        'fullscreen-required':'YouTube im Vollbild starten.',
+        paused:'Das Webvideo ist pausiert.',
+        'renderer-connecting':'Verbindung zum Kombi-Renderer wird aufgebaut.',
+        'renderer-missing':'Der Kombi-Renderer ist nicht erreichbar.',
+        'renderer-disconnected':'Die Verbindung zum Kombi-Renderer wurde getrennt.',
+        'renderer-timeout':'Der Kombi-Renderer hat nicht geantwortet.',
+        'renderer-protocol':'Der Kombi-Renderer hat ungültige Daten gesendet.',
+        'renderer-unsupported':'Der Kombi-Renderer bietet keine passende Anzeige an.',
+        'renderer-refused':'Der Kombi-Renderer hat das Video abgelehnt.',
+        'renderer-quarantine':'Der Kombi-Renderer hat das Video zum Schutz gestoppt.',
+        'waiting-window':'Warte auf ein Kartenfenster im Kombiinstrument.',
+        'waiting-hold':'Warte auf die Freigabe von Maps on Cluster.',
+        'waiting-frame':'Warte auf ein Videobild.',
+        'frame-lost':'Es kommen keine neuen Videobilder an.',
+        'layout-changed':'Das Kartenlayout wurde geändert.',
+        'capture-error':'Das Videobild konnte nicht übernommen werden.',
+        playing:'Video wird im Kombiinstrument angezeigt.',
+        disabled:'Karten im Kombiinstrument zuerst in Maps on Cluster einschalten.',
+        busy:'Maps on Cluster schließen, dann Video erneut wählen.',
+        'no-window':'Maps on Cluster meldet kein aktives Kartenfenster.',
+        unsupported:'Maps on Cluster und seine Dienste im MGU Store aktualisieren.',
+        unavailable:'Die Verbindung zu Maps on Cluster ist nicht verfügbar.'
+    };
+    const clusterReasonText=reason=>clusterReasons[reason]||'Kombi-Video ist hier nicht verfügbar.';
     let mediaCaps=null,mediaBusy=false,audioBusy=false;
     let vehicleAudioStatus={reason:'idle'},audioWanted=false,audioSync=null,audioNote='',audioRetries=0,audioRetryTimer=null,audioKnownUntil=0,audioUnknownTimer=null;
     let wifiNetworks=[],wifiScanning=false,wifiScanError='',wifiOffset=0,wifiStatusWork=null,wifiRevision=0;
@@ -85,14 +114,7 @@ mgu.run({async start(ctx){
             media.fullscreen&&!media.paused&&youtubeVideoURL(currentURL),
         capture:()=>browser.clusterVideoFrame(),
         failed:reason=>{
-            clusterSource='maps';clusterVideo.stop();
-            const messages={
-                disabled:'Karten im Kombiinstrument zuerst in Maps on Cluster einschalten.',
-                busy:'Maps on Cluster schließen, dann Video erneut wählen.',
-                'no-window':'Maps on Cluster meldet kein aktives Kartenfenster.',
-                unsupported:'Maps on Cluster und seine Dienste im MGU Store aktualisieren.'
-            };
-            note(messages[reason]||'Kombi-Video ist hier nicht verfügbar.');
+            clusterSource='maps';note(clusterReasonText(reason));
         }
     });
     const vehicleAudio=new VehicleAudio({signals:ctx.signals,visible:()=>gate.check().allowed,
@@ -330,7 +352,9 @@ mgu.run({async start(ctx){
         const v=ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'));
         gate.setVisible(v);controllerInput.sync();
         const picture=pictureAllowed();
-        if(clusterSource!=='maps'&&(!v||!isParked()))clusterSource='maps';
+        if(clusterSource!=='maps'&&(!v||!isParked())){
+            clusterSource='maps';clusterVideo.stop(v?'park-required':'app-hidden');
+        }
         clusterVideo.update();
         if(movie&&(!picture||!nativeBridge.movieSupported(ctx.display)))closeMovie();
         if(!picture&&hadPicturePermission){page=null;finger=null;browser.cancelController();}
@@ -979,8 +1003,20 @@ mgu.run({async start(ctx){
         button(c,400,bottom-52,240,42,'Erneut suchen',scanWifi,'wifi-list-refresh',{enabled:!wifiScanning});
         button(c,1288,bottom-52,246,42,'Zurueck',()=>{panel='network';activity();},'wifi-list-back');
     }
+    function clusterStatus(){
+        if(clusterVideo.lastStop)return clusterVideo.lastStop;
+        if(clusterSource==='maps')return {reason:'navigation'};
+        if(!isParked())return {reason:'park-required'};
+        if(!youtubeVideoURL(currentURL)||!media.fullscreen)return {reason:'fullscreen-required'};
+        if(media.paused)return {reason:'paused'};
+        const status=clusterVideo.status();
+        return panel&&status.reason==='playing'?{reason:'settings-open'}:status;
+    }
     function drawStreaming(c,bottom){
         c.text('Medien & Streaming',64,114,34,C.text);
+        const cluster=clusterStatus();
+        const label=clusterVideo.lastStop?'Letzter Video-Stopp: ':'Kombi: ';
+        c.text(fit(c,ascii(label)+ascii(clusterReasonText(cluster.reason)),18,716),820,114,18,clusterVideo.lastStop?C.warning:C.muted,{literal:true});
         c.fillRect(64,130,1470,1,C.line);
         c.text('Vollbild zeigt das ganze Video ohne Beschnitt. Drehen und Drücken bleiben aktiv.',65,164,20,C.text);
         if(mediaCaps){
@@ -1023,13 +1059,17 @@ mgu.run({async start(ctx){
         ];
         choices.forEach(([source,label],index)=>button(c,64,176+index*66,820,58,label,()=>{
             if(source!=='maps'&&!isParked())return;
-            clusterVideo.stop();clusterSource=source;panel='streaming';
+            clusterVideo.reset();clusterSource=source;panel='streaming';
             if(source!=='maps')note('YouTube im Vollbild starten.');
             if(ctx.display)ctx.display.focusKey='tgt:cluster-video-toggle';
         },'source-'+source,{enabled:source==='maps'||isParked(),primary:source===clusterSource}));
-        c.text('Karten im Kombiinstrument in Maps on Cluster einschalten.',934,210,20,C.muted);
-        c.text('YouTube im Vollbild starten.',934,245,20,C.muted);
-        c.text('Video nur im Stand und in P.',934,280,20,C.muted);
+        const status=clusterStatus();
+        c.text(clusterVideo.lastStop?'Letzter Stopp des Kombi-Videos':'Status des Kombi-Videos',934,181,18,C.accent);
+        c.text(fit(c,ascii(clusterReasonText(status.reason)),20,602),934,214,20,clusterVideo.lastStop?C.warning:C.text,{literal:true});
+        if(status.detail)c.text(fit(c,status.detail,18,602),934,246,18,C.muted,{literal:true});
+        c.text('Karten im Kombiinstrument in Maps on Cluster einschalten.',934,306,20,C.muted);
+        c.text('YouTube im Vollbild starten.',934,341,20,C.muted);
+        c.text('Video nur im Stand und in P.',934,376,20,C.muted);
         button(c,1288,bottom-52,246,42,'Zurueck',()=>{panel='streaming';if(ctx.display)ctx.display.focusKey='tgt:cluster-video-toggle';},'source-back');
     }
     function drawPassengerVideo(c,bottom){

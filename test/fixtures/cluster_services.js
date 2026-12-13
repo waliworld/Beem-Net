@@ -125,6 +125,7 @@ async function clusterServices(onFrame,initialMapStatus) {
             sendMapStatus(controlPeer,held);
         },
         cap(fps) { rendererPeer.write(packet({ev:'fps_cap', fps})); },
+        rendererEvent(value) { rendererPeer.write(packet(value)); },
         host(changes) {
             rendererPeer.write(packet(Object.assign({
                 ev:'host', target:'map', into:'panel', shown:1, x:100, y:80, w:640, h:400

@@ -13,8 +13,7 @@ function youtubeVideoURL(value){
 
 // cluster-render takes the Y plane followed by U and V side by side. The
 // webcam, page chrome and other tabs never take part in this capture.
-function videoAtlas(pixels,width,height){
-    const atlas=new Uint8Array(width*height*3/2);
+function videoAtlas(pixels,width,height,atlas){
     const chroma=width*height,half=width/2;
     for(let y=0;y<height;y+=2){
         for(let x=0;x<width;x+=2){
@@ -32,10 +31,12 @@ function videoAtlas(pixels,width,height){
             atlas[at+half]=128+((v+512)>>10);
         }
     }
-    return atlas;
 }
 
-const captureScript=`(()=>{
+const captureCall='globalThis.__beemClusterCapture()';
+const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemClusterCapture=(()=>{
+    const width=${WIDTH},height=${HEIGHT},pack=${videoAtlas.toString()};
+    let ctx=null,atlas=null;
     const eligible=()=>{
         if(!(${youtubeVideoURL.toString()})(location.href))return null;
         const fullscreen=document.fullscreenElement;
@@ -45,35 +46,46 @@ const captureScript=`(()=>{
             video.paused||video.ended||video.seeking||video.readyState<2||video.mediaKeys||video.srcObject||!video.videoWidth||!video.videoHeight)return null;
         return video;
     };
-    const video=eligible();
-    if(!video)return null;
-    function capture(){
-        const width=${WIDTH},height=${HEIGHT},canvas=document.createElement('canvas');
-        canvas.width=width;canvas.height=height;
-        const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
-        if(!ctx)return null;
+    function capture(video){
+        if(!ctx){
+            const canvas=document.createElement('canvas');
+            canvas.width=width;canvas.height=height;
+            ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
+            if(!ctx)return null;
+        }
+        if(!atlas)atlas=new Uint8Array(${ATLAS_BYTES});
         const scale=Math.min(width/video.videoWidth,height/video.videoHeight);
         const w=video.videoWidth*scale,h=video.videoHeight*scale;
         try{
+            // Clear the bars in case the player changed aspect ratio.
+            ctx.clearRect(0,0,width,height);
             ctx.drawImage(video,(width-w)/2,(height-h)/2,w,h);
             const pixels=ctx.getImageData(0,0,width,height).data;
-            const atlas=(${videoAtlas.toString()})(pixels,width,height);
+            pack(pixels,width,height,atlas);
             if(atlas.toBase64)return atlas.toBase64();
             let bytes='';
             for(let i=0;i<atlas.length;i+=8192)bytes+=String.fromCharCode.apply(null,atlas.subarray(i,i+8192));
             return btoa(bytes);
-        }catch(error){return null;}
+        }catch(error){
+            // A failed readback can leave the canvas tainted for later videos.
+            ctx=null;
+            return null;
+        }
     }
     // Follow actual video presentation. A 24/30 fps clip should not be
     // converted to YUV and sent over both sockets 60 times a second.
-    if(!video.requestVideoFrameCallback)return capture();
-    return new Promise(resolve=>{
-        const id=video.requestVideoFrameCallback(()=>{
-            clearTimeout(timer);
-            resolve(eligible()===video?capture():null);
+    return ()=>{
+        const video=eligible();
+        if(!video)return null;
+        if(!video.requestVideoFrameCallback)return capture(video);
+        return new Promise(resolve=>{
+            const id=video.requestVideoFrameCallback(()=>{
+                clearTimeout(timer);
+                resolve(eligible()===video?capture(video):null);
+            });
+            const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve(null);},300);
         });
-        const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve(null);},300);
-    });
-})()`;
+    };
+})()))()`;
 
-module.exports={WIDTH,HEIGHT,FPS,ATLAS_BYTES,captureScript,youtubeVideoURL};
+module.exports={WIDTH,HEIGHT,FPS,ATLAS_BYTES,captureScript,captureCall,youtubeVideoURL};

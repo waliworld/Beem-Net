@@ -1,7 +1,7 @@
 'use strict';
 const DRM=require('./browser_drm');
 const Viewport=require('./browser_viewport');
-const {captureScript,youtubeVideoURL,ATLAS_BYTES}=require('./cluster_video_source');
+const {captureScript,captureCall,youtubeVideoURL,ATLAS_BYTES}=require('./cluster_video_source');
 // Fixed expressions only: no page-provided scripts, selectors or input values.
 // Search open shadow roots and same-origin frames with a fixed work budget.
 const playerLocate=`
@@ -220,7 +220,23 @@ module.exports={
         const tab=this.tabs.find(item=>item.id===this.activeTab);
         if(this.options.mediaDisabled||!tab||!youtubeVideoURL(tab.url))return {};
         const context=this.mediaContext(true);
-        const reply=await context.send('Runtime.evaluate',{expression:captureScript,awaitPromise:true,returnByValue:true},700);
+        let world=this.clusterCaptureWorld;
+        if(!world||world.session!==context.session||world.view!==context.view){
+            const frameId=tab.mainFrame||this.mainFrame;
+            if(!frameId)return {};
+            const result=await context.send('Page.createIsolatedWorld',{frameId,worldName:'beem-net-cluster-capture'},700);
+            if(!Number.isInteger(result.executionContextId))return {};
+            world=this.clusterCaptureWorld={session:context.session,view:context.view,id:result.executionContextId,installed:false};
+        }
+        let reply;
+        try{
+            reply=await context.send('Runtime.evaluate',{contextId:world.id,expression:world.installed?captureCall:captureScript,awaitPromise:true,returnByValue:true},700);
+        }catch(error){
+            if(this.clusterCaptureWorld===world)this.clusterCaptureWorld=null;
+            if(!context.valid()||/Cannot find context|Execution context was destroyed/.test(error.message))return {};
+            throw error;
+        }
+        world.installed=!reply.exceptionDetails;
         const atlas=reply.result&&reply.result.value;
         if(!context.valid()||reply.exceptionDetails||typeof atlas!=='string'||atlas.length!==ATLAS_BYTES*4/3)return {};
         return {atlas};

@@ -4,6 +4,8 @@ The iDrive 7 source selector defaults to **Waze / Navigation**. To use the appli
 
 The **Video** row in Maps on Cluster 1.7.19 indicates a map hold. Select the playback source in Beem-Net. The receiver must report an applied map window to use the automatic layout. Beem-Net shows a message if the cluster is off, the receiver is busy, or no window is available.
 
+In Beem-Net, open **Settings → Media & Streaming → Cluster** to see the cluster status and the renderer’s reason if it refused or stopped the video. Beem-Net shows the last stop reason after returning to navigation and clears it when you choose a source or video resumes.
+
 ## Sample and clocks
 
 [Download the two-second synthetic clip](media/cluster-switch-fixture.mp4). It contains a moving FFmpeg test pattern and a 440 Hz tone generated for bench testing. The video is H.264, 320 × 180, 60 fps, with 120 frames. The MP4 video time base is 1/60000 second. Frame presentation times are 0, 1000, …, 119000 ticks (0 through 1983.33 ms). Audio is stereo AAC at 48 kHz. The fixture can be used in isolation without a YouTube account.

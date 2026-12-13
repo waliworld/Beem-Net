@@ -5,7 +5,7 @@ const fs=require('fs'),net=require('net'),os=require('os'),path=require('path'),
 const {once}=require('events');
 const ClusterVideo=require('../src/cluster_video');
 const clusterServices=require('./fixtures/cluster_services');
-const {WIDTH,HEIGHT,ATLAS_BYTES,captureScript}=require('../src/cluster_video_source');
+const {WIDTH,HEIGHT,ATLAS_BYTES,captureScript,captureCall}=require('../src/cluster_video_source');
 
 function videoContext(changes){
     const document={};
@@ -13,6 +13,7 @@ function videoContext(changes){
     const video=Object.assign(new Video(),{ownerDocument:document,isConnected:true,readyState:2,videoWidth:640,videoHeight:360},changes);
     document.fullscreenElement=video;
     document.createElement=()=>({getContext:()=>({
+        clearRect(){},
         drawImage(element,x,y,w,h){assert.equal(element,video);assert.deepEqual([x,y,w,h],[0,0,WIDTH,HEIGHT]);},
         getImageData(){return {data:Buffer.alloc(WIDTH*HEIGHT*4)};}
     })});
@@ -36,6 +37,28 @@ test('Cluster capture selects a clear fullscreen YouTube video and uses the rend
     assert.equal(vm.runInNewContext(captureScript,foreign),null);
 });
 
+test('The cluster capture reuses its canvas and YUV buffer and replaces a tainted canvas',()=>{
+    const page=videoContext();
+    let canvases=0,atlases=0,clears=0,tainted=false;
+    page.Uint8Array=function(size){atlases++;return new Uint8Array(size);};
+    page.document.createElement=()=>{
+        canvases++;
+        return {getContext:()=>({
+            clearRect(x,y,w,h){assert.deepEqual([x,y,w,h],[0,0,WIDTH,HEIGHT]);clears++;},
+            drawImage(video,x,y,w,h){assert.equal(video,page.video);assert.equal(h,HEIGHT);assert.equal(w,video.videoWidth===640?WIDTH:180);},
+            getImageData(){if(tainted)throw Error('Tainted readback');return {data:Buffer.alloc(WIDTH*HEIGHT*4)};}
+        })};
+    };
+    vm.createContext(page);
+    const first=vm.runInContext(captureScript,page);
+    page.video.videoWidth=360;
+    assert.equal(vm.runInContext(captureCall,page),first);
+    assert.deepEqual([canvases,atlases,clears],[1,1,2]);
+    tainted=true;assert.equal(vm.runInContext(captureCall,page),null);
+    tainted=false;assert.equal(vm.runInContext(captureCall,page),first);
+    assert.deepEqual([canvases,atlases,clears],[2,1,4]);
+});
+
 test('Cluster preview follows map host placement and discards frames after a hide or loss of Park', {timeout:6000},async t=>{
     const services=await clusterServices();
     const {socketPath,controlPath,messages,holds,host}=services;
@@ -57,6 +80,7 @@ test('Cluster preview follows map host placement and discards frames after a hid
     const timer=setInterval(()=>video.update(),10);
     t.after(()=>clearInterval(timer));
     await until(()=>video.targets);
+    assert.equal(video.status().reason,'waiting-window');
     video.update();assert.equal(captures,0,'no capture without a host');
     host();
     await until(()=>holds.includes(1));
@@ -208,6 +232,20 @@ test('The Maps layout preserves the applied rectangle and the instrument strip',
     assert.equal(mapsPlacement(hosted,targets,{...host,shown:0}),null);
     assert.equal(mapsPlacement(hosted,targets,{...host,into:'hud'}),null);
     assert.equal(mapsPlacement(slot,targets,host),null,'a newly hosted map cannot be replaced in the original slot');
+});
+
+test('A rejected cluster layer keeps its renderer reason after releasing the map hold',{timeout:5000},async t=>{
+    const services=await clusterServices();let reason,allowed=true;
+    const video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,
+        standalone:()=>true,allowed:()=>allowed,capture:()=>Buffer.alloc(ATLAS_BYTES),failed:code=>{reason=code;allowed=false;}});
+    t.after(()=>{video.stop();return services.close();});
+    const timer=setInterval(()=>video.update(),10);t.after(()=>clearInterval(timer));
+    const until=async predicate=>{for(let attempt=0;attempt<160;attempt++){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,10));}assert.fail('Cluster renderer event did not arrive');};
+    await until(()=>services.frameCount()>0);assert.equal(video.status().reason,'playing');
+    services.rendererEvent({ev:'error',ref:1,reason:'pixel memory\x00 is full'});
+    await until(()=>reason&&services.holds.includes(0));
+    video.update();
+    assert.deepEqual(video.status(),{reason:'renderer-refused',detail:'pixel memory  is full'});
 });
 
 test('Maps layout hands over only after applied geometry and an acknowledged hold', {timeout:7000},async t=>{

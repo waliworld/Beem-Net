@@ -7,6 +7,11 @@ assert(fs.readFileSync(root+'/kit/mgu.js','utf8').includes("require('../browser_
 if(fs.existsSync(storeFile))fs.unlinkSync(storeFile);
 const {Recorder,play}=require(root+'/kit/record'),{Canvas}=require(root+'/kit/canvas');
 const RealBrowserClient=require(root+'/browser_client');
+const ClusterVideo=require(root+'/cluster_video');
+let clusterVideo;
+require.cache[require.resolve(root+'/cluster_video')].exports=class extends ClusterVideo{
+    constructor(...args){super(...args);clusterVideo=this;}
+};
 let browser,ready,tick,frame,closed=false,controllerInput,recorder,extra=0;const timers=[];
 class FakeBrowser extends EventEmitter{
     constructor(){super();browser=this;this.calls=[];this.tabs=[];}
@@ -163,6 +168,12 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     await press('settings');await press('streaming-settings');
     checkTargets();
     assert(frame.textCalls.some(t=>/No audio output detected|Kein Audio-Ausgang erkannt/.test(t.label)),'Missing audio output must be explained');
+    clusterVideo.fail('renderer-refused','pixel memory is full');tick();
+    assert(frame.textCalls.some(t=>/renderer refused the video|Renderer hat das Video abgelehnt/.test(t.label)),'Streaming settings retain the renderer failure after the fallback');
+    await press('cluster-video-toggle');
+    assert(frame.textCalls.some(t=>t.label==='pixel memory is full'),'Cluster source settings show the actual renderer detail');
+    await press('source-maps');
+    assert(!clusterVideo.lastStop,'Choosing a source clears the last failure');
     await press('audio-test');assert(!browser.calls.includes('audio-test'),'No tone can start when the audio route is missing');
     browser.audioRoute=true;await press('audio-test');assert(browser.calls.includes('audio-test'));
     assert(frame.textCalls.some(t=>/Check audible output|Hörbare Ausgabe/.test(t.label)),'Generating a test tone must ask the user to check audibility');
