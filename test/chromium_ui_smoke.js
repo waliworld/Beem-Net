@@ -7,7 +7,7 @@ assert(fs.readFileSync(root+'/kit/mgu.js','utf8').includes("require('../browser_
 if(fs.existsSync(storeFile))fs.unlinkSync(storeFile);
 const {Recorder,play}=require(root+'/kit/record'),{Canvas}=require(root+'/kit/canvas');
 const RealBrowserClient=require(root+'/browser_client');
-let browser,ready,tick,frame,closed=false,controllerInput,recorder;const timers=[];
+let browser,ready,tick,frame,closed=false,controllerInput,recorder,extra=0;const timers=[];
 class FakeBrowser extends EventEmitter{
     constructor(){super();browser=this;this.calls=[];this.tabs=[];}
     async start(url){this.child=true;await this.newTab(url);this.emit('started');if(url)this.emit('navigation',url);}
@@ -69,8 +69,8 @@ const signals={proxy:async iface=>iface,onAvailable:async(proxy,fn)=>fn(true),ca
     throw Error('Unexpected AudioManager method');
 }};
 const ctx={ui,signals,display,dataDir:data,log:{info(){},warn(){}},controller:{onInput(fn){controllerInput=fn;}},hideButton(){},onTap(){},onScroll(){},loop(name,hz,fn){assert.equal(hz,12);tick=fn;},canvas(w,h){
-    if(!recorder){recorder=new Recorder(w,h);const text=recorder.text.bind(recorder);recorder.text=(label,x,y,size,color,opts)=>{recorder.textCalls.push({label:String(label),x,y});return text(label,x,y,size,color,opts);};}
-    recorder.reset();recorder.textCalls=[];recorder.extra=w===1960?0:13;return recorder;
+    if(!recorder||recorder.w!==w){recorder=new Recorder(w,h);const text=recorder.text.bind(recorder);recorder.text=(label,x,y,size,color,opts)=>{recorder.textCalls.push({label:String(label),x,y});return text(label,x,y,size,color,opts);};}
+    recorder.reset();recorder.textCalls=[];recorder.extra=extra;return recorder;
 }};
 require.cache[require.resolve(root+'/kit/mgu')]={exports:{run:opts=>{ready=opts.start(ctx);}}};
 require.cache[require.resolve(root+'/browser_client')]={exports:FakeBrowser};
@@ -94,9 +94,19 @@ function checkTargets(){
 const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Missing target '+key);await t.run();tick();checkTargets();};
 (async()=>{try{
     await ready;browser.emit('ready');await new Promise(r=>setImmediate(r));tick();assert(frame.targets.some(t=>t.key==='home'));assert(!frame.targets.some(t=>t.key==='address'));
-    for(const width of [1960,1600]){
+    for(const [width,heightExtra] of [[1960,0],[1600,0],[1600,80]]){
         display.browserWidth=width;
+        extra=heightExtra;
         tick();checkTargets();snapshot('home-'+width);
+        for(const key of ['home','settings','close','urlbar']){
+            const control=frame.targets.find(t=>t.key===key);
+            assert(control.w>=52&&control.h>=52,'Toolbar target is too small: '+key);
+        }
+        browser.emit('tabs',Array.from({length:8},(_,i)=>({id:'wide-tab-'+i,title:'Open tab '+(i+1),active:i===0})));
+        tick();checkTargets();
+        assert.equal(frame.targets.filter(t=>t.key.startsWith('tab-close-')&&t.w===48).length,8);
+        browser.emit('tabs',browser.tabs);
+        tick();
         await press('home-media');
         const yes=browser.locale.toLowerCase().startsWith('de')?'Ja':'Yes';
         assert(frame.textCalls.some(t=>t.label==='H.264: '+yes+'   VP9: '+yes),'Codec support follows the active language');
@@ -119,8 +129,7 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     const {Display}=require(root+'/kit/display');
     const ring=Display.prototype._ring.call({_tabList:()=>({tabs:[],settings:-1}),pageTargets:frame.targets,pageScroll:frame.scroll,onScroll:()=>{},buttons:()=>[]});
     assert(!ring.some(p=>p.scroll));assert(ring.some(p=>p.k==='tgt:key-0-0'));
-    frame.targets.forEach(t=>assert(t.x>=0&&t.y>=0&&t.x+t.w<=1600&&t.y+t.h<=533,'Control outside display'));
-    const c=new Canvas(1600,533);play(frame.words(),c);fs.writeFileSync(path.resolve(__dirname,'../.local/url-keyboard-preview.png'),c.png());
+    snapshot('url-keyboard');
     await press('cancel');await press('home-empty');await press('network-settings');
     await press('wifi-ssid');await press('key-0-0');await press('done');
     await press('wifi-scan');await press('wifi-network-0');for(let i=0;i<8;i++)await press('key-0-1');await press('done');
@@ -140,12 +149,12 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     assert(qrImage&&qrImage.w>0&&qrImage.w===qrImage.h&&qrImage.data.length===qrImage.w*qrImage.h*4,'QR image registered with complete pixels');
     assert(frame.images.has(701),'QR image is drawn in the remote panel');
     assert(frame.targets.some(t=>t.key==='remote-new')&&frame.targets.some(t=>t.key==='remote-stop'),'QR renewal and remote stop remain available');
-    const remotePreview=new Canvas(1600,533);play(frame.words(),remotePreview);fs.writeFileSync(path.resolve(__dirname,'../.local/remote-preview.png'),remotePreview.png());
+    snapshot('remote');
     browser.emit('remote',{event:'connected'});tick();assert(!frame.targets.some(t=>t.key==='remote-stop'),'panel closes when the phone connects');
     await press('settings');await press('remote-settings');await new Promise(r=>setImmediate(r));tick();await press('remote-stop');assert.equal(browser.remote.active,false);
     await press('block-ads');assert.equal(browser.calls[browser.calls.length-1],'block-true');await press('block-ads');assert.equal(browser.calls[browser.calls.length-1],'block-false');await press('settings-done');
     await press('settings');await press('streaming-settings');
-    frame.targets.forEach(t=>assert(t.x>=0&&t.y>=0&&t.x+t.w<=1600&&t.y+t.h<=533,'Streaming control outside display'));
+    checkTargets();
     assert(frame.textCalls.some(t=>/No audio output detected|Kein Audio-Ausgang erkannt/.test(t.label)),'Missing audio output must be explained');
     await press('audio-test');assert(!browser.calls.includes('audio-test'),'No tone can start when the audio route is missing');
     browser.audioRoute=true;await press('audio-test');assert(browser.calls.includes('audio-test'));
@@ -258,6 +267,7 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     browser.emit('privacy',{supported:true,storage:{state:'failed'}});tick();assert(frame.textCalls.some(t=>/Website-Daten sind nicht|Website data/.test(t.label)),'Unsaved site storage stays visible');browser.emit('privacy',{supported:true,storage:{state:'saved'}});
     const beforeFullscreenCancel=browser.calls.filter(c=>c==='controller-cancel').length;
     browser.emit('frame',{width:1280,height:380,rgba:Buffer.alloc(1280*380*4)});browser.emit('media',{fullscreen:true,playerMode:true,paused:true,currentTime:10,duration:120});tick();
+    assert.equal(frame.targets.find(t=>t.key==='video-exit').h,52,'The fullscreen exit control has a larger target');
     assert(browser.calls.filter(c=>c==='controller-cancel').length>beforeFullscreenCancel,'Fullscreen transition cancels pending controller work before switching UI');
     await press('video-toggle');await press('video-forward');await press('video-exit');assert(browser.calls.includes('video-toggle')&&browser.calls.includes('video-forward')&&browser.calls.includes('video-exit'));
     browser.emit('media',{fullscreen:true,playerMode:true,hasSiteControls:true,paused:true});tick();

@@ -13,7 +13,7 @@ const {createSurface}=require('./movie_surface');
 const ClusterVideo=require('./cluster_video'),{youtubeVideoURL}=require('./cluster_video_source');
 // W: the page's logical width - 1600 as the browser was laid out; wider where the screen is (iDrive 8: 1960),
 // set from the layout before each frame, so the bar, the tabs and the page reach from edge to edge
-let W=1600;const H=520,IMAGE=700,QR_IMAGE=701,BAR=58,TABS=42,SIDE=600;
+let W=1600;const H=520,IMAGE=700,QR_IMAGE=701,BAR=68,TABS=50,SIDE=600,TOOL=52;
 const {colors:C,surfaces,fit}=require('./browser_theme');
 const displayURL=value=>String(value||'').replace(/^https:\/\//,'').split(/[?#]/)[0];
 mgu.run({async start(ctx){
@@ -201,14 +201,13 @@ mgu.run({async start(ctx){
                 check();
             }
             await browser.request('moviePlay',{token:surface.token});check();
-            state.playing=true;ctx.display.browserSetFullscreen(true);
+            state.playing=true;
         }catch(error){if(movie===state)await closeMovie(error.message);}
     }
     function closeMovie(error='',reopen=true){
         if(!movie)return movieClosing||Promise.resolve();
         const state=movie;movie=null;
         nativeBridge.dropMovie(ctx.display);
-        if(ctx.display.browserSetFullscreen)ctx.display.browserSetFullscreen(false);
         try{state.surface.remove();}catch(e){log.warn(e.message);}
         if(error)note(error);
         const token=state.surface.token;
@@ -315,11 +314,8 @@ mgu.run({async start(ctx){
         if(clusterSource!=='maps'&&(!v||!isParked()))clusterSource='maps';
         clusterVideo.update();
         if(movie&&(!picture||!nativeBridge.movieSupported(ctx.display)))closeMovie();
-        if(picture!==hadPicturePermission){
-            hadPicturePermission=picture;
-            if(!picture){page=null;finger=null;browser.cancelController();}
-            if(ctx.display&&ctx.display.browserSetFullscreen)ctx.display.browserSetFullscreen(picture&&(movie?movie.playing:!!media.fullscreen));
-        }
+        if(!picture&&hadPicturePermission){page=null;finger=null;browser.cancelController();}
+        hadPicturePermission=picture;
         if(!v&&wasVisible){lastWebDraw=null;syncVehicleAudio(false).catch(()=>{});}
         if(v&&!wasVisible){closing=false;pendingLaunch=true;launch();}wasVisible=v;
     };
@@ -351,7 +347,6 @@ mgu.run({async start(ctx){
         clusterVideo.stop();resetVideoPressure();
         frame=null;media={fullscreen:false,playing:false,audible:false};editable=false;password=false;inputType='';keyboard=null;draft='';findBar=false;webMode=false;loading=false;resized='';
         if(reason==='Native movie')return;
-        if(ctx.display&&ctx.display.browserSetFullscreen)ctx.display.browserSetFullscreen(false);
         if(movie)closeMovie(reason);else if(!movieClosing)syncVehicleAudio(false).catch(()=>{});
         if(!closing&&!landing&&gate.check().allowed&&reason!=='Start')note(reason);
     });
@@ -365,7 +360,6 @@ mgu.run({async start(ctx){
         syncAudio();
         if(changed){
             browser.cancelController();
-            if(ctx.display&&ctx.display.browserSetFullscreen)ctx.display.browserSetFullscreen(pictureAllowed()&&!!state.fullscreen);
             resized='';reading=false;keyboard=null;panel=null;webMode=false;mediaIndex=1;mediaUntil=Date.now()+5000;
             if(state.fullscreen)landing=false;
             webMode=landing?false:'scroll';
@@ -658,9 +652,10 @@ mgu.run({async start(ctx){
         c.circle(x+24,y-11,4,C.accent);
     }
     function tool(c,x,name,fn,key,enabled,selected){
-        if(selected)c.roundRect(x,7,42,42,5,C.selected);
-        icon(c,name,x+21,28,enabled===false?C.disabled:selected?C.accent:C.text);
-        if(enabled!==false)c.target(x,6,42,44,()=>{browser.cancelController();activity();return safe(fn);},key);
+        const y=(BAR-TOOL)/2;
+        if(enabled!==false)c.roundRect(x,y,TOOL,TOOL,6,selected?C.selected:C.panel);
+        icon(c,name,x+TOOL/2,BAR/2,enabled===false?C.disabled:selected?C.accent:C.text);
+        if(enabled!==false)c.target(x,y,TOOL,TOOL,()=>{browser.cancelController();activity();return safe(fn);},key);
         tipLabels[key]=({back:'Zurueck',forward:'Vorwaerts',home:'Startseite',reload:'Neu laden',stop:'Laden abbrechen',star:'Lesezeichen',history:'Verlauf und Lesezeichen',keyboard:'Tastatur',settings:'Einstellungen',expand:'Lesemodus',close:'Browser schliessen'})[name]||name;
     }
     // Video frames often change while the address and tabs stay identical.
@@ -677,25 +672,26 @@ mgu.run({async start(ctx){
         const R=W-1600;       // (how much wider than the original layout)
         c.fillRect(0,0,W,BAR,C.bar);c.fillRect(0,BAR-1,W,1,C.line);
         tool(c,8,'back',()=>browser.back(),'back',!!browser.child&&canBack);
-        tool(c,56,'forward',()=>browser.forward(),'forward',!!browser.child&&canForward);
-        tool(c,104,'home',home,'home',true);
-        tool(c,152,loading?'stop':'reload',()=>loading?browser.stopLoading():browser.child?browser.reload():home(),'reload',true);
+        tool(c,64,'forward',()=>browser.forward(),'forward',!!browser.child&&canForward);
+        tool(c,120,'home',home,'home',true);
+        tool(c,176,loading?'stop':'reload',()=>loading?browser.stopLoading():browser.child?browser.reload():home(),'reload',true);
         const editing=keyboard==='url'||keyboard==='homepage',label=editing?draft:currentURL;
-        c.roundRect(206,7,1044+R,42,5,editing?C.selected:C.field);
-        if(editing)c.fillRect(210,47,1036+R,2,C.accent);
-        if(!label)icon(c,'search',228,28,C.muted);
-        const address=label?barText(c,0,label,20,1004+R,editing):ascii('Adresse oder Suchbegriff');
-        c.text(address,label?223:252,35,20,label?C.text:C.muted,{literal:true});
-        c.target(206,7,1044+R,42,()=>editURL('url'),'urlbar');tipLabels.urlbar='Adresse bearbeiten';
-        if(loading)c.fillRect(210,47,140+(Date.now()/14%(886+R)),2,C.accent);
-        tool(c,1264+R,'star',()=>{if(store.toggleBookmark(currentURL,title))note(store.bookmarked(currentURL)?'Lesezeichen gespeichert':'Lesezeichen entfernt');},'bookmark',!!currentURL,store.bookmarked(currentURL));
-        tool(c,1312+R,'history',()=>{panel=panel==='library'?null:'library';keyboard=null;webMode=false;listOffset=0;if(ctx.display)ctx.display.focusKey='tgt:'+(panel?'list-'+listTab:'library');},'library',true,panel==='library');
+        const addressX=238,addressW=1000+R,y=(BAR-TOOL)/2;
+        c.roundRect(addressX,y,addressW,TOOL,6,editing?C.selected:C.field);
+        if(editing)c.fillRect(addressX+4,y+TOOL-3,addressW-8,2,C.accent);
+        if(!label)icon(c,'search',addressX+23,BAR/2,C.muted);
+        const address=label?barText(c,0,label,22,addressW-36,editing):ascii('Adresse oder Suchbegriff');
+        c.text(address,addressX+(label?18:46),BAR/2+8,22,label?C.text:C.muted,{literal:true});
+        c.target(addressX,y,addressW,TOOL,()=>editURL('url'),'urlbar');tipLabels.urlbar='Adresse bearbeiten';
+        if(loading)c.fillRect(addressX+4,y+TOOL-3,140+(Date.now()/14%(addressW-148)),2,C.accent);
+        tool(c,1248+R,'star',()=>{if(store.toggleBookmark(currentURL,title))note(store.bookmarked(currentURL)?'Lesezeichen gespeichert':'Lesezeichen entfernt');},'bookmark',!!currentURL,store.bookmarked(currentURL));
+        tool(c,1304+R,'history',()=>{panel=panel==='library'?null:'library';keyboard=null;webMode=false;listOffset=0;if(ctx.display)ctx.display.focusKey='tgt:'+(panel?'list-'+listTab:'library');},'library',true,panel==='library');
         if(editable||keyboard==='text')tool(c,1360+R,'keyboard',()=>keyboard?dismissKeyboard():openText(),'text-keyboard',true,!!keyboard);
         else tool(c,1360+R,'cursor',enterPage,'page-control',!!frame&&!landing);
         tipLabels['page-control']='Webseite steuern';
-        tool(c,1408+R,'settings',()=>{panel=panel==='settings'?null:'settings';keyboard=null;webMode=false;},'settings',true,panel==='settings');
-        tool(c,1456+R,'expand',()=>{enterPage();reading=true;panel=null;keyboard=null;},'reading',!!frame);
-        tool(c,1514+R,'close',closeApp,'close',true);
+        tool(c,1416+R,'settings',()=>{panel=panel==='settings'?null:'settings';keyboard=null;webMode=false;},'settings',true,panel==='settings');
+        tool(c,1472+R,'expand',()=>{enterPage();reading=true;panel=null;keyboard=null;},'reading',!!frame);
+        tool(c,1536+R,'close',closeApp,'close',true);
     }
     function tabstrip(c){
         c.fillRect(0,BAR,W,TABS,C.bar);c.fillRect(0,BAR+TABS-1,W,1,C.line);
@@ -707,16 +703,16 @@ mgu.run({async start(ctx){
                 c.fillRect(x,BAR+TABS-3,w,3,C.accent);
             }else c.fillRect(x+w,BAR+8,1,TABS-16,C.line);
             const name=(t.loading?'... ':'')+(t.title||displayURL(t.url)||ascii('Neuer Tab'));
-            c.text(barText(c,i+1,name,19,w-62),x+16,BAR+27,19,selected?C.text:C.muted,{literal:true});
-            c.target(x,BAR+3,w-39,TABS-5,()=>safe(()=>selectTab(t.id)),'tab-'+t.id);
-            icon(c,'close',x+w-20,BAR+21,C.muted);
-            c.target(x+w-38,BAR+3,38,TABS-5,()=>safe(()=>closeTab(t.id)),'tab-close-'+t.id);
+            c.text(barText(c,i+1,name,20,w-68),x+16,BAR+32,20,selected?C.text:C.muted,{literal:true});
+            c.target(x,BAR+2,w-48,TABS-4,()=>safe(()=>selectTab(t.id)),'tab-'+t.id);
+            icon(c,'close',x+w-24,BAR+TABS/2,C.muted);
+            c.target(x+w-48,BAR+2,48,TABS-4,()=>safe(()=>closeTab(t.id)),'tab-close-'+t.id);
         });
         barLabels.length=tabs.length+1;
         const x=8+tabs.length*width;
         if(tabs.length>=8)return;
-        c.text('+',x+27,BAR+29,28,C.text,{align:'center'});
-        c.target(x,BAR+3,54,TABS-5,()=>safe(newTab),'tab-new');
+        c.text('+',x+30,BAR+34,30,C.text,{align:'center'});
+        c.target(x,BAR+2,60,TABS-4,()=>safe(newTab),'tab-new');
         tipLabels['tab-new']='Neuer Tab';
     }
     // Secondary screens use the original 1600px grid. Center them on the
@@ -736,18 +732,18 @@ mgu.run({async start(ctx){
     }
     function drawVideoControls(c,bottom){
         if(Date.now()>mediaUntil&&!media.paused)return;
-        const x=(W-960)/2;
-        c.roundRect(x,bottom-116,960,102,6,C.panel);
+        const x=(W-1040)/2;
+        c.roundRect(x,bottom-128,1040,114,6,C.panel);
         const labels=['-10 s',media.paused?'Wiedergabe':'Pause','+10 s',media.muted?'Ton ein':'Stumm','Vollbild verlassen'];
-        labels.forEach((label,i)=>button(c,x+16+i*185,bottom-95,176,44,label,()=>{showMedia();return browser.mediaAction(videoActions[i]);},'video-'+videoActions[i],{primary:i===mediaIndex,size:18}));
+        labels.forEach((label,i)=>button(c,x+16+i*204,bottom-106,192,52,label,()=>{showMedia();return browser.mediaAction(videoActions[i]);},'video-'+videoActions[i],{primary:i===mediaIndex,size:20}));
         const time=s=>Number.isFinite(s)&&s>=0?Math.floor(s/60)+':'+('0'+Math.floor(s%60)).slice(-2):'--:--';
         const elapsed=Number.isFinite(media.currentTime)?Math.max(0,media.currentTime):0;
         if(Number.isFinite(media.duration)&&media.duration>0){
-            c.fillRect(x+16,bottom-108,916,4,C.line);
-            c.fillRect(x+16,bottom-108,916*Math.min(1,elapsed/media.duration),4,C.accent);
+            c.fillRect(x+16,bottom-119,1008,4,C.line);
+            c.fillRect(x+16,bottom-119,1008*Math.min(1,elapsed/media.duration),4,C.accent);
         }
         c.text(time(elapsed)+' / '+time(media.duration),x+20,bottom-26,18,C.text);
-        c.text('Drehen: wählen | Drücken: ausführen | Neigen links/rechts: 10 s',x+932,bottom-26,17,C.muted,{align:'right'});
+        c.text('Drehen: wählen | Drücken: ausführen | Neigen links/rechts: 10 s',x+1024,bottom-26,17,C.muted,{align:'right'});
     }
     // Quick access: the owner's pinned pages first, then the built-in ones while there is room (six tiles)
     const QUICK_DEFAULTS=[['Wikipedia','https://www.wikipedia.org/'],['DuckDuckGo','https://duckduckgo.com/'],['YouTube','https://www.youtube.com/'],['Invidious','https://yt.chocolatemoo53.com/'],['PeerTube','https://sepiasearch.org/'],['Internet Archive','https://archive.org/details/movies']];
@@ -832,8 +828,8 @@ mgu.run({async start(ctx){
             button(c,W-334,bottom-59,140,44,'Zurueck',()=>{listOffset=Math.max(0,listOffset-count);},'list-prev',{enabled:listOffset>0});
             button(c,W-180,bottom-59,140,44,'Weitere',()=>{listOffset=Math.min(max,listOffset+count);},'list-next',{enabled:listOffset<max});
         }
-        button(c,W-562,123,250,50,'Medien & Streaming',()=>openStreaming(true),'home-media',{icon:'play'});
-        button(c,W-298,123,258,50,'Mit Handy steuern (QR)',()=>openRemote(false,true),'home-remote',{icon:'phone'});
+        button(c,W-578,126,258,54,'Medien & Streaming',()=>openStreaming(true),'home-media',{icon:'play'});
+        button(c,W-306,126,266,54,'Mit Handy steuern (QR)',()=>openRemote(false,true),'home-remote',{icon:'phone'});
     }
     function drawSettings(c,bottom){
         c.text('Einstellungen',64,112,34,C.text);
@@ -853,7 +849,7 @@ mgu.run({async start(ctx){
         c.text('Controller nach links oder die kleine Leiste oben holt die Bedienung zurueck.',65,460,18,C.muted);
         if(keyboard)return;
         c.fillRect(858,84,1,344,C.line);
-        const action=(col,row,label,fn,key,opt)=>button(c,896+col*326,136+row*67,314,55,label,fn,key,opt);
+        const action=(col,row,label,fn,key,opt)=>button(c,896+col*326,136+row*67,314,58,label,fn,key,opt);
         action(0,0,'Internet / mobiler Hotspot',openNetwork,'network-settings');
         action(1,0,'Medien & Streaming',()=>openStreaming(false),'streaming-settings');
         action(0,1,'Datenschutz & Logins',openPrivacy,'privacy-settings');
@@ -967,11 +963,11 @@ mgu.run({async start(ctx){
             c.text('H.264: '+ascii(mediaCaps.h264?'Ja':'Nein')+'   VP9: '+ascii(mediaCaps.vp9?'Ja':'Nein'),65,265,18,C.muted,{literal:true});
             c.text(audioLabel(mediaCaps.audio),65,295,18,C.muted);
         }
-        [['YouTube','https://www.youtube.com/'],['Netflix','https://www.netflix.com/login'],['Disney+','https://www.disneyplus.com/'],['Prime Video','https://www.primevideo.com/'],['Paramount+','https://www.paramountplus.com/']].forEach((item,i)=>button(c,64+i*296,320,278,44,item[0],()=>browser.newTab(item[1]),'stream-'+i));
-        button(c,64,380,352,44,audioBusy?'Testton läuft ...':'Testton (1 s)',testAudio,'audio-test',{enabled:!audioBusy&&!!mediaCaps&&mediaCaps.mediaEnabled});
-        button(c,450,380,352,44,'Wiedergabe / Pause',async()=>{await browser.mediaAction('toggle');panel=null;enterPage();},'media-toggle',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
-        button(c,836,380,352,44,'Video-Vollbild',()=>browser.mediaAction('fullscreen'),'media-fullscreen',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
-        button(c,1222,380,312,44,ascii('Kombi: ')+ascii(clusterLabels[clusterSource]),()=>{
+        [['YouTube','https://www.youtube.com/'],['Netflix','https://www.netflix.com/login'],['Disney+','https://www.disneyplus.com/'],['Prime Video','https://www.primevideo.com/'],['Paramount+','https://www.paramountplus.com/']].forEach((item,i)=>button(c,64+i*296,308,278,48,item[0],()=>browser.newTab(item[1]),'stream-'+i));
+        button(c,64,363,352,48,audioBusy?'Testton läuft ...':'Testton (1 s)',testAudio,'audio-test',{enabled:!audioBusy&&!!mediaCaps&&mediaCaps.mediaEnabled});
+        button(c,450,363,352,48,'Wiedergabe / Pause',async()=>{await browser.mediaAction('toggle');panel=null;enterPage();},'media-toggle',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
+        button(c,836,363,352,48,'Video-Vollbild',()=>browser.mediaAction('fullscreen'),'media-fullscreen',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
+        button(c,1222,363,312,48,ascii('Kombi: ')+ascii(clusterLabels[clusterSource]),()=>{
             panel='cluster-source';
             if(ctx.display)ctx.display.focusKey='tgt:source-maps';
         },'cluster-video-toggle',{primary:clusterSource!=='maps',literal:true});
@@ -991,7 +987,7 @@ mgu.run({async start(ctx){
             ['host','Video im Kartenfenster des Designs'],
             ['slot','Video im separaten Kartenfeld']
         ];
-        choices.forEach(([source,label],index)=>button(c,64,176+index*66,820,54,label,()=>{
+        choices.forEach(([source,label],index)=>button(c,64,176+index*66,820,58,label,()=>{
             if(source!=='maps'&&!isParked())return;
             clusterVideo.stop();clusterSource=source;panel='streaming';
             if(source!=='maps')note('YouTube im Vollbild starten.');
@@ -1022,21 +1018,21 @@ mgu.run({async start(ctx){
     function drawKeyboard(c,bottom){
         const x=W-SIDE;c.fillRect(x,BAR,SIDE,bottom-BAR,C.panel);c.fillRect(x,BAR,1,bottom-BAR,C.line);
         c.text(String(keyboard).indexOf('vault-')===0?keyboard==='vault-confirm'?'Masterpasswort bestätigen':'Masterpasswort':keyboard==='browser-auth-username'?'Benutzername eingeben':keyboard==='browser-auth-password'?'Passwort eingeben':keyboard==='browser-find'?'Auf der Seite suchen':keyboard==='homepage'?'Startseite':keyboard==='url'?'Adresse oder Suche':keyboard==='wifi-ssid'?'WLAN-Name':keyboard==='structured'?'Datum / Uhrzeit':keyboard==='wifi-password'||password?'Passwort eingeben':'Text eingeben',x+22,90,24,C.text);
-        button(c,x+SIDE-66,61,46,39,'X',dismissKeyboard,'keyboard-close',{flat:true});
-        [['abc','ABC'],['123','123'],['symbols','#+=']].forEach((m,i)=>button(c,x+20+i*146,103,132,36,m[1],()=>{keyMode=m[0];},'mode-'+m[0],{primary:keyMode===m[0]}));
-        button(c,x+458,103,122,36,upper?'AA':'Aa',()=>{upper=!upper;},'shift');
+        button(c,x+SIDE-70,69,50,40,'X',dismissKeyboard,'keyboard-close',{flat:true});
+        [['abc','ABC'],['123','123'],['symbols','#+=']].forEach((m,i)=>button(c,x+20+i*146,112,132,38,m[1],()=>{keyMode=m[0];},'mode-'+m[0],{primary:keyMode===m[0]}));
+        button(c,x+458,112,122,38,upper?'AA':'Aa',()=>{upper=!upper;},'shift');
         const rows=keyMode==='abc'?locale.keyboard():keyMode==='123'?['1234567890','.,:;?!@-_/','()[]{}%+=']:['.,:;!?@#','%&=+_-~$','/\\|()[]{}','<>*\'"^'];
         rows.forEach((row,r)=>row.split('').forEach((ch,i)=>{
             const value=upper?(ch==='ß'?'ẞ':ch.toUpperCase()):ch;
-            button(c,x+20+i*56+(10-row.length)*28,146+r*44,50,39,value,()=>type(value),'key-'+r+'-'+i);
+            button(c,x+20+i*56+(10-row.length)*28,155+r*43,52,40,value,()=>type(value),'key-'+r+'-'+i);
         }));
-        if(keyboard==='text')[['Links','ArrowLeft'],['Rechts','ArrowRight'],['Alles','a'],['Tab','Tab'],['Enter','Enter']].forEach((item,i)=>button(c,x+20+i*112,324,104,38,item[0],()=>browser.key(item[1],item[1]==='a'?{ctrl:true}:false),'edit-key-'+i));
+        if(keyboard==='text')[['Links','ArrowLeft'],['Rechts','ArrowRight'],['Alles','a'],['Tab','Tab'],['Enter','Enter']].forEach((item,i)=>button(c,x+20+i*112,328,104,39,item[0],()=>browser.key(item[1],item[1]==='a'?{ctrl:true}:false),'edit-key-'+i));
         if(keyboard!=='text')c.text(keyboard==='browser-auth-password'?'*'.repeat(Math.min(draft.length,36)):keyboard==='browser-auth-username'||keyboard==='browser-find'||keyboard==='browser-prompt'?fit(c,draft,18,SIDE-44,true):keyboard==='structured'?(draft||({date:'JJJJ-MM-TT',month:'JJJJ-MM',week:'JJJJ-Www',time:'HH:MM', 'datetime-local':'JJJJ-MM-TTTHH:MM'})[inputType]):keyboard.indexOf('vault-')===0?'*'.repeat(Math.min(draft.length,36)):keyboard.indexOf('wifi-')===0?'WLAN-Daten werden nicht protokolliert.':replaceDraft?'Erstes Zeichen ersetzt die Adresse.':'HTTPS wird automatisch ergaenzt.',x+22,351,18,C.muted,{literal:keyboard==='browser-find'||keyboard==='browser-prompt'||String(keyboard).indexOf('browser-auth-')===0});
-        button(c,x+20,370,172,40,'Leerzeichen',()=>type(' '),'space');
-        button(c,x+204,370,172,40,keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com',()=>type(keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com'),'suffix');
-        button(c,x+388,370,192,40,'Loeschen',()=>{if(keyboard==='text')return browser.key('Backspace');if(replaceDraft){draft='';replaceDraft=false;}else draft=draft.slice(0,-1);},'delete');
-        button(c,x+20,420,172,44,'Abbrechen',dismissKeyboard,'cancel');
-        button(c,x+204,420,376,44,starting?'Laedt ...':keyboard==='homepage'?'Speichern':keyboard==='text'||keyboard.indexOf('wifi-')===0||keyboard.indexOf('vault-')===0?'Fertig':'Oeffnen',finishKeyboard,'done',{primary:true});
+        button(c,x+20,371,172,42,'Leerzeichen',()=>type(' '),'space');
+        button(c,x+204,371,172,42,keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com',()=>type(keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com'),'suffix');
+        button(c,x+388,371,192,42,'Loeschen',()=>{if(keyboard==='text')return browser.key('Backspace');if(replaceDraft){draft='';replaceDraft=false;}else draft=draft.slice(0,-1);},'delete');
+        button(c,x+20,418,172,48,'Abbrechen',dismissKeyboard,'cancel');
+        button(c,x+204,418,376,48,starting?'Laedt ...':keyboard==='homepage'?'Speichern':keyboard==='text'||keyboard.indexOf('wifi-')===0||keyboard.indexOf('vault-')===0?'Fertig':'Oeffnen',finishKeyboard,'done',{primary:true});
     }
     renderLoop=ctx.loop('MAIN',12,()=>{
         W=(ctx.display&&ctx.display.browserWidth)||1600;
@@ -1063,7 +1059,7 @@ mgu.run({async start(ctx){
             if(showPicture&&movie.playing)nativeBridge.drawMovie(ctx.display,cv,movie.surface.path,0,0,W,bottom-62);
             else cv.text('Film wird geöffnet ...',W/2,bottom/2,27,C.muted,{align:'center'});
             cv.text(fit(cv,movie.name,20,W-300),32,bottom-22,20,C.text,{literal:true});
-            button(cv,W-238,bottom-51,206,42,'Film schließen',()=>closeMovie(),'movie-close',{primary:true});
+            button(cv,W-238,bottom-55,206,48,'Film schließen',()=>closeMovie(),'movie-close',{primary:true});
             cv.scroll=false;return ui.image('MAIN_GFX',cv);
         }
         const top=hidden?0:BAR+TABS;tipLabels={};page=null;
@@ -1107,8 +1103,8 @@ mgu.run({async start(ctx){
             if(key!==resized&&Date.now()>=resizeRetry){resized=key;safe(async()=>{try{await browser.resize(pixelWidth,height,zoom);resizeRetry=0;}catch(error){if(resized===key)resized='';resizeRetry=Date.now()+250;throw error;}});}
         }
         if(hidden&&!media.fullscreen){
-            cv.roundRect(12,8,60,28,5,C.panel);icon(cv,'more',42,22,C.text);
-            cv.target(12,8,60,28,()=>{browser.cancelController();webMode=false;reading=false;activity();},'show-toolbar');tipLabels['show-toolbar']='Browserleiste anzeigen';
+            cv.roundRect(12,8,72,44,5,C.panel);icon(cv,'more',48,30,C.text);
+            cv.target(12,8,72,44,()=>{browser.cancelController();webMode=false;reading=false;activity();},'show-toolbar');tipLabels['show-toolbar']='Browserleiste anzeigen';
         }
         if(showPicture&&media.fullscreen&&media.playerMode&&!nativePrompt()&&!panel&&!keyboard&&!media.hasSiteControls)drawVideoControls(cv,bottom);
         if(keyboard){cv.targets=cv.targets.filter(t=>t.y<BAR+TABS||t.x+t.w<=W-SIDE);belowTabs(cv,()=>drawKeyboard(cv,bottom-TABS),true);}

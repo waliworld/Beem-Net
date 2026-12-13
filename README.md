@@ -76,7 +76,7 @@ New in Beta 3:
   reduced motion where the website supports it.
 - **Quiet when busy.** A slow answer from the engine is said once a minute as "The page is busy ...", not as a
   timeout message each time.
-- **Full width on iDrive 8**: the bar and the page use the whole screen between BMW's status bar and climate bar.
+- **Fullscreen on iDrive 7**: Beem-Net uses the entire center display in the native layout, including the top edge. Use **Close** in the toolbar or the physical BMW **MENU** button to return to iDrive. On iDrive 8 the app fills the area between BMW's status and climate bars.
 - **Page zoom below 100 %**: 50, 67, 75, 90, 100, 125, 150 %.
 - **English throughout the head-unit interface** when the car language is set to English.
 - A logo, a start page and a calmer dark design.

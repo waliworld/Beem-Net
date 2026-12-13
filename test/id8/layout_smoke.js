@@ -142,29 +142,31 @@ function checkMovieRenderer() {
         disp.gpu.screen = id7 ? { w: 1920, h: 720 } : { w: 2880, h: 960 };
         disp.gpu.ready = true; disp.gpu.native = true; disp.gpu.touch = true;
         disp._place();
+        const pl = disp.place;
+        const [r] = JSON.parse(disp.gpu.claimed);
+        const claimed = [r.x*pl.scale+pl.ox,r.y*pl.scale+pl.oy,r.w*pl.scale,r.h*pl.scale].map(Math.round);
+        assert.deepEqual(claimed,[0,0,pl.w,pl.h],'The whole app surface is claimed before its first redraw');
         if (hu.ui.open) await hu.ui.open('MAIN');
         await hu.loopFn();
         await sleep(100);
         await hu.loopFn();
-        const pl = disp.place;
         if (!id7) {
             assert.deepStrictEqual([pl.x, pl.y, pl.w, pl.h, pl.full], [0, 76, 2880, 764, true], 'the app area: ' + JSON.stringify(pl));
             assert.strictEqual(pl.oy, 0, 'no strip kept free at the top on iDrive 8');
             assert.ok(Math.abs(pl.scale - 764 / 520) < 0.002, 'scaled to the height: ' + pl.scale);
             assert.ok(pl.ox === 0 && pl.extra === 0 && disp.browserWidth === 1960, 'from edge to edge, 1960 logical px wide, nothing below: ' + JSON.stringify(pl) + ' ' + disp.browserWidth);
-            const c = JSON.parse(disp.gpu.claimed || '[]').map((q) => [q.x * pl.scale + pl.ox, q.y * pl.scale + pl.oy, q.w * pl.scale, q.h * pl.scale].map(Math.round));
-            assert.ok(c.length === 1 && c[0][0] === 0 && c[0][1] === 0 && c[0][2] === 2880 && c[0][3] === 764, 'the whole area is the app\'s for touch: ' + JSON.stringify(c));
         } else {
-            assert.ok(pl.full && pl.oy === 80 && Math.abs(pl.scale - 1.2) < 0.001 && pl.ox === 0 && disp.browserWidth === 1600, 'iDrive 7 as upstream has it: ' + JSON.stringify(pl));
-            const claimRect = () => {
-                const p = disp.place, [r] = JSON.parse(disp.gpu.claimed);
-                return [r.x*p.scale+p.ox,r.y*p.scale+p.oy,r.w*p.scale,r.h*p.scale].map(Math.round);
-            };
-            assert.deepEqual(claimRect(), [0,80,1920,640], 'Normal layout leaves BMW’s status strip available');
-            disp.browserSetFullscreen(true);
-            assert.deepEqual(claimRect(), [0,0,1920,720], 'Fullscreen claims the outer edges before the first redraw');
-            disp.browserSetFullscreen(false);
-            assert.deepEqual(claimRect(), [0,80,1920,640], 'Exiting fullscreen restores the normal claim immediately');
+            assert.deepEqual([pl.x,pl.y,pl.w,pl.h,pl.full],[0,0,1920,720,true]);
+            assert.ok(pl.oy===0&&pl.ox===0&&pl.extra===80&&pl.scale===1.2&&disp.browserWidth===1600,'Normal iDrive 7 pages fill the whole display');
+            const settings=disp.pageTargets.find(t=>t.key==='settings');
+            const x=settings.x+settings.w/2,y=settings.y+settings.h/2;
+            assert(y*pl.scale<80,'Settings is now in the area previously reserved for the status strip');
+            disp.gpu.emit('touch',1,x,y);disp.gpu.emit('touch',3,x,y);
+            await new Promise(resolve=>setImmediate(resolve));
+            await hu.loopFn();
+            assert(disp.pageTargets.some(t=>t.key==='streaming-settings'),'Tapping the full-screen toolbar opens Settings');
+            await disp.pageTargets.find(t=>t.key==='settings-done').run();
+            await hu.loopFn();
         }
         console.log('ok   ' + (id7 ? 'iDrive 7' : 'iDrive 8') + ' placement ' + JSON.stringify({ x: pl.x, y: pl.y, w: pl.w, h: pl.h, scale: pl.scale, ox: pl.ox, oy: pl.oy, extra: pl.extra }));
     }
@@ -253,6 +255,7 @@ function checkMovieRenderer() {
     Object.assign(browser,restore);
     console.log('ok   BMW FrontCCU and renderer packets scroll, select, press, tilt and operate fullscreen media');
 
+    const placed=disp.place,claimed=disp.gpu.claimed;
     browser.emit('media', { fullscreen: true, hasMedia: false, playerMode: false });
     await hu.loopFn();
     assert.equal(raster.at(-1)[0], 960, 'Fullscreen documents keep their web raster');
@@ -291,6 +294,8 @@ function checkMovieRenderer() {
     browser.emit('media', { fullscreen: false });
     await hu.loopFn();
     assert.equal(raster.at(-1)[0], 960, 'Leaving fullscreen restores the web raster');
+    assert.equal(disp.place,placed,'Site fullscreen toggles the toolbar without moving the app surface');
+    assert.equal(disp.gpu.claimed,claimed,'Leaving site fullscreen keeps the full touch area');
     browser.child = false;
     browser.resize = resize;
     await leavePark();
