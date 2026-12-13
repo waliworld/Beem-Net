@@ -27,11 +27,13 @@ mgu.run({async start(ctx){
     let frame=null,page=null,currentURL='',title='',webMode=false,landing=true,panel=null,keyboard=null,draft='',replaceDraft=false;
     let keyMode='abc',upper=false,starting=false,loading=false,canBack=false,canForward=false,serviceReady=false,pendingLaunch=true;
     let closing=false,wasVisible=false,hadPicturePermission=false,reading=false,lastAction=Date.now(),toast='',toastUntil=0,resized='',resizeRetry=0,listTab='quick',listOffset=0;
+    let hadForeground=false,resumeAt=0;
     let editable=false,password=false,inputType='',multiline=false,tipLabels={};
     let findBar=false,findState={active:false,query:'',found:false};
     let tabs=[],activeTab='',wifiState={},wifiSSID='',wifiPassword='',wifiBusy=false,wifiInternet=null,wifiPoll=0;
     let media={fullscreen:false},mediaIndex=1,mediaUntil=0;
-    let videoBusySince=0,videoBusyAt=0,videoReduced=false;
+    let videoBusySince=0,videoBusyAt=0,videoReduced=false,videoProfile=false;
+    let resizeWork=null,failedSize='',resizeFailures=0;
     let movie=null,movieClosing=null,movieAudioToken=null;
     let clusterSource='maps';
     const clusterLabels={
@@ -280,19 +282,21 @@ mgu.run({async start(ctx){
         clusterVideo.stop();await closeMovie('',false);await syncVehicleAudio(false).catch(()=>{});await browser.stop('Browser geschlossen');await ui.close('MAIN');
     }
     function launch(){
-        if(!pendingLaunch||!serviceReady||!gate.check().allowed||closing||movie||movieClosing)return;
+        if(!pendingLaunch||!serviceReady||!gate.check().allowed||closing||movie||movieClosing||Date.now()<resumeAt)return;
         pendingLaunch=false;if(browser.child)return;
         const resume=currentURL||store.data.homepage;
         if(resume)safe(()=>navigate(resume,{restore:true}));
         else {landing=true;webMode=false;panel=null;safe(async()=>{await browser.syncPreferences(locale.language,store.data.blockAds===true);await browser.start('',{restore:true});});}
     }
-    function resetVideoPressure(){videoBusySince=videoBusyAt=0;videoReduced=false;}
-    function rasterWidth(showPicture,display,now){
-        const fastVideo=!store.data.sharp&&showPicture&&!landing&&!movie&&
-            (media.playerMode||(media.fullscreen&&media.hasMedia));
-        if(!fastVideo){resetVideoPressure();return store.data.sharp?1280:960;}
+    function resetVideoPressure(){videoBusySince=videoBusyAt=0;videoReduced=videoProfile=false;}
+    function captureWidth(showPicture,display,now){
+        if(store.data.sharp||landing||movie){resetVideoPressure();return 1280;}
+        // Responsive artwork and autoplay previews must not change the page's
+        // zoom or layout. Hold the capture profile until document replacement.
+        if(media.fullscreen&&(media.playerMode||media.hasMedia)||media.playing&&media.playerMode)videoProfile=true;
+        if(!videoProfile)return 1280;
         const gpu=display&&display.gpu;
-        if(!videoReduced&&gpu&&gpu.native&&display.active('MAIN')){
+        if(showPicture&&!videoReduced&&gpu&&gpu.native&&display.active('MAIN')){
             const queued=gpu.sock&&gpu.sock.bufferSize>0;
             const late=gpu.waiting&&now-display.lastSent>=100;
             if(now-videoBusyAt>350)videoBusySince=0;
@@ -302,9 +306,24 @@ mgu.run({async start(ctx){
                 if(now-videoBusySince>=500)videoReduced=true;
             }
         }
-        // At 50% zoom the smaller raster would exceed Chromium's supported
-        // scale range. Keep the same CSS viewport at either raster size.
-        return videoReduced&&store.data.zoom>=60?640:768;
+        return videoReduced?640:768;
+    }
+    function resetResize(){resizeWork=null;resized=failedSize='';resizeRetry=resizeFailures=0;}
+    function resizeView(width,height,zoom,capture,now){
+        const key=[width,height,zoom,capture].join(':');
+        if(key===resized||resizeWork||key===failedSize&&(now<resizeRetry||resizeFailures>=3))return;
+        const work=resizeWork={};
+        safe(async()=>{
+            try{
+                await browser.resize(width,height,zoom,capture);
+                if(resizeWork===work){resized=key;failedSize='';resizeRetry=resizeFailures=0;}
+            }catch(error){
+                if(resizeWork!==work)return;
+                if(failedSize!==key)resizeFailures=0;
+                failedSize=key;resizeFailures++;resizeRetry=Date.now()+resizeFailures*1000;
+                if(resizeFailures===3)throw error;
+            }finally{if(resizeWork===work)resizeWork=null;}
+        });
     }
     let renderLoop,lastWebDraw;
     const visible=()=>{
@@ -317,7 +336,11 @@ mgu.run({async start(ctx){
         if(!picture&&hadPicturePermission){page=null;finger=null;browser.cancelController();}
         hadPicturePermission=picture;
         if(!v&&wasVisible){lastWebDraw=null;syncVehicleAudio(false).catch(()=>{});}
-        if(v&&!wasVisible){closing=false;pendingLaunch=true;launch();}wasVisible=v;
+        if(v&&!wasVisible){
+            resumeAt=hadForeground?Date.now()+600:0;hadForeground=true;
+            closing=false;pendingLaunch=true;
+        }
+        wasVisible=v;if(v&&pendingLaunch)launch();
     };
     browser.on('ready',()=>{serviceReady=true;resized='';if(!browser.child){pendingLaunch=true;if(!frame)landing=true;}launch();});
     browser.on('frame',f=>{
@@ -336,7 +359,7 @@ mgu.run({async start(ctx){
     });
     browser.on('tabs',value=>{tabs=value;activeTab=(tabs.find(t=>t.active)||{}).id||'';});
     browser.on('tabSelected',t=>{
-        clusterVideo.stop();resetVideoPressure();
+        clusterVideo.stop();resetVideoPressure();resetResize();
         currentURL=t.url;title=t.title;landing=!t.url&&!t.popup;frame=null;page=null;finger=null;
         canBack=false;canForward=false;editable=false;loading=!!t.loading;resized='';
         keyboard=null;draft='';panel=null;reading=false;webMode=landing?false:'scroll';activity();
@@ -344,7 +367,7 @@ mgu.run({async start(ctx){
         if(ctx.display)ctx.display.focusKey=landing?'tgt:urlbar':null;
     });
     browser.on('blocked',reason=>{
-        clusterVideo.stop();resetVideoPressure();
+        clusterVideo.stop();resetVideoPressure();resetResize();
         frame=null;media={fullscreen:false,playing:false,audible:false};editable=false;password=false;inputType='';keyboard=null;draft='';findBar=false;webMode=false;loading=false;resized='';
         if(reason==='Native movie')return;
         if(movie)closeMovie(reason);else if(!movieClosing)syncVehicleAudio(false).catch(()=>{});
@@ -360,7 +383,7 @@ mgu.run({async start(ctx){
         syncAudio();
         if(changed){
             browser.cancelController();
-            resized='';reading=false;keyboard=null;panel=null;webMode=false;mediaIndex=1;mediaUntil=Date.now()+5000;
+            reading=false;keyboard=null;panel=null;webMode=false;mediaIndex=1;mediaUntil=Date.now()+5000;
             if(state.fullscreen)landing=false;
             webMode=landing?false:'scroll';
             if(ctx.display)ctx.display.focusKey=null;
@@ -372,12 +395,13 @@ mgu.run({async start(ctx){
     browser.on('find',value=>{findState=value||{active:false,query:'',found:false};findBar=!!findState.active;});
     browser.on('findOpen',()=>openFind());
     browser.on('navigation',url=>{
-        clusterVideo.stop();resetVideoPressure();currentURL=url;landing=false;resizeRetry=0;store.visit(url,'');
+        clusterVideo.stop();resetVideoPressure();failedSize='';resizeRetry=resizeFailures=0;currentURL=url;landing=false;store.visit(url,'');
         if(!keyboard&&!panel&&!nativePrompt()&&!findBar){
             webMode='scroll';editable=false;
             if(ctx.display)ctx.display.focusKey=null;
         }
     });
+    browser.on('location',url=>{currentURL=url;store.visit(url,'');});
     browser.on('loading',value=>{loading=value;});
     browser.on('navigationState',s=>{
         canBack=s.canBack;canForward=s.canForward;currentURL=s.url;title=s.title||'';
@@ -411,7 +435,7 @@ mgu.run({async start(ctx){
     function selectMode(){
         webMode='select';activity();
         note('Drehen zum Auswählen. Drücken zum Öffnen. Rechts zum Scrollen.');
-        safe(()=>media.playerMode&&media.hasSiteControls?browser.focusMedia(1):browser.selectVisible());
+        safe(()=>browser.selectVisible());
     }
     const showMedia=()=>{mediaUntil=Date.now()+5000;activity();};
     const mediaActions={
@@ -452,12 +476,10 @@ mgu.run({async start(ctx){
         toolbar:()=>safe(()=>browser.mediaAction('exit')),
         focus:d=>safe(()=>browser.focusPage(d)),press:()=>safe(()=>browser.pressPage()),keyboard:openText
     });
-    const inlineMediaActions=Object.assign({},webActions,{focus:siteMediaActions.focus,press:siteMediaActions.press});
     function actions(){
         if(movie||!pictureAllowed()||nativePrompt()||keyboard||panel||findBar&&!webMode)return uiActions;
         if(media.fullscreen)return media.playerMode?(media.hasSiteControls?siteMediaActions:mediaActions):fullscreenWebActions;
         if(!webMode||landing||!browser.child)return uiActions;
-        if(webMode==='select'&&media.playerMode&&media.hasSiteControls)return inlineMediaActions;
         return webActions;
     }
     const controller=new Controller({focus:d=>actions().focus(d),toolbar:()=>actions().toolbar(),keyboard:()=>actions().keyboard(),scroll:d=>actions().scroll(d),press:()=>actions().press()});
@@ -1037,7 +1059,7 @@ mgu.run({async start(ctx){
     renderLoop=ctx.loop('MAIN',12,()=>{
         W=(ctx.display&&ctx.display.browserWidth)||1600;
         const showPicture=pictureAllowed(),display=ctx.display,now=Date.now();
-        const width=rasterWidth(showPicture,display,now);
+        const width=store.data.sharp?1280:960,capture=captureWidth(showPicture,display,now);
         const hidden=showPicture&&!nativePrompt()&&!findBar&&!panel&&!keyboard&&(media.fullscreen||(!landing&&webMode&&frame&&(reading||(store.data.autoHide&&now-lastAction>6500))));
         // Skip rebuilding toolbar glyphs, tab targets and display lists on idle
         // ticks. Repaint on every changed picture, layout, hint or focus. Keep
@@ -1047,9 +1069,9 @@ mgu.run({async start(ctx){
         if(display&&display.lastWords&&display.own&&display.own()&&display.active('MAIN')&&
             !display.sheet&&!(display.gpu.sock&&display.gpu.sock.bufferSize>0)&&now-display.lastSent<950&&showPicture&&
             !loading&&!landing&&!movie&&!panel&&!keyboard&&!findBar&&!nativePrompt()&&frame&&resized&&
-            !resizeRetry&&now>=toastUntil&&!storageIssue&&(!media.fullscreen||media.hasSiteControls)){
+            !resizeWork&&!failedSize&&now>=toastUntil&&!storageIssue&&(!media.fullscreen||media.hasSiteControls)){
             const key=[frame,display.place,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,
-                canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized,width];
+                canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized,width,capture];
             lastWebDraw=key;
             if(previous&&key.every((value,i)=>previous[i]===value))return;
         }
@@ -1096,11 +1118,8 @@ mgu.run({async start(ctx){
         // Waiting for an image before resizing can leave Ozone with no paint
         // and no hit-test surface after navigation.
         if(webSurface&&browser.child&&page){
-            // Raise the width if necessary to reach the 200 px minimum
-            // height without stretching the video in a short inline viewport.
-            const pixelWidth=width<960?Math.min(960,Math.max(width,64*Math.ceil(200*page.w/(64*page.h)))):width;
-            const height=Math.max(200,Math.min(720,Math.round(pixelWidth*page.h/page.w))),zoom=Math.round(store.data.zoom*pixelWidth/1280),key=pixelWidth+'x'+height+'@'+zoom;
-            if(key!==resized&&Date.now()>=resizeRetry){resized=key;safe(async()=>{try{await browser.resize(pixelWidth,height,zoom);resizeRetry=0;}catch(error){if(resized===key)resized='';resizeRetry=Date.now()+250;throw error;}});}
+            const height=Math.max(200,Math.min(720,Math.round(width*page.h/page.w))),zoom=Math.round(store.data.zoom*width/1280);
+            resizeView(width,height,zoom,capture,now);
         }
         if(hidden&&!media.fullscreen){
             cv.roundRect(12,8,72,44,5,C.panel);icon(cv,'more',48,30,C.text);

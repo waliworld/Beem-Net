@@ -15,6 +15,19 @@ test('Popup adoption preserves the actual opener target and ignores unrelated pa
     b.targetEvent(created('popup'));b.targetEvent(created('popup'));await b.tabQueue;
     assert.equal(b.tabs.length,2);assert.equal(b.activeTab,'popup');assert.equal(calls.filter(x=>x.attached).length,1);assert.equal(calls.find(x=>x.attached).attached,'popup');
 });
+test('Chromium-reported unsolicited popups close without taking over the open tab',async()=>{
+    const {b,calls}=fixture();b.permissionOwner=()=>({target:'opener'});
+    b.windowOpening({sessionId:'session-1',params:{url:'https://example.org/',userGesture:false}});
+    b.targetEvent(created('automatic-popup'));await b.tabQueue;
+    assert.equal(b.activeTab,'tab-1');assert.equal(b.tabs.length,1);
+    assert(calls.some(call=>call.method==='Target.closeTarget'&&call.params.targetId==='automatic-popup'));
+});
+test('A blocked popup request cannot swallow a later user-initiated popup',async()=>{
+    const {b}=fixture();b.permissionOwner=()=>({target:'opener'});
+    for(const userGesture of [false,true])b.windowOpening({sessionId:'session-1',params:{url:'https://example.org/',userGesture}});
+    b.targetEvent(created('user-popup'));await b.tabQueue;
+    assert.equal(b.activeTab,'user-popup');assert.equal(b.tabs.length,2);
+});
 test('Popup queue respects the eight-tab limit and discards targets closed before adoption',async()=>{
     const {b,calls}=fixture();let unblock;b.tabQueue=new Promise(r=>unblock=r);
     b.targetEvent(created('short-lived'));b.targetEvent(destroyed('short-lived'));

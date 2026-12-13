@@ -57,6 +57,7 @@ function origin(value){
     }catch(ignore){}return null;
 }
 function key(session,id){return session+':'+id;}
+function decisionKey(authority,name){return JSON.stringify([authority.embeddingOrigin,authority.origin,name]);}
 function inputFrameChanged(browser,session,frameId){
     const owner=browser.permissionOwner(session),focused=browser.inputFocusedFrame;
     if(owner&&owner.session===browser.session&&(!focused||focused.session===session&&(frameId===undefined||focused.frameId===frameId)))browser.inputFrameGeneration=(browser.inputFrameGeneration||0)+1;
@@ -224,6 +225,11 @@ module.exports={
             this.requireAllowed();if(this.pipe!==authority.pipe||this.session!==authority.session||this.epoch!==authority.epoch||this.pageGeneration!==authority.view)throw Error('Permission page changed');
             if(authority.contextSession!==authority.session){const frame=this.frameOwner(authority.contextSession);if(!frame||frame.generation!==authority.frameGeneration)throw Error('Permission frame changed');}
             await authority.pipe.send('Browser.setPermission',{permission:{name},setting,origin:authority.embeddingOrigin,embeddedOrigin:authority.origin});
+            if(this.pipe!==authority.pipe||this.epoch!==authority.epoch)throw Error('Permission page changed');
+            const decisions=this.permissionDecisions||(this.permissionDecisions=new Map()),id=decisionKey(authority,name);
+            decisions.delete(id);
+            if(setting!=='prompt')decisions.set(id,setting);
+            if(decisions.size>128)decisions.delete(decisions.keys().next().value);
         }
     },
     async permissionSet(name,setting,expectedOrigin){
@@ -243,7 +249,13 @@ module.exports={
         const authority=await this.permissionAuthority(session,context.frameId);
         if(contexts.get(key(session,contextId))!==context||authority.origin!==context.origin)return;
         const pending=this.permissionPending||(this.permissionPending=new Map());
-        const names=NAMES.filter(name=>data.names.includes(name));
+        const names=NAMES.filter(name=>data.names.includes(name)&&!(this.permissionDecisions&&this.permissionDecisions.has(decisionKey(authority,name))));
+        if(!names.length){
+            // A queued request can arrive after Chromium accepted the previous
+            // decision. Let Chromium apply that decision without another modal.
+            await authority.pipe.send('Runtime.evaluate',{expression:'window.'+RESOLVE+'('+data.id+',true)',contextId},session).catch(()=>{});
+            return;
+        }
         const repeated=Array.from(pending.values()).find(r=>r.contextSession===session&&r.contextId===contextId&&r.names.join(',')===names.join(','));
         if(repeated){if(repeated.pageIds.length<32&&!repeated.pageIds.includes(data.id))repeated.pageIds.push(data.id);return;}
         if(pending.size>=4)return;
@@ -278,6 +290,7 @@ module.exports={
     },
     clearPermissions(){
         this.cancelPermissionRequests();if(this.permissionContexts)this.permissionContexts.clear();
+        if(this.permissionDecisions)this.permissionDecisions.clear();
         if(this.permissionFrameOwners){for(const entry of this.permissionFrameOwners.values())if(this.pipe===entry.pipe)entry.pipe.send('Target.detachFromTarget',{sessionId:entry.session}).catch(()=>{});this.permissionFrameOwners.clear();}
     },
     permissionNames:NAMES,

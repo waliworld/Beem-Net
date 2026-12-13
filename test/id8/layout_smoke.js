@@ -200,11 +200,20 @@ function checkMovieRenderer() {
     const resize = browser.resize, raster = [];
     browser.child = true;
     browser.resize = async (...dimensions) => { raster.push(dimensions); };
-    await hu.loopFn();
+    const draw=async()=>{await hu.loopFn();await new Promise(resolve=>setImmediate(resolve));};
+    await draw();
     assert.equal(raster.at(-1)[0], 960, 'Fast mode keeps the usual size when browsing');
-    browser.emit('media', { fullscreen: false, hasMedia: true, playerMode: true });
-    await hu.loopFn();
-    assert.equal(raster.at(-1)[0], 768, 'Fast mode reduces the raster for a large inline player');
+    const browsingSize=raster.at(-1).slice(0,3);
+    browser.emit('media', { fullscreen: false, hasMedia: true, playerMode: true, playing: true });
+    await draw();
+    assert.deepEqual(raster.at(-1),[...browsingSize,768],'Fast mode reduces capture size without resizing an inline player');
+    const inlineChanges=raster.length;
+    for(let n=0;n<4;n++){
+        browser.emit('media',{fullscreen:false,hasMedia:true,playerMode:n%2===0,playing:n%2===0});
+        browser.emit('location','https://example.org/?preview='+n);
+        await draw();
+    }
+    assert.equal(raster.length,inlineChanges,'SPA preview changes must not repeatedly resize or reconfigure capture');
     browser.emit('media', { fullscreen: false });
     await hu.loopFn();
     // Count actual compositions, independent of CPU speed. A fresh picture
@@ -257,12 +266,12 @@ function checkMovieRenderer() {
 
     const placed=disp.place,claimed=disp.gpu.claimed;
     browser.emit('media', { fullscreen: true, hasMedia: false, playerMode: false });
-    await hu.loopFn();
+    await draw();
     assert.equal(raster.at(-1)[0], 960, 'Fullscreen documents keep their web raster');
     browser.emit('media', { fullscreen: true, hasMedia: true, playerMode: true });
-    await hu.loopFn();
-    const [videoWidth, , videoZoom] = raster.at(-1);
-    assert.equal(videoWidth, 768, 'Fast mode uses a smaller fullscreen video raster');
+    await draw();
+    const [videoWidth, , videoZoom, videoCapture] = raster.at(-1);
+    assert.equal(videoCapture, 768, 'Fast mode uses a smaller fullscreen capture');
     assert.equal(videoWidth * 100 / videoZoom, 1280, 'Fullscreen video keeps the same CSS width');
     const tap = browser.tap, taps = [];
     browser.tap = async (...point) => { taps.push(point); };
@@ -280,19 +289,19 @@ function checkMovieRenderer() {
         Date.now = () => now;
         for(let tick=0;tick<3;tick++){
             disp.gpu.waiting=true;disp.lastSent=now-150;
-            await hu.loopFn();
-            assert.equal(raster.at(-1)[0],tick<2?768:640,'Fast mode reduces the raster after sustained renderer pressure');
+            await draw();
+            assert.equal(raster.at(-1)[3],tick<2?768:640,'Fast mode reduces capture after sustained renderer pressure');
             now+=250;
         }
         disp.gpu.waiting=false;
-        await hu.loopFn();
-        assert.equal(raster.at(-1)[0],640,'Fast mode holds the reduced raster when the renderer catches up');
+        await draw();
+        assert.equal(raster.at(-1)[3],640,'Fast mode holds the reduced capture size when the renderer catches up');
         assert.equal(raster.at(-1)[0]*100/raster.at(-1)[2],1280,'Reduced raster keeps the fullscreen CSS width');
     } finally {
         Date.now=realNow;disp.lastSent=sent;disp.gpu.waiting=waiting;
     }
     browser.emit('media', { fullscreen: false });
-    await hu.loopFn();
+    await draw();
     assert.equal(raster.at(-1)[0], 960, 'Leaving fullscreen restores the web raster');
     assert.equal(disp.place,placed,'Site fullscreen toggles the toolbar without moving the app surface');
     assert.equal(disp.gpu.claimed,claimed,'Leaving site fullscreen keeps the full touch area');

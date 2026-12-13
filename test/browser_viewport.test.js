@@ -99,7 +99,7 @@ test('An ambiguous stop and a failed first start still leave the page streaming'
     assert.equal(streaming,true);
     assert.equal(f.browser.stopped,undefined);
 });
-test('An unrecoverable screencast restart reports the loss of the live view',async()=>{
+test('An unrecoverable screencast restart leaves the browser and page alive',async()=>{
     const f=fixture(),send=f.browser.pipe.send;let starts=0;
     f.browser.pipe.send=async(...args)=>{
         if(args[0]==='Page.startScreencast'){starts++;throw Error('Page.startScreencast: Zeitlimit');}
@@ -107,7 +107,16 @@ test('An unrecoverable screencast restart reports the loss of the live view',asy
     };
     await assert.rejects(f.browser.resize(null,null,null,true),/Zeitlimit/);
     assert.equal(starts,2);
-    assert.match(f.browser.stopped,/Browserdarstellung/);
+    assert.equal(f.browser.stopped,undefined);
+});
+test('Capture size changes never resize or change the zoom of an applied viewport',async()=>{
+    const f=fixture();await f.browser.resize(960,300,75);
+    const before=f.calls.length,view=f.browser.inputFrameGeneration;
+    await f.browser.resize(960,300,75,false,768);
+    const calls=f.calls.slice(before);
+    assert.equal(calls.find(c=>c.method==='Page.startScreencast').params.maxWidth,768);
+    assert(!calls.some(c=>c.method==='Emulation.setVisibleSize'||c.method==='Target.createTarget'));
+    assert.equal(f.browser.inputFrameGeneration,view);
 });
 test('A close or detach during compositor readback cannot roll back the retired view or stop its engine',async()=>{
     for(const retire of [tab=>{tab.detachedSession=tab.session;},(tab,browser)=>{browser.tabs=[];}]){

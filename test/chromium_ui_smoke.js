@@ -235,10 +235,12 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     assert(Number.isFinite(browser.scrollDelta)&&browser.scrollDelta>0,'Released drag must retain its queued scroll delta');
     await feed(1,0);await feed(0,1);await feed(0,0);
     assert(browser.calls.includes('web-select'),'First press enters selection mode');
+    browser.emit('media',{fullscreen:false,playerMode:true,playing:true,hasSiteControls:true});
+    browser.emit('location','https://q.com/?preview=1');tick();
     browser.emit('input',{editable:true,controllerFocus:true});tick();
     assert(!frame.targets.some(t=>t.key==='keyboard-close'),'Selecting a field does not interrupt rotary movement');
     await feed(1,0);await feed(0,1);await feed(0,0);
-    assert(browser.calls.includes('web-focus')&&browser.calls.includes('web-press'),'Active webpages receive rotary selection and activation');
+    assert(browser.calls.includes('web-focus')&&browser.calls.includes('web-press'),'An inline preview and same-page URL update preserve webpage rotary selection and activation');
     // A native keyboard must cancel held page-controller work, while keeping
     // the webpage's text-field focus available for subsequent typing.
     const originalRequest=browser.request,controllerCalls=[];let finishController;

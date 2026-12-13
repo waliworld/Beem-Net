@@ -38,11 +38,17 @@ module.exports={
         const params=event.params||{},tab=(this.tabs||[]).find(item=>item.session===session);
         if(!tab||TYPES.indexOf(params.type)<0)return;
         const existing=records.get(session);if(existing)clearTimeout(existing.timer);
+        const site=origin(params.url),message=text(params.message,1024),refusal=tab.dismissedDialog;
+        if(!existing&&site&&params.type!=='beforeunload'&&refusal&&refusal.site===site&&refusal.type===params.type&&refusal.message===message&&
+            refusal.activity===(tab.dialogActivity||0)&&Date.now()-refusal.time<30000){
+            this.pipe.send('Page.handleJavaScriptDialog',{accept:false},session,2000).catch(()=>{});
+            return;
+        }
         // Chromium allows one native modal per target. A replay/replacement
         // receives a new owner ID, invalidating any queued old UI response.
         const id='dialog-'+this.epoch+'-'+(this.dialogSequence=(this.dialogSequence||0)+1);
         const record={tab,session,pipe:this.pipe,epoch:this.epoch,responding:false,
-            public:{id,type:params.type,origin:origin(params.url),tabId:tab.id,tabTitle:text(tab.title,160),message:text(params.message,1024),defaultPrompt:text(params.defaultPrompt,512)}};
+            public:{id,type:params.type,origin:site,tabId:tab.id,tabTitle:text(tab.title,160),message,defaultPrompt:text(params.defaultPrompt,512)}};
         records.set(session,record);
         record.timer=setTimeout(()=>{
             if(records.get(session)!==record)return;
@@ -62,6 +68,9 @@ module.exports={
         const current=()=>records.get(record.session)===record&&record.pipe===this.pipe&&record.epoch===this.epoch&&(this.tabs||[]).indexOf(record.tab)>=0;
         record.responding=true;clearTimeout(record.timer);this.emitDialogState();
         const params={accept};if(record.public.type==='prompt'&&accept)params.promptText=promptText===undefined?'':promptText;
+        if((!accept||record.public.type==='alert')&&record.public.type!=='beforeunload'){
+            record.tab.dismissedDialog={site:record.public.origin,type:record.public.type,message:record.public.message,time:Date.now(),activity:record.tab.dialogActivity||0};
+        }
         try{
             // Modal replies must bypass the renderer's input task queue; the
             // page may be synchronously blocked on this very dialog.

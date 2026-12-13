@@ -26,6 +26,15 @@ test('Site permission controls apply native decisions only to the verified curre
     await assert.rejects(f.browser.permissionSet('camera','arbitrary','https://parent.example'),/Unsupported/);
     assert.equal(f.calls.filter(c=>c.method==='Browser.setPermission').length,1);
 });
+test('A repeated request for a blocked notification keeps its native decision',async()=>{
+    const f=fixture();f.context(1,'https://parent.example','main');
+    const request=id=>f.browser.permissionRequest('tab',1,JSON.stringify({id,names:['notifications']}));
+    await request(1);await f.browser.permissionAnswer(f.events[0].id,'denied');await request(2);
+    assert.deepEqual(f.events.map(event=>event.state),['requested','resolved']);
+    assert(f.calls.some(call=>call.method==='Runtime.evaluate'&&call.params.expression==='window.__mguPermissionUIResolve(2,true)'));
+    await f.browser.permissionSet('notifications','prompt','https://parent.example');await request(3);
+    assert.equal(f.events.at(-1).state,'requested');f.browser.clearPermissions();
+});
 
 test('An iframe request cannot spoof its requesting or embedding origin',async()=>{
     const f=fixture();f.context(7,'https://embed.example','child');

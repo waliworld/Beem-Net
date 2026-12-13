@@ -105,6 +105,8 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - Fast mode adjusts capture quality without changing the website's zoom or viewport when a video preview appears. Same-page navigation keeps the active view and rotary selection.
+          - Press the iDrive knob to select visible options in website dialogs and turn it to move the highlight. A repeated, dismissed prompt stays closed, and unsolicited pop-ups reported by Chromium cannot take over the active tab.
           - Beem-Net fills the whole iDrive 7 center display, including the old status strip, on the start screen, websites and settings. On iDrive 8 it fills the app area between BMW's status and climate bars.
           - Larger touch targets make the toolbar, tabs, keyboard, streaming shortcuts and fullscreen video controls easier to tap.
           - Beem-Net claims touches as soon as fullscreen opens. The updated MGU Render dependency routes touches along the left edge of the iDrive 7 screen to the app.

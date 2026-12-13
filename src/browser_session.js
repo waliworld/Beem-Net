@@ -114,6 +114,7 @@ class BrowserSession extends EventEmitter {
         if(this.permissionEvent(event))return;
         if(this.fileEvent(event))return;
         if(/^Target\.(targetCreated|targetInfoChanged|targetDestroyed|detachedFromTarget)$/.test(event.method)){this.targetEvent(event);return;}
+        if(event.method==='Page.windowOpen'){this.windowOpening(event);return;}
         const tab=event.sessionId&&this.tabs.find(t=>t.session===event.sessionId);
         if(!tab){
             const owner=this.frameOwner&&this.frameOwner(event.sessionId);
@@ -143,7 +144,7 @@ class BrowserSession extends EventEmitter {
         if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId||
             event.method==='Page.navigatedWithinDocument'&&event.params.frameId===this.mainFrame)this.scheduleNavigation();
         if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId&&URLPolicy.allowed(event.params.frame.url))this.emit('navigation',event.params.frame.url);
-        if(event.method==='Page.navigatedWithinDocument'&&event.params.frameId===this.mainFrame&&URLPolicy.allowed(event.params.url))this.emit('navigation',event.params.url);
+        if(event.method==='Page.navigatedWithinDocument'&&event.params.frameId===this.mainFrame&&URLPolicy.allowed(event.params.url))this.emit('location',event.params.url);
         if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId)this.mainFrame=event.params.frame.id;
         if(event.method==='Runtime.exceptionThrown')this.pageDiagnostic('exception','[page] JavaScript exception (content omitted)');
         if(event.method==='Log.entryAdded'&&event.params.entry.level==='error')this.pageDiagnostic('console','[page] Browser error (content omitted)');
@@ -179,6 +180,11 @@ class BrowserSession extends EventEmitter {
         // still enforces the ordinary frame interval and the session gate.
         if(!this.pendingFrame||!this.frameTimer||!this.waitingForFrontend)return;
         clearTimeout(this.frameTimer);this.frameTimer=null;this.pumpFrames();
+    }
+    releasePendingFrames(){
+        clearTimeout(this.frameTimer);this.frameTimer=null;this.waitingForFrontend=false;
+        for(const ack of this.heldFrameAcks.splice(0))ack();
+        if(this.pendingFrame){this.pendingFrame.ack();this.pendingFrame=null;}
     }
     pumpFrames(){
         if(this.decoding||!this.pendingFrame||this.frameTimer)return;
@@ -319,7 +325,7 @@ class BrowserSession extends EventEmitter {
     }
     async reload(){this.requireAllowed();return this.send('Page.reload',{ignoreCache:false});}
     async stopLoading(){this.requireAllowed();return this.send('Page.stopLoading');}
-    resize(width,height,zoom){return require('./browser_viewport').resize.call(this,width,height,zoom);}
+    resize(width,height,zoom,capture){return require('./browser_viewport').resize.call(this,width,height,zoom,false,capture);}
     scheduleNavigation(){
         clearTimeout(this.navigationTimer);const epoch=this.epoch,view=this.pageGeneration;
         this.navigationTimer=setTimeout(async()=>{
@@ -361,9 +367,7 @@ class BrowserSession extends EventEmitter {
         this.tabs=[];this.activeTab=null;this.pageGeneration++;this.emitTabs();
         this.lastMedia=null;this.emit('media',{fullscreen:false,playing:false,audible:false,webAudioRunning:0});
         clearTimeout(this.navigationTimer);clearTimeout(this.inputTimer);clearTimeout(this.cookieTimer);this.cookieTimer=null;this.lastInput=null;
-        clearTimeout(this.frameTimer);this.frameTimer=null;this.waitingForFrontend=false;
-        for(const ack of this.heldFrameAcks.splice(0))ack();
-        if(this.pendingFrame){this.pendingFrame.ack();this.pendingFrame=null;}
+        this.releasePendingFrames();
         this.lastScreencast=null;
         const child=this.child,pipe=this.pipe,profile=this.profile;this.child=null;this.pipe=null;this.session=null;this.profile=null;this.epoch++;
         if(child) {

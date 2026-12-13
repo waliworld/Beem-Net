@@ -53,3 +53,10 @@ test('malformed dialog replies cannot reach Chromium',async()=>{
     for(const args of [[id,'yes',''],[id,true,{}],[id,true,'x'.repeat(4097)]])await assert.rejects(()=>f.browser.dialogReply(...args),/Ungültige/);
     assert.equal(f.calls.length,0);f.browser.clearDialogs();
 });
+test('A dismissed dialog repeating without a new user action stays closed',async()=>{
+    const f=fixture();f.open('a','confirm');
+    await f.browser.dialogReply(f.browser.dialogState().id,false,'');
+    f.open('a','confirm');assert.equal(f.browser.dialogState(),null);
+    assert.deepEqual(f.calls.map(call=>call.params),[{accept:false},{accept:false}]);
+    f.tabs[0].dialogActivity=1;f.open('a','confirm');assert(f.browser.dialogState());f.browser.clearDialogs();
+});

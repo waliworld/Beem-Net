@@ -2,6 +2,18 @@
 // Read only focused-element metadata, including authored closed shadow roots
 // and the focused cross-origin frame. Never enumerate field values or AX text.
 const focused='document.activeElement';
+const markControl=function(element){
+    if(!element.style||element.tagName==='BODY'||element.tagName==='HTML')return;
+    const style=element.style,properties=[['outline-width','3px'],['outline-style','solid'],['outline-color','rgb(120, 191, 255)'],['outline-offset','3px']];
+    if(properties.every(([name,value])=>style.getPropertyValue(name)===value&&style.getPropertyPriority(name)==='important'))return;
+    const previous=properties.map(([name])=>[style.getPropertyValue(name),style.getPropertyPriority(name)]);
+    properties.forEach(([name,value])=>style.setProperty(name,value,'important'));
+    element.addEventListener('blur',()=>{
+        properties.forEach(([name,value],i)=>{
+            if(style.getPropertyValue(name)===value&&style.getPropertyPriority(name)==='important')style.setProperty(name,previous[i][0],previous[i][1]);
+        });
+    },{once:true});
+};
 async function resolve(browser,context){
     const pipe=browser.pipe,refs=[],mainSession=context.session||browser.session;let send=context.send,currentSession=mainSession,currentTarget=browser.target,currentFrame=browser.mainFrame||browser.target,prefix='';
     const check=()=>{if(context.check)context.check();if(browser.pipe!==pipe)throw new Error('Webseite wurde gewechselt');};
@@ -33,16 +45,17 @@ async function resolve(browser,context){
         return{objectId:null,send,prefix,session:currentSession,frameId:currentFrame,cleanup};
     }catch(error){await cleanup();throw error;}
 }
-const metadata=function(mark,prefix){
+const metadataBody=function(mark,prefix,markControl){
     const e=this,root=e.getRootNode(),type=(e.type||'').toLowerCase();
     if(!e.isConnected||!e.ownerDocument.hasFocus()||root.activeElement!==e)return null;
     const identityOf=n=>{let text='',count=0;while(n&&count++<12){let p=n.previousElementSibling,index=0;while(p&&index<1024){index++;p=p.previousElementSibling;}text='/'+n.tagName+':'+index+text;n=n.parentElement;}return text;};
     const identity=prefix+':'+identityOf(e)+':'+type,editable=!e.disabled&&!e.readOnly&&(e.isContentEditable||e.tagName==='TEXTAREA'||e.tagName==='INPUT'&&!/^(button|submit|reset|checkbox|radio|range|file|color|hidden|image)$/.test(type));
     const adjustable=e.tagName==='SELECT'?'select':type==='range'?'range':type==='radio'?'radio':'';let adjustmentIdentity=identity;
     if(adjustable==='radio'&&e.name){const text=e.name+'\0'+identityOf(e.form);let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);adjustmentIdentity=prefix+':radio:'+(hash>>>0);}
-    if(mark){if(root.querySelector&&!root.querySelector('style[data-mgu-focus]')){const style=e.ownerDocument.createElement('style');style.setAttribute('data-mgu-focus','');style.textContent=':focus{outline:3px solid #78bfff!important;outline-offset:3px!important}';(root.head||root).appendChild(style);}if(e.scrollIntoView)e.scrollIntoView({block:'nearest',inline:'nearest'});}
+    if(mark){markControl(e);if(e.scrollIntoView)e.scrollIntoView({block:'nearest',inline:'nearest'});}
     return{editable:!!editable,password:type==='password',type,tag:e.tagName||'',multiline:!!(e.tagName==='TEXTAREA'||e.isContentEditable),token:editable?identity:'',identity,adjustmentIdentity,adjustable,focused:e.tagName!=='BODY'&&e.tagName!=='HTML',activation:/^(checkbox|radio)$/.test(type)?' ':'Enter'};
 }.toString();
+const metadata='function(mark,prefix){return ('+metadataBody+').call(this,mark,prefix,'+markControl.toString()+');}';
 async function inspect(browser,context,mark,expression){
     const result=await context.send('Runtime.evaluate',{expression,returnByValue:true});if(result.exceptionDetails||!result.result||!result.result.value)throw new Error('Eingabefeld konnte nicht geprueft werden');const info=result.result.value;
     if(!info.embedded&&(info.editable||info.adjustable||info.type||!info.focused||/^(A|AREA|SUMMARY|DETAILS|AUDIO|VIDEO|OBJECT|EMBED)$/.test(info.tag||''))){browser.inputFocusedFrame={session:context.session||browser.session,frameId:browser.mainFrame||browser.target};return info;}
@@ -50,4 +63,4 @@ async function inspect(browser,context,mark,expression){
     try{if(!field.objectId){browser.inputFocusedFrame=null;if(info.embedded||/^(IFRAME|FRAME)$/.test(info.tag||''))throw new Error('Eingaberahmen wurde gewechselt');return info;}const r=await field.send('Runtime.callFunctionOn',{objectId:field.objectId,functionDeclaration:metadata,arguments:[{value:!!mark},{value:info.identity+field.prefix}],returnByValue:true});if(r.exceptionDetails||!r.result||!r.result.value){browser.inputFocusedFrame=null;throw new Error('Eingabefeld wurde gewechselt');}browser.inputFocusedFrame={session:field.session,frameId:field.frameId};return r.result.value;}
     finally{await field.cleanup();}
 }
-module.exports={resolve,inspect};
+module.exports={resolve,inspect,markControl};

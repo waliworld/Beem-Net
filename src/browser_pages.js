@@ -3,7 +3,16 @@
 const Policy=require('./url_policy');
 const Metadata=require('./browser_metadata');
 const Identity=require('./browser_identity');
+const {screencastOptions}=require('./browser_viewport');
 module.exports={
+    windowOpening(event){
+        const owner=this.permissionOwner(event.sessionId),params=event.params||{};
+        const tab=owner&&this.tabs.find(item=>item.target===owner.target);
+        if(!tab||typeof params.userGesture!=='boolean')return;
+        // Chromium can report a blocked request without creating a target.
+        // Only the latest request may describe the next popup from this tab.
+        tab.windowOpening={time:Date.now(),gesture:params.userGesture,url:params.url};
+    },
     // Keep the original Chromium popup target: login flows rely on window.opener,
     // postMessage and window.close and cannot be recreated in a different page.
     targetEvent(event){
@@ -17,7 +26,17 @@ module.exports={
             pending.set(targetId,info);
             this.tabTask(async()=>{
                 if(this.pipe!==pipe||this.epoch!==epoch||!pending.has(targetId))return;
-                try{this.requireAllowed();if(this.tabs.length>=8){await pipe.send('Target.closeTarget',{targetId});throw new Error('Maximal 8 Tabs. Bitte zuerst einen Tab schliessen.');}await this._attachTab(targetId,pending.get(targetId));}
+                try{
+                    this.requireAllowed();
+                    const popup=pending.get(targetId),opener=this.tabs.find(t=>t.target===popup.openerId);
+                    const opening=opener&&opener.windowOpening;
+                    if(opener)opener.windowOpening=null;
+                    if(opening&&!opening.gesture&&Date.now()-opening.time<200&&(!popup.url||popup.url==='about:blank'||opening.url===popup.url)){
+                        await pipe.send('Target.closeTarget',{targetId});return;
+                    }
+                    if(this.tabs.length>=8){await pipe.send('Target.closeTarget',{targetId});throw new Error('Maximal 8 Tabs. Bitte zuerst einen Tab schliessen.');}
+                    await this._attachTab(targetId,popup,undefined,undefined,!!opener&&opener.id!==this.activeTab);
+                }
                 catch(e){if(this.pipe===pipe&&this.epoch===epoch&&pending.has(targetId))this.emit('fault',e);}
                 finally{pending.delete(targetId);}
             }).catch(()=>{});
@@ -205,7 +224,7 @@ module.exports={
         if(this.installPermissions){await this.installPermissions(tab.session,pipe);check();}
         await this.applyLocale(tab.session,pipe);check();await this.applyPagePerformance(tab.session,pipe);check();await this.installVideoFit(tab.session);check();
     },
-    async _attachTab(targetId,info,url,savedTab){
+    async _attachTab(targetId,info,url,savedTab,background){
         this.requireAllowed();const pipe=this.pipe,epoch=this.epoch,previous=this.activeTab;
         let tab;
         try{
@@ -219,7 +238,7 @@ module.exports={
             }else this.tabs.push(tab);
             const check=()=>{if(this.pipe!==pipe||this.epoch!==epoch||!this.tabs.includes(tab))throw new Error('Tabstart abgebrochen');this.requireAllowed();};
             await this._initializeTabSession(tab,pipe,epoch);check();
-            await this._selectTab(tab.id);check();
+            if(!background){await this._selectTab(tab.id);check();}
             if(url){
                 try{await this.navigate(url);}
                 catch(error){
@@ -267,11 +286,12 @@ module.exports={
         if(previous&&this.cancelPermissionRequests)this.cancelPermissionRequests(previous.session);
         if(previous)previous.mediaActive=!!(this.mediaActivityState&&(this.mediaActivityState.playing||this.mediaActivityState.audible));
         if(this.session){await send('Page.stopScreencast',{},this.session).catch(()=>{});check();await send('Emulation.setFocusEmulationEnabled',{enabled:false},this.session).catch(()=>{});check();}
-        clearTimeout(this.navigationTimer);clearTimeout(this.inputTimer);clearTimeout(this.frameTimer);
-        this.frameTimer=null;if(this.pendingFrame){this.pendingFrame.ack();this.pendingFrame=null;}
+        clearTimeout(this.navigationTimer);clearTimeout(this.inputTimer);
+        if(this.releasePendingFrames)this.releasePendingFrames();
         this.pageGeneration++;this.lastInput=null;this.lastFrame=0;this.lastScreencast=null;
         this.lastMedia=null;this.emit('media',Object.assign({fullscreen:false},this.mediaActivityState||{}));
         this.session=tab.session;this.target=tab.target;this.activeTab=id;this.mainFrame=tab.mainFrame;
+        this.captureWidth=1280;
         if(this.emitAuthState)this.emitAuthState();
         if(this.emitDialogState)this.emitDialogState();
         this.emitTabs();this.emit('tabSelected',{id,url:tab.url,title:tab.title||'',loading:!!tab.loading,popup:!!tab.popup});
@@ -282,7 +302,7 @@ module.exports={
         await this.resize(this.viewport.pixelWidth||this.viewport.width,this.viewport.pixelHeight||this.viewport.height,this.viewport.zoom||100);check();
         // resize() may already have re-armed this view's stream (viewport
         // rebuild); an active screencast is exactly the wanted state.
-        await send('Page.startScreencast',{format:this.performance.codec==='jpeg-native'?'jpeg':'png',quality:62,maxWidth:1280,maxHeight:720,everyNthFrame:1})
+        await send('Page.startScreencast',screencastOptions(this,this.captureWidth))
             .catch(error=>{if(!/Screencast is already active/i.test(error&&error.message))throw error;});
         this.emit('loading',!!tab.loading);this.scheduleNavigation();this.inspectInput();
     }

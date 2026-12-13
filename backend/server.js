@@ -34,7 +34,7 @@ const movie=new NativeMovie({uid:APP_UID,decoders:'/var/opt/mgu-browser/native-c
     ended:value=>{if(phase==='movie'){phase='idle';status();}if(owner)owner.json({event:'movieEnded',value});}});
 remote.on('remote',value=>{if(owner)owner.json({event:'remote',value});});
 browser.on('frame',frame=>frameSender.send(frame));
-['started','blocked','fault','version','navigation','navigationState','loading','input','tabs','tabSelected','media','dialog','files','fileChooser','permission','privacy','find','findOpen','auth','viewport'].forEach(event=>browser.on(event,value=>{if(['navigation','tabSelected','blocked'].includes(event))frameSender.reset();if(owner)owner.json({event,value:event==='fault'?String(value&&value.message||value):value});}));
+['started','blocked','fault','version','navigation','location','navigationState','loading','input','tabs','tabSelected','media','dialog','files','fileChooser','permission','privacy','find','findOpen','auth','viewport'].forEach(event=>browser.on(event,value=>{if(['navigation','tabSelected','blocked'].includes(event))frameSender.reset();if(owner)owner.json({event,value:event==='fault'?String(value&&value.message||value):value});}));
 browser.on('performance',value=>fs.writeFileSync('/var/opt/mgu-browser/data/render-performance.json',JSON.stringify(value)));
 browser.on('started',()=>{phase='running';status();[3000,12000,25000].forEach(ms=>setTimeout(()=>{if(browser.child)browser.pageInfo().then(r=>fs.writeFileSync('/var/opt/mgu-browser/data/page-diagnostic.json',r.result.value)).catch(()=>{});},ms));});
 browser.on('fault',e=>{phase='fault';status();console.error(e.message);});
@@ -101,7 +101,7 @@ const server=net.createServer(socket=>{
                 case 'forward':result=await browser.forward();break;
                 case 'reload':result=await browser.reload();break;
                 case 'stopLoading':result=await browser.stopLoading();break;
-                case 'resize':result=await browser.resize(message.width,message.height,message.zoom);break;
+                case 'resize':result=await browser.resize(message.width,message.height,message.zoom,message.capture);break;
                 case 'newTab':result=await browser.newTab(message.url);break;
                 case 'selectTab':result=await browser.selectTab(message.tabId);break;
                 case 'closeTab':result=await browser.closeTab(message.tabId);break;
