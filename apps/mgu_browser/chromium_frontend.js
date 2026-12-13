@@ -31,6 +31,7 @@ mgu.run({async start(ctx){
     let findBar=false,findState={active:false,query:'',found:false};
     let tabs=[],activeTab='',wifiState={},wifiSSID='',wifiPassword='',wifiBusy=false,wifiInternet=null,wifiPoll=0;
     let media={fullscreen:false},mediaIndex=1,mediaUntil=0;
+    let videoBusySince=0,videoBusyAt=0,videoReduced=false;
     let movie=null,movieClosing=null,movieAudioToken=null;
     let clusterSource='maps';
     const clusterLabels={
@@ -286,6 +287,26 @@ mgu.run({async start(ctx){
         if(resume)safe(()=>navigate(resume,{restore:true}));
         else {landing=true;webMode=false;panel=null;safe(async()=>{await browser.syncPreferences(locale.language,store.data.blockAds===true);await browser.start('',{restore:true});});}
     }
+    function resetVideoPressure(){videoBusySince=videoBusyAt=0;videoReduced=false;}
+    function rasterWidth(showPicture,display,now){
+        const fastVideo=!store.data.sharp&&showPicture&&!landing&&!movie&&
+            (media.playerMode||(media.fullscreen&&media.hasMedia));
+        if(!fastVideo){resetVideoPressure();return store.data.sharp?1280:960;}
+        const gpu=display&&display.gpu;
+        if(!videoReduced&&gpu&&gpu.native&&display.active('MAIN')){
+            const queued=gpu.sock&&gpu.sock.bufferSize>0;
+            const late=gpu.waiting&&now-display.lastSent>=100;
+            if(now-videoBusyAt>350)videoBusySince=0;
+            if(queued||late){
+                if(!videoBusySince)videoBusySince=now;
+                videoBusyAt=now;
+                if(now-videoBusySince>=500)videoReduced=true;
+            }
+        }
+        // At 50% zoom the smaller raster would exceed Chromium's supported
+        // scale range. Keep the same CSS viewport at either raster size.
+        return videoReduced&&store.data.zoom>=60?640:768;
+    }
     let renderLoop,lastWebDraw;
     const visible=()=>{
         const v=ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'));
@@ -319,7 +340,7 @@ mgu.run({async start(ctx){
     });
     browser.on('tabs',value=>{tabs=value;activeTab=(tabs.find(t=>t.active)||{}).id||'';});
     browser.on('tabSelected',t=>{
-        clusterVideo.stop();
+        clusterVideo.stop();resetVideoPressure();
         currentURL=t.url;title=t.title;landing=!t.url&&!t.popup;frame=null;page=null;finger=null;
         canBack=false;canForward=false;editable=false;loading=!!t.loading;resized='';
         keyboard=null;draft='';panel=null;reading=false;webMode=landing?false:'scroll';activity();
@@ -327,7 +348,7 @@ mgu.run({async start(ctx){
         if(ctx.display)ctx.display.focusKey=landing?'tgt:urlbar':null;
     });
     browser.on('blocked',reason=>{
-        clusterVideo.stop();
+        clusterVideo.stop();resetVideoPressure();
         frame=null;media={fullscreen:false,playing:false,audible:false};editable=false;password=false;inputType='';keyboard=null;draft='';findBar=false;webMode=false;loading=false;resized='';
         if(reason==='Native movie')return;
         if(ctx.display&&ctx.display.browserSetFullscreen)ctx.display.browserSetFullscreen(false);
@@ -357,7 +378,7 @@ mgu.run({async start(ctx){
     browser.on('find',value=>{findState=value||{active:false,query:'',found:false};findBar=!!findState.active;});
     browser.on('findOpen',()=>openFind());
     browser.on('navigation',url=>{
-        clusterVideo.stop();currentURL=url;landing=false;resizeRetry=0;store.visit(url,'');
+        clusterVideo.stop();resetVideoPressure();currentURL=url;landing=false;resizeRetry=0;store.visit(url,'');
         if(!keyboard&&!panel&&!nativePrompt()&&!findBar){
             webMode='scroll';editable=false;
             if(ctx.display)ctx.display.focusKey=null;
@@ -1020,6 +1041,7 @@ mgu.run({async start(ctx){
     renderLoop=ctx.loop('MAIN',12,()=>{
         W=(ctx.display&&ctx.display.browserWidth)||1600;
         const showPicture=pictureAllowed(),display=ctx.display,now=Date.now();
+        const width=rasterWidth(showPicture,display,now);
         const hidden=showPicture&&!nativePrompt()&&!findBar&&!panel&&!keyboard&&(media.fullscreen||(!landing&&webMode&&frame&&(reading||(store.data.autoHide&&now-lastAction>6500))));
         // Skip rebuilding toolbar glyphs, tab targets and display lists on idle
         // ticks. Repaint on every changed picture, layout, hint or focus. Keep
@@ -1031,7 +1053,7 @@ mgu.run({async start(ctx){
             !loading&&!landing&&!movie&&!panel&&!keyboard&&!findBar&&!nativePrompt()&&frame&&resized&&
             !resizeRetry&&now>=toastUntil&&!storageIssue&&(!media.fullscreen||media.hasSiteControls)){
             const key=[frame,display.place,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,
-                canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized];
+                canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized,width];
             lastWebDraw=key;
             if(previous&&key.every((value,i)=>previous[i]===value))return;
         }
@@ -1078,11 +1100,11 @@ mgu.run({async start(ctx){
         // Waiting for an image before resizing can leave Ozone with no paint
         // and no hit-test surface after navigation.
         if(webSurface&&browser.child&&page){
-            // Fast mode uses a smaller raster for fullscreen playback while preserving the CSS viewport.
-            const fullscreenVideo=media.fullscreen&&(media.playerMode||media.hasMedia);
-            const width=store.data.sharp?1280:fullscreenVideo?768:960;
-            const height=Math.max(200,Math.min(720,Math.round(width*page.h/page.w))),zoom=Math.round(store.data.zoom*width/1280),key=width+'x'+height+'@'+zoom;
-            if(key!==resized&&Date.now()>=resizeRetry){resized=key;safe(async()=>{try{await browser.resize(width,height,zoom);resizeRetry=0;}catch(error){if(resized===key)resized='';resizeRetry=Date.now()+250;throw error;}});}
+            // Raise the width if necessary to reach the 200 px minimum
+            // height without stretching the video in a short inline viewport.
+            const pixelWidth=width<960?Math.min(960,Math.max(width,64*Math.ceil(200*page.w/(64*page.h)))):width;
+            const height=Math.max(200,Math.min(720,Math.round(pixelWidth*page.h/page.w))),zoom=Math.round(store.data.zoom*pixelWidth/1280),key=pixelWidth+'x'+height+'@'+zoom;
+            if(key!==resized&&Date.now()>=resizeRetry){resized=key;safe(async()=>{try{await browser.resize(pixelWidth,height,zoom);resizeRetry=0;}catch(error){if(resized===key)resized='';resizeRetry=Date.now()+250;throw error;}});}
         }
         if(hidden&&!media.fullscreen){
             cv.roundRect(12,8,60,28,5,C.panel);icon(cv,'more',42,22,C.text);

@@ -8,6 +8,8 @@ For a Store that accepts an HTTPS catalog source, use the Beem-Net catalog URL u
 
 The release includes the Beem-Net app, its backend, and the Chromium engine. The first install needs to download about 170 MB for Chromium. MGU Store verifies each package against the catalog. [Release and packages](https://github.com/waliworld/Beem-Net/releases/tag/catalog)
 
+Beem-Net 1.2.13 requires MGU Render 0.6.33 or newer for full-width iDrive 7 touch routing. Follow the Store restart prompt to load the updated renderer.
+
 If the Store blocks the install, open the Beem-Net detail page and check the error there. A missing dependency names the tool and the required version. If the Store reports that the app is already installed from another source, record that source name before making changes.
 
 ## Upstream installation history

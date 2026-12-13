@@ -23,10 +23,11 @@ test('Slow frontend holds only the latest compressed frame and recovers without 
     try{
         send(b,1,'not an image');await pause(15);
         assert.equal(b.performance.encodedBytes,0,'Congestion must defer even base64 decoding');assert.equal(frames.length,0);assert.equal(faults.length,0);
-        send(b,2,valid);assert.deepEqual(ack,[1],'Superseded encoded frame is acknowledged immediately');
+        send(b,2,'also not an image');send(b,3,valid);
+        assert.deepEqual(ack,[],'Holding in-flight credits keeps Chromium from encoding frames during the backlog');
         await pause(15);assert.equal(b.performance.frames,0);release();
         await until(()=>frames.length===1);
-        assert.deepEqual(ack,[1,2]);assert.equal(b.performance.dropped,1);assert.equal(b.performance.frames,1);assert.equal(faults.length,0);assert.equal(b.pendingFrame,null);
+        assert.deepEqual(ack,[1,2,3]);assert.equal(b.performance.dropped,2);assert.equal(b.performance.frames,1);assert.equal(faults.length,0);assert.equal(b.pendingFrame,null);
         assert(frames[0].rgba[0]>200&&frames[0].rgba[1]<30,'Latest real image decoded after pressure clears');
     }finally{b.destroy();}
 });
@@ -52,9 +53,9 @@ test('Identical compressed frames reuse pixels and a new document decodes its ow
     }finally{b.destroy();}
 });
 
-test('Shutdown acknowledges and cancels a held compressed frame',async()=>{
-    const {b,ack,frames,release,valid}=make();send(b,1,valid);b.destroy();release();await pause(20);
-    assert.deepEqual(ack,[1]);assert.equal(b.pendingFrame,null);assert.equal(b.frameTimer,null);assert.equal(frames.length,0);
+test('Shutdown returns all held Chromium credits and cancels the pending frame',async()=>{
+    const {b,ack,frames,release,valid}=make();send(b,1,valid);send(b,2,valid);b.destroy();release();await pause(20);
+    assert.deepEqual(ack,[1,2]);assert.equal(b.pendingFrame,null);assert.equal(b.frameTimer,null);assert.equal(frames.length,0);
 });
 
 test('A socket drain wakes the pending frame before the backpressure timeout',async()=>{

@@ -16,7 +16,11 @@ module.exports=function install(display){
         if(id8){p.scale=Math.floor(Math.min(p.w/1600,p.h/520)*1000)/1000;p.ox=0;p.oy=0;this.browserWidth=Math.floor(p.w/p.scale);}
         else{p.scale=p.w/1600;p.ox=0;p.oy=this.browserFullscreen?0:80;this.browserWidth=1600;}
         p.oyTop=p.oy;p.oyMid=p.oy;p.extra=Math.floor((p.h-p.oy)/p.scale-520);
-        this.gpu.place(p);this.recorders.clear();this.lastWords=null;this._layoutChanged();
+        this.gpu.place(p);
+        // Update the touch claim with placement, including while waiting for
+        // the first frame at a new size. Keep BMW's status strip in normal mode.
+        this._claimTabs();
+        this.recorders.clear();this.lastWords=null;this._layoutChanged();
     };
     display._drawChrome=function(r){
         if(!applies())return chrome(r);

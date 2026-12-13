@@ -156,6 +156,15 @@ function checkMovieRenderer() {
             assert.ok(c.length === 1 && c[0][0] === 0 && c[0][1] === 0 && c[0][2] === 2880 && c[0][3] === 764, 'the whole area is the app\'s for touch: ' + JSON.stringify(c));
         } else {
             assert.ok(pl.full && pl.oy === 80 && Math.abs(pl.scale - 1.2) < 0.001 && pl.ox === 0 && disp.browserWidth === 1600, 'iDrive 7 as upstream has it: ' + JSON.stringify(pl));
+            const claimRect = () => {
+                const p = disp.place, [r] = JSON.parse(disp.gpu.claimed);
+                return [r.x*p.scale+p.ox,r.y*p.scale+p.oy,r.w*p.scale,r.h*p.scale].map(Math.round);
+            };
+            assert.deepEqual(claimRect(), [0,80,1920,640], 'Normal layout leaves BMW’s status strip available');
+            disp.browserSetFullscreen(true);
+            assert.deepEqual(claimRect(), [0,0,1920,720], 'Fullscreen claims the outer edges before the first redraw');
+            disp.browserSetFullscreen(false);
+            assert.deepEqual(claimRect(), [0,80,1920,640], 'Exiting fullscreen restores the normal claim immediately');
         }
         console.log('ok   ' + (id7 ? 'iDrive 7' : 'iDrive 8') + ' placement ' + JSON.stringify({ x: pl.x, y: pl.y, w: pl.w, h: pl.h, scale: pl.scale, ox: pl.ox, oy: pl.oy, extra: pl.extra }));
     }
@@ -191,6 +200,11 @@ function checkMovieRenderer() {
     browser.resize = async (...dimensions) => { raster.push(dimensions); };
     await hu.loopFn();
     assert.equal(raster.at(-1)[0], 960, 'Fast mode keeps the usual size when browsing');
+    browser.emit('media', { fullscreen: false, hasMedia: true, playerMode: true });
+    await hu.loopFn();
+    assert.equal(raster.at(-1)[0], 768, 'Fast mode reduces the raster for a large inline player');
+    browser.emit('media', { fullscreen: false });
+    await hu.loopFn();
     // Count actual compositions, independent of CPU speed. A fresh picture
     // must invalidate the idle path even if its shape stays the same.
     const present=disp.present;
@@ -247,6 +261,33 @@ function checkMovieRenderer() {
     const [videoWidth, , videoZoom] = raster.at(-1);
     assert.equal(videoWidth, 768, 'Fast mode uses a smaller fullscreen video raster');
     assert.equal(videoWidth * 100 / videoZoom, 1280, 'Fullscreen video keeps the same CSS width');
+    const tap = browser.tap, taps = [];
+    browser.tap = async (...point) => { taps.push(point); };
+    disp.gpu.emit('touch',1,1,32);
+    disp.gpu.emit('touch',3,1,32);
+    await sleep(10);
+    assert.equal(taps.length,1,'A tap at the iDrive 7 left edge reaches the page');
+    assert(taps[0][0]>0&&taps[0][0]<2,'Left-edge touch keeps its position in the browser');
+    assert(hu.ui.isVisible('MAIN'),'Left-edge input leaves Beem-Net open');
+    browser.tap = tap;
+
+    const realNow = Date.now, sent = disp.lastSent, waiting = disp.gpu.waiting;
+    let now = realNow();
+    try {
+        Date.now = () => now;
+        for(let tick=0;tick<3;tick++){
+            disp.gpu.waiting=true;disp.lastSent=now-150;
+            await hu.loopFn();
+            assert.equal(raster.at(-1)[0],tick<2?768:640,'Fast mode reduces the raster after sustained renderer pressure');
+            now+=250;
+        }
+        disp.gpu.waiting=false;
+        await hu.loopFn();
+        assert.equal(raster.at(-1)[0],640,'Fast mode holds the reduced raster when the renderer catches up');
+        assert.equal(raster.at(-1)[0]*100/raster.at(-1)[2],1280,'Reduced raster keeps the fullscreen CSS width');
+    } finally {
+        Date.now=realNow;disp.lastSent=sent;disp.gpu.waiting=waiting;
+    }
     browser.emit('media', { fullscreen: false });
     await hu.loopFn();
     assert.equal(raster.at(-1)[0], 960, 'Leaving fullscreen restores the web raster');

@@ -16,6 +16,7 @@ class BrowserSession extends EventEmitter {
         this.audio=Audio.output(Object.assign({},process.env,options.env||{}));this.webAudioContexts=new Map();this.drm=DRM.status();
         this.vehicleAudio=options.vehicleAudio?new VehicleAudioBridge(options.vehicleAudio):null;
         this.session=null;this.epoch=0;this.lastFrame=0;this.lastScreencast=null;this.lastDecodeStart=0;this.decoding=false;this.profile=null;
+        this.heldFrameAcks=[];
         // 30 fps ceiling. The frontend only receives changed rows, so this costs
         // little on static pages and keeps scrolling and video fluid.
         this.frameInterval=options.frameInterval||33;
@@ -160,12 +161,16 @@ class BrowserSession extends EventEmitter {
         this.emit('diagnostic',message);
     }
     // Latest-frame-wins pipeline. A frame is acknowledged when its decode
-    // starts, so Chromium already encodes the next one meanwhile; frames that
-    // arrive during a decode replace each other and only the newest is shown.
+    // starts, so Chromium already encodes the next one meanwhile. When the
+    // receiver stalls, hold Chromium's in-flight credits to pause its encoder.
     screencastFrame(event){
-        const params=event.params,pipe=this.pipe,sid=event.sessionId;
-        const ack=()=>{if(pipe&&!pipe.closed)pipe.send('Page.screencastFrameAck',{sessionId:params.sessionId},sid).catch(()=>{});};
-        if(this.pendingFrame){this.pendingFrame.ack();this.performance.dropped++;}
+        const params=event.params,pipe=this.pipe,sid=event.sessionId,frameId=params.sessionId;
+        const ack=()=>{if(pipe&&!pipe.closed)pipe.send('Page.screencastFrameAck',{sessionId:frameId},sid).catch(()=>{});};
+        if(this.pendingFrame){
+            if(this.waitingForFrontend&&this.heldFrameAcks.length<2)this.heldFrameAcks.push(this.pendingFrame.ack);
+            else this.pendingFrame.ack();
+            this.performance.dropped++;
+        }
         this.pendingFrame={params,ack,epoch:this.epoch,view:this.pageGeneration};
         this.pumpFrames();
     }
@@ -188,7 +193,9 @@ class BrowserSession extends EventEmitter {
         }
         const wait=this.frameInterval-(monotonic()-this.lastDecodeStart);
         if(wait>1){this.frameTimer=setTimeout(()=>{this.frameTimer=null;this.pumpFrames();},wait);return;}
-        const p=this.pendingFrame;this.pendingFrame=null;p.ack();
+        const p=this.pendingFrame;this.pendingFrame=null;
+        for(const ack of this.heldFrameAcks.splice(0))ack();
+        p.ack();
         if(p.epoch!==this.epoch||p.view!==this.pageGeneration||!this.gate.check().allowed)return;
         this.decoding=true;this.lastDecodeStart=monotonic();
         const epoch=p.epoch,view=p.view,started=this.lastDecodeStart;
@@ -354,7 +361,9 @@ class BrowserSession extends EventEmitter {
         this.tabs=[];this.activeTab=null;this.pageGeneration++;this.emitTabs();
         this.lastMedia=null;this.emit('media',{fullscreen:false,playing:false,audible:false,webAudioRunning:0});
         clearTimeout(this.navigationTimer);clearTimeout(this.inputTimer);clearTimeout(this.cookieTimer);this.cookieTimer=null;this.lastInput=null;
-        clearTimeout(this.frameTimer);this.frameTimer=null;if(this.pendingFrame){this.pendingFrame.ack();this.pendingFrame=null;}
+        clearTimeout(this.frameTimer);this.frameTimer=null;this.waitingForFrontend=false;
+        for(const ack of this.heldFrameAcks.splice(0))ack();
+        if(this.pendingFrame){this.pendingFrame.ack();this.pendingFrame=null;}
         this.lastScreencast=null;
         const child=this.child,pipe=this.pipe,profile=this.profile;this.child=null;this.pipe=null;this.session=null;this.profile=null;this.epoch++;
         if(child) {
