@@ -105,6 +105,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - Parked iDrive 7 video can follow the layout applied by Maps on Cluster. Choose Video in the Maps on Cluster layout from the Beem-Net cluster source menu.
           - Widescreen playback sends narrower pixel updates when the edges are unchanged. The browser socket holds fewer pending frames while the renderer catches up.
           - Rapid pointer movement, repeated page errors and slow network status checks create less work during playback.
           - The dark start screen offers direct access to media and the phone remote. Compatible websites receive a dark mode preference.

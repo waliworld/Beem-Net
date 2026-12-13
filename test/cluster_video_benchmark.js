@@ -17,12 +17,15 @@ async function run(rate,standalone){
     const socketPath=path.join(root,'browser.sock');
     const gate={check:()=>({allowed:true})};
     let owner,generation=0,client,video,timer,selected=true,received=0,changes=0,previous,center=0,failed=false;
+    const mapStatus=standalone
+        ?{cluster:1,target:'panel',upper_panel:1,cluster_layout:0,map_window:{x:228,y:0,w:1464,h:646}}
+        :{cluster:1,target:'panel',hosted:1,map_window:{x:100,y:80,w:640,h:400}};
     const services=await servicesFixture(pixels=>{
         assert.equal(pixels.length,ATLAS_BYTES);
         received++;
         if(!previous||!previous.equals(pixels))changes++;
         previous=pixels;
-    });
+    },mapStatus);
     const sender=FrameDelta.sender({owner:()=>owner,generation:()=>generation,allowed:()=>true});
     const browser=new Browser({binary:process.env.MGU_BROWSER_BINARY||'/usr/bin/chromium',
         profileRoot:path.join(root,'profiles'),gate,viewport:{width:768,height:250},frameReady:()=>sender.canSend()});
@@ -64,7 +67,7 @@ async function run(rate,standalone){
         await until(async()=>(await browser.send('Runtime.evaluate',{expression:'document.querySelector("video")?.readyState>=2'})).result.value);
         await browser.mediaAction('play');
         await browser.mediaAction('fullscreen');
-        video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,standalone:()=>standalone,
+        video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,followMaps:()=>true,
             allowed:()=>selected,failed:()=>{failed=true;selected=false;},
             capture:()=>client.clusterVideoFrame()});
         timer=setInterval(()=>video.update(),100);
@@ -79,6 +82,10 @@ async function run(rate,standalone){
         console.log({rate,standalone,codec:browser.performance.codec,received,changes,
             distinctFps:+(changes/seconds).toFixed(2),centerFps:+(center/seconds).toFixed(2)});
         assert(changes>0&&center>0&&!failed);
+        const layer=services.messages.find(message=>message.op==='layer');
+        assert.equal(layer.target,'panel');
+        assert.equal(layer.hosted,standalone?'':'map');
+        assert(layer.y+layer.h<=646);
         await browser.mediaAction('pause');
         await until(()=>services.holds.includes(0));
         assert(services.messages.some(m=>m.op==='drop'));

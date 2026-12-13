@@ -278,11 +278,12 @@ function checkMovieRenderer() {
     await press('streaming-settings');
     await press('cluster-video-toggle');
     assert(target('source-maps'),'navigation can be selected outside Park');
+    assert.equal(target('source-follow'),undefined);
     assert.equal(target('source-host'),undefined);
     assert.equal(target('source-slot'),undefined);
     await confirmPark();
-    assert(target('source-host')&&target('source-slot'),'both parked cluster placements are selectable');
-    await press('source-slot');
+    assert(target('source-follow')&&target('source-host')&&target('source-slot'),'parked preview can use the Maps layout or either manual placement');
+    await press('source-follow');
     await press('cluster-video-toggle');
     await press('source-maps');
     await press('streaming-back');

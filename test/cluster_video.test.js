@@ -189,3 +189,67 @@ test('Cluster paces itself between UI ticks, observes renderer caps and stops wi
     assert.equal(video.socket,null);
     assert.equal(services.messages.filter(m=>m.op==='drop').length,1);
 });
+
+test('The Maps layout preserves the applied rectangle and the instrument strip',()=>{
+    const {mapsPlacement}=ClusterVideo;
+    const targets={map:{w:1088,h:480},panel:{w:1920,h:720},hud:{w:800,h:480}};
+    const panel={cluster:1,map_held:0,target:'panel',upper_panel:1,cluster_layout:0,map_window:{x:228,y:0,w:1464,h:646}};
+    assert.deepEqual(mapsPlacement(panel,targets),{target:'panel',hosted:'',x:386,y:0,w:1148,h:646});
+    // The 50% bottom-right preset uses the applied anchor.
+    assert.deepEqual(mapsPlacement({...panel,cluster_layout:14},targets),{target:'panel',hosted:'',x:1009,y:242,w:574,h:323});
+    assert.deepEqual(mapsPlacement({...panel,cluster_layout:95,cluster_layout_limited:1},targets),mapsPlacement(panel,targets));
+    const slot={cluster:1,map_held:0,target:'map',map_window:{x:40,y:50,w:880,h:400}};
+    assert.deepEqual(mapsPlacement(slot,targets),{target:'map',hosted:'',x:124,y:50,w:711,h:400});
+    const host={into:'panel',shown:1,x:400,y:540,w:700,h:160};
+    const hosted={...panel,hosted:1,map_window:{x:500,y:560,w:400,h:120}};
+    assert.deepEqual(mapsPlacement(hosted,targets,host),{target:'panel',hosted:'map',x:623,y:560,w:153,h:86});
+    for(const change of [{cluster:0},{cluster:null},{map_held:1},{target:'hud'},{map_window:null}])
+        assert.equal(mapsPlacement({...panel,...change},targets),null);
+    assert.equal(mapsPlacement(hosted,targets,{...host,shown:0}),null);
+    assert.equal(mapsPlacement(hosted,targets,{...host,into:'hud'}),null);
+    assert.equal(mapsPlacement(slot,targets,host),null,'a newly hosted map cannot be replaced in the original slot');
+});
+
+test('Maps layout hands over only after applied geometry and an acknowledged hold', {timeout:7000},async t=>{
+    const services=await clusterServices(null,{cluster:1,target:'panel',hosted:1});
+    let allowed=true, failure=null,captures=0;
+    const pixels=Buffer.alloc(ATLAS_BYTES,92);
+    const video=new ClusterVideo({
+        socketPath:services.socketPath,controlPath:services.controlPath,followMaps:()=>true,
+        allowed:()=>allowed,failed:reason=>{failure=reason;allowed=false;},
+        capture:()=>{captures++;return pixels;}
+    });
+    const wait=async predicate=>{
+        const end=Date.now()+1600;
+        while(!predicate()){
+            if(Date.now()>end)throw Error('Timed out waiting for '+predicate);
+            await new Promise(resolve=>setTimeout(resolve,5));
+        }
+    };
+    const timer=setInterval(()=>video.update(),15);
+    t.after(()=>{clearInterval(timer);video.stop();return services.close();});
+    services.setAck(false);
+    await wait(()=>video.hold&&video.hold.status);
+    assert.equal(captures,1,'probe a source once while waiting for maps geometry');
+    assert.equal(services.holds.length,0);
+    services.host({x:480,y:320,w:640,h:400});
+    services.mapStatus({map_window:{x:520,y:330,w:500,h:360}});
+    await wait(()=>services.holds.includes(1));
+    assert.equal(services.frameCount(),0);
+    services.acknowledgeHold();
+    await wait(()=>services.frameCount()>0);
+    const first=services.messages.find(message=>message.op==='layer');
+    assert.deepEqual([first.target,first.hosted,first.x,first.y,first.w,first.h],['panel','map',520,347,500,281]);
+    assert.equal(first.exclusive,0);
+    services.host({shown:0,x:480,y:320,w:640,h:400});
+    await wait(()=>services.holds.includes(0));
+    const {messages}=services;
+    assert(messages.findIndex(m=>m.op==='drop')<messages.findIndex(m=>m.op==='status'));
+    assert.equal(services.frameCount()>0,true);
+    await wait(()=>video.hold&&video.hold.status&&video.hold.sentAt===null);
+    const stoppedAt=services.frameCount();
+    services.mapStatus({cluster:0});
+    await wait(()=>failure==='disabled');
+    assert.equal(services.frameCount(),stoppedAt);
+    assert.equal(services.holds.filter(n=>n===1).length,1,'disabling Maps leaves navigation ownership alone');
+});

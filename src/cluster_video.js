@@ -29,12 +29,62 @@ function videoPlacement(event,targets){
     return {target:event.into,x:x+Math.floor((w-width)/2),y:y+Math.floor((h-height)/2),w:width,h:height};
 }
 
+// The same applied coordinates and preset codes as Faster-ida's mediaWindow.
+// On iDrive 7 the lower 74 panel rows are reserved even in full-screen mode.
+const STRIP_TOP=646;
+const X_QUARTERS=[2,1,3,2,2,1,3,1,3],Y_QUARTERS=[2,2,2,1,3,1,1,3,3];
+
+function inside(box,screen){
+    return !!(box&&screen&&[box.x,box.y,box.w,box.h].every(Number.isSafeInteger)&&
+        box.x>=0&&box.y>=0&&box.w>0&&box.h>0&&box.x+box.w<=screen.w&&box.y+box.h<=screen.h);
+}
+function mapsPlacement(status,targets,host){
+    if(!status||status.cluster!==1||status.map_held!==0)return null;
+    const target=status.target;
+    if(target!=='panel'&&target!=='map')return null;
+    const screen=targets&&targets[target],box=status.map_window;
+    if(!inside(box,screen))return null;
+    const panel=target==='panel',hosted=status.hosted===1;
+    if(hosted){
+        if(!panel||!host||host.shown!==1||host.into!==target||!inside(host,screen)||
+            box.x<host.x||box.y<host.y||box.x+box.w>host.x+host.w||box.y+box.h>host.y+host.h)return null;
+    }else if(host&&host.into)return null;
+
+    let {x,y,w,h}=box,percent=100,position=0;
+    const heightLimit=panel?Math.min(screen.h,STRIP_TOP):screen.h;
+    if(panel&&status.upper_panel===1&&!hosted){
+        const layout=status.cluster_layout_limited===1?0:status.cluster_layout;
+        if(!Number.isInteger(layout)||layout<0||layout>95)return null;
+        if(layout){
+            position=layout<6?layout-1:(layout-6)%9;
+            percent=layout<6?85:50+5*Math.floor((layout-6)/9);
+        }
+        x=0;y=0;w=screen.w;h=heightLimit;
+    }else h=Math.min(h,heightLimit-y);
+    if(w<2||h<2)return null;
+    const availableWidth=Math.floor(w*percent/100),availableHeight=Math.floor(h*percent/100);
+    const fitWidth=Math.min(availableWidth,Math.round(availableHeight*WIDTH/HEIGHT));
+    const fitHeight=Math.min(availableHeight,Math.round(availableWidth*HEIGHT/WIDTH));
+    if(fitWidth<2||fitHeight<2)return null;
+    return {target,hosted:hosted?'map':'',
+        x:x+Math.floor((w-fitWidth)*X_QUARTERS[position]/4),y:y+Math.floor((h-fitHeight)*Y_QUARTERS[position]/4),
+        w:fitWidth,h:fitHeight};
+}
+
+function unchanged(a,b,fields){
+    return a===b||!!(a&&b&&fields.every(field=>a[field]===b[field]));
+}
+const placementFields=['target','hosted','x','y','w','h'];
+const hostFields=['into','shown','x','y','w','h','src_x','src_y','src_w','src_h'];
+
 class ClusterVideo {
     constructor(options){
         this.options=options;
         this.socket=null;
         this.targets=null;this.placement=null;
         this.layer=false;
+        this.followMaps=false;
+        this.host=null;
         this.inFlight=false;
         this.hold=null;this.retiring=null;this.frameAt=0;
         this.nextFrame=0;this.timer=null;this.fps=FPS;
@@ -48,6 +98,7 @@ class ClusterVideo {
         socket.destroy();release.hold.close();
     }
     connect(){
+        this.followMaps=!!(this.options.followMaps&&this.options.followMaps());
         const socket=this.socket=net.createConnection(this.options.socketPath||SOCKET);
         let input=Buffer.alloc(0);
         const timeout=setTimeout(()=>{if(!this.targets)socket.destroy();},1500);
@@ -86,7 +137,7 @@ class ClusterVideo {
                         this.options.failed();return;
                     }
                     this.targets=targets;
-                    if(this.options.standalone&&this.options.standalone()&&targets.map){
+                    if(!this.followMaps&&this.options.standalone&&this.options.standalone()&&targets.map){
                         const map=targets.map;
                         this.placement=videoPlacement({into:'map',shown:1,x:0,y:0,w:map.w,h:map.h},targets);
                     }
@@ -98,6 +149,15 @@ class ClusterVideo {
                         this.nextFrame=nowMs()+1000/this.fps;
                         clearTimeout(this.timer);this.timer=null;
                     }
+                }else if(event.ev==='host'&&event.target==='map'&&this.followMaps){
+                    const changed=!unchanged(this.host,event,hostFields);
+                    this.host=event;
+                    if(this.hold&&this.hold.sentAt!==null){
+                        if(changed&&this.placement&&(this.placement.hosted||event.into)){
+                            this.stop();
+                            return;
+                        }
+                    }else this.applyMapPlacement();
                 }else if(event.ev==='host'&&event.target==='map'&&!(this.options.standalone&&this.options.standalone())){
                     const next=videoPlacement(event,this.targets);
                     const previous=this.placement;
@@ -113,14 +173,36 @@ class ClusterVideo {
                     this.options.failed();return;
                 }
             }
-            if(this.socket===socket&&this.placement)this.update();
+            if(this.socket===socket&&this.targets)this.update();
+        });
+    }
+    applyMapPlacement(){
+        const hold=this.hold;
+        if(!hold||!hold.status||hold.status.map_held!==0)return;
+        const next=mapsPlacement(hold.status,this.targets,this.host);
+        if(unchanged(next,this.placement,placementFields))return;
+        if(hold.sentAt!==null){this.stop();return;}
+        this.placement=next;
+    }
+    openMapControl(socket){
+        this.hold=new MapOutputHold(this.options.controlPath,reason=>{
+            if(this.socket!==socket)return;
+            this.stop();
+            this.options.failed(reason);
+        },status=>{
+            if(this.socket!==socket)return;
+            if(this.followMaps){
+                if(status.cluster!==1){this.hold.fail('unsupported');return;}
+                this.applyMapPlacement();
+            }
+            this.update();
         });
     }
     stop(){
         clearTimeout(this.timer);this.timer=null;
         this.nextFrame=0;this.fps=FPS;
         const socket=this.socket,hold=this.hold,hadLayer=this.layer;
-        this.socket=null;this.hold=null;this.targets=null;this.placement=null;this.layer=false;
+        this.socket=null;this.hold=null;this.targets=null;this.placement=null;this.host=null;this.layer=false;
         if(!socket)return;
         if(hold&&hadLayer&&!socket.destroyed){
             // A status reply is a barrier after the drop on the same stream.
@@ -134,13 +216,18 @@ class ClusterVideo {
         if(!this.options.allowed()){this.stop();return;}
         const now=nowMs(),socket=this.socket;
         if(!socket){if(!this.retiring&&now>=this.retryAt)this.connect();return;}
-        if(this.hold&&now-this.frameAt>=500){this.stop();return;}
+        if(this.layer&&now-this.frameAt>=500){this.stop();return;}
         const placement=this.placement;
         // The UI visibility check runs at 10 Hz. Once placed, pace pictures
         // independently. Keep one request in flight and never queue missed frames.
-        if(!placement||this.inFlight||this.timer)return;
+        const needMapWindow=this.followMaps&&!placement;
+        // Probe for a usable source before opening the Maps control socket.
+        // Once open, wait for applied geometry and the hold acknowledgement.
+        if(!this.targets||this.inFlight||this.timer||
+            (needMapWindow?this.hold:!placement)||
+            (this.hold&&(!this.hold.status||this.hold.sentAt!==null&&!this.hold.held)))return;
         const interval=1000/this.fps;
-        if(socket.bufferSize>0||(this.hold&&!this.hold.held)){
+        if(socket.bufferSize>0){
             this.nextFrame=now+interval;
         }
         if(this.nextFrame-now>0.5){
@@ -155,20 +242,17 @@ class ClusterVideo {
             if(placement!==this.placement)return;
             const pixels=Buffer.isBuffer(atlas)?atlas:typeof atlas==='string'&&atlas.length===ATLAS_BYTES*4/3?Buffer.from(atlas,'base64'):null;
             if(!pixels||pixels.length!==ATLAS_BYTES||nowMs()-now>500){
-                if(this.hold)this.stop();
+                if(this.hold&&this.hold.sentAt!==null)this.stop();
                 else this.nextFrame=nowMs()+100;
                 return;
             }
             this.frameAt=now;
-            if(!this.hold){
-                this.hold=new MapOutputHold(this.options.controlPath,()=>{
-                    if(this.socket===socket){this.stop();this.options.failed();}
-                });
-            }
-            if(!this.hold.ready())return;
+            if(!this.hold)this.openMapControl(socket);
+            if(!placement||!this.hold.request()||!this.hold.ready())return;
             if(!this.layer){
-                socket.write(jsonMessage(Object.assign({op:'layer',ref:REF,kind:'video',hosted:placement.target==='map'?'':'map',class:'ambient',z:-1000,
-                    vw:WIDTH,vh:HEIGHT,fps:FPS,stall_ms:500,exclusive:0,contend:0,prewarm:0},placement)));
+                const hosted=this.followMaps?placement.hosted:placement.target==='map'?'':'map';
+                socket.write(jsonMessage(Object.assign({op:'layer',ref:REF,kind:'video',class:'ambient',z:-1000,
+                    vw:WIDTH,vh:HEIGHT,fps:FPS,stall_ms:500,exclusive:0,contend:0,prewarm:0},placement,{hosted})));
                 this.layer=true;
             }
             const head=Buffer.alloc(19);
@@ -179,7 +263,7 @@ class ClusterVideo {
             if(socket===this.socket)this.stop();
         }).then(()=>{
             this.inFlight=false;
-            if(this.socket&&this.placement)this.update();
+            if(this.socket)this.update();
         });
     }
     drop(socket){
@@ -188,3 +272,4 @@ class ClusterVideo {
 }
 
 module.exports=ClusterVideo;
+module.exports.mapsPlacement=mapsPlacement;

@@ -23,7 +23,7 @@ function listen(server, socketPath) {
     });
 }
 
-async function clusterServices(onFrame) {
+async function clusterServices(onFrame,initialMapStatus) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'beem-cluster-'));
     const socketPath = path.join(directory, 'render.sock');
     const controlPath = path.join(directory, 'ctl.sock');
@@ -32,6 +32,12 @@ async function clusterServices(onFrame) {
     const peers = new Set();
     let rendererPeer, controlPeer;
     let acknowledge = true;
+    let mapStatus=Object.assign({ev:'status',map_held:0},initialMapStatus);
+    function sendMapStatus(peer,held) {
+        const snapshot=Object.assign({},mapStatus,{map_held:held});
+        if(held)delete snapshot.map_window;
+        peer.write(JSON.stringify(snapshot)+'\n');
+    }
 
     function remember(peer) {
         peers.add(peer);
@@ -42,7 +48,8 @@ async function clusterServices(onFrame) {
     const control = net.createServer(peer => {
         remember(peer);
         controlPeer = peer;
-        peer.write('{"ev":"status","map_held":0}\n');
+        let held=0;
+        sendMapStatus(peer,held);
         let input = '';
         peer.setEncoding('utf8');
         peer.on('data', chunk => {
@@ -53,7 +60,10 @@ async function clusterServices(onFrame) {
                 input = input.slice(end + 1);
                 if (command.cmd !== 'hold-map') throw Error('Unexpected map control command');
                 holds.push(command.on);
-                if (command.on && acknowledge) peer.write('{"ev":"status","map_held":1}\n');
+                if (command.on && acknowledge) {
+                    held=1;
+                    sendMapStatus(peer,held);
+                }
             }
         });
     });
@@ -108,7 +118,11 @@ async function clusterServices(onFrame) {
         setAck(enabled) { acknowledge = enabled; },
         acknowledgeHold() {
             acknowledge = true;
-            controlPeer.write('{"ev":"status","map_held":1}\n');
+            sendMapStatus(controlPeer,1);
+        },
+        mapStatus(changes,held=0) {
+            mapStatus=Object.assign({},mapStatus,changes);
+            sendMapStatus(controlPeer,held);
         },
         cap(fps) { rendererPeer.write(packet({ev:'fps_cap', fps})); },
         host(changes) {
