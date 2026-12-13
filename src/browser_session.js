@@ -181,6 +181,16 @@ class BrowserSession extends EventEmitter {
         if(!this.pendingFrame||!this.frameTimer||!this.waitingForFrontend)return;
         clearTimeout(this.frameTimer);this.frameTimer=null;this.pumpFrames();
     }
+    setPhoneDisplay(enabled){
+        this.phoneDisplay=enabled;
+        const last=this.lastScreencast;
+        // A static page may produce no additional Chromium frames. Restore
+        // the latest picture on iDrive even when the website is idle.
+        if(!enabled&&!this.decoding&&!this.pendingFrame&&last&&last.epoch===this.epoch&&last.view===this.pageGeneration){
+            this.pendingFrame={params:{data:last.data},ack:()=>{},epoch:last.epoch,view:last.view};
+        }
+        this.frontendDrained();this.pumpFrames();
+    }
     releasePendingFrames(){
         clearTimeout(this.frameTimer);this.frameTimer=null;this.waitingForFrontend=false;
         for(const ack of this.heldFrameAcks.splice(0))ack();
@@ -192,7 +202,7 @@ class BrowserSession extends EventEmitter {
         // congested. Decoding it now would allocate a full RGBA surface only
         // for the sender to discard it. Retry even for a static final frame;
         // Chromium need not produce another frame after the socket drains.
-        this.waitingForFrontend=!!(this.options.frameReady&&!this.options.frameReady());
+        this.waitingForFrontend=!!(!this.phoneDisplay&&this.options.frameReady&&!this.options.frameReady());
         if(this.waitingForFrontend){
             this.frameTimer=setTimeout(()=>{this.frameTimer=null;this.pumpFrames();},this.frameInterval);
             return;
@@ -207,13 +217,18 @@ class BrowserSession extends EventEmitter {
         const epoch=p.epoch,view=p.view,started=this.lastDecodeStart;
         Promise.resolve().then(()=>{
             const previous=this.lastScreencast;
-            if(previous&&previous.epoch===epoch&&previous.view===view&&previous.data===p.params.data){
+            const same=previous&&previous.epoch===epoch&&previous.view===view&&previous.data===p.params.data;
+            if(same&&(previous.frame||this.phoneDisplay)){
                 this.performance.reused++;
                 return previous.frame;
             }
             const encoded=Buffer.from(p.params.data,'base64');this.performance.encodedBytes+=encoded.length;
             // The phone remote control uses this same encoded picture.
-            if(this.listenerCount('screencastJpeg'))this.emit('screencastJpeg',{data:encoded,type:JPEG?'image/jpeg':'image/png'});
+            if(!same&&epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed&&this.listenerCount('screencastJpeg'))this.emit('screencastJpeg',{data:encoded,type:JPEG?'image/jpeg':'image/png'});
+            if(this.phoneDisplay){
+                if(epoch===this.epoch&&view===this.pageGeneration)this.lastScreencast={epoch,view,data:p.params.data,frame:null};
+                return null;
+            }
             return Promise.resolve(JPEG?JPEG.decode(encoded):PNG.decode(encoded)).then(frame=>{
                 this.performance.frames++;this.performance.decodeMs+=monotonic()-started;
                 if(this.performance.frames===1||this.performance.frames%60===0)this.emit('performance',this.performance);
@@ -221,7 +236,7 @@ class BrowserSession extends EventEmitter {
                 return frame;
             });
         }).then(frame=>{
-            if(epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed){this.lastFrame=monotonic();this.emit('frame',frame);}
+            if(frame&&!this.phoneDisplay&&epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed){this.lastFrame=monotonic();this.emit('frame',frame);}
         }).catch(e=>{if(epoch===this.epoch)this.emit('fault',e);}).then(()=>{this.decoding=false;this.pumpFrames();});
     }
     tap(x,y,options) {

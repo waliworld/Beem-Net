@@ -53,6 +53,8 @@ Beem-Net 1.2.5 loads saved background tabs on demand, avoids repeated renderer s
 
 The QR phone remote supports English and German and uses the phone browser’s language preference.
 
+Rotate the phone for a wider live preview. **Use phone display** pauses the picture on iDrive while you control the same browser session from the phone. Select **Show on iDrive** on either screen to return to the current page. Phone display starts off and ends when the phone disconnects.
+
 Beem-Net shows the browser picture in Park by default. Version 1.2.3 keeps the center picture available
 when the car confirms Park and the live speed signal stays at zero without repeating the reading. For passengers, open **Settings → Media &
 Streaming → Passenger video**, then check the acknowledgement while stopped and in Park. Your choice is saved.

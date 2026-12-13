@@ -76,6 +76,30 @@ test('Revoking the phone session aborts a partial upload before bytes become ava
     }finally{await f.close();}
 });
 
+test('Phone display is opt-in and returns to iDrive on request, expiry or revocation',async()=>{
+    const f=await fixture(),modes=[];
+    f.remote.on('remote',value=>{if(value.event==='display')modes.push(value.phoneDisplay);});
+    const action=(enabled,headers=f.headers)=>f.request('POST','/api/action',{op:'phoneDisplay',enabled},headers);
+    try{
+        assert.equal(f.remote.status().phoneDisplay,false);
+        assert.equal((await action(true,{})).status,401);
+        f.setAllowed(false);assert.equal((await action(true)).status,409);f.setAllowed(true);
+        let result=JSON.parse((await action(true)).body).state;
+        assert.equal(result.phoneDisplay,true);assert.equal(result.displayRevision,1);
+        const displaySeen=f.remote.displaySeen;
+        f.remote.displaySeen=displaySeen-10;
+        await f.request('GET','/api/frame',undefined,f.headers);
+        assert.equal(f.remote.displaySeen,displaySeen-10,'An inactive tab does not renew takeover');
+        await f.request('GET','/api/frame',undefined,Object.assign({'X-Remote-Visible':'1'},f.headers));
+        assert(f.remote.displaySeen>=displaySeen);
+        result=JSON.parse((await action(false)).body).state;
+        assert.equal(result.phoneDisplay,false);assert.equal(result.displayRevision,2);
+        await action(true);f.remote.displaySeen-=9000;f.remote.expire();assert.equal(f.remote.status().phoneDisplay,false);
+        await action(true);await f.remote.start();assert.equal(f.remote.status().phoneDisplay,false);
+        assert.deepEqual(modes,[true,false,true,false,true,false]);
+    }finally{await f.close();}
+});
+
 test('The QR page and HTTP errors use the phone browser language with English as the fallback',async()=>{
     const f=await fixture();
     try{

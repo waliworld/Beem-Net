@@ -89,6 +89,7 @@ Object.assign(en,{
  'Funktioniert im WLAN des Fahrzeugs bzw. im Handy-Hotspot.':'Works in the car Wi-Fi or the phone hotspot.',
  'Endet nach 30 Minuten ohne Nutzung. Ein neuer Code macht den alten ungültig.':'Ends after 30 minutes without use. A new code invalidates the old one.',
  'Neuer Code':'New code','Verbindung beenden':'End connection','Handy verbunden':'Phone connected','Link vom Handy geöffnet':'Link from phone opened',
+ 'Handy steuert Beem-Net':'Phone is controlling Beem-Net','Das Bild im Fahrzeug ist pausiert.':'The iDrive picture is paused.','Bild im Fahrzeug anzeigen':'Show on iDrive',
  'Kein WLAN verbunden. Zuerst den Handy-Hotspot verbinden.':'No Wi-Fi connected. Connect the phone hotspot first.',
  'Cookies werden verschlüsselt gesichert. Passwörter: Speicher entsperren':'Cookies are stored encrypted. Passwords: unlock storage',
  'Gespeicherte Website-Daten waren beschädigt und wurden zurückgesetzt':'Saved website data was damaged and has been reset',

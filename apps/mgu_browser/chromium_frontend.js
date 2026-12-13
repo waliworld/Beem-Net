@@ -42,7 +42,7 @@ mgu.run({async start(ctx){
     let mediaCaps=null,mediaBusy=false,audioBusy=false;
     let vehicleAudioStatus={reason:'idle'},audioWanted=false,audioSync=null,audioNote='',audioRetries=0,audioRetryTimer=null,audioKnownUntil=0,audioUnknownTimer=null;
     let wifiNetworks=[],wifiScanning=false,wifiScanError='',wifiOffset=0,wifiStatusWork=null,wifiRevision=0;
-    let remoteState=null,remoteBusy=false,remoteQR='',remotePoll=0,remoteStatusWork=null,remoteRevision=0;
+    let remoteState=null,remoteBusy=false,remoteQR='',remotePoll=0,remoteStatusWork=null,remoteRevision=0,phoneDisplay=false;
     let privacyState=null,privacyBusy=false,logins=[],loginOffset=0,privacyConfirmation=null,vaultSetup='',storageIssue='';
     const videoActions=['back','toggle','forward','mute','exit'];
     const browser=new Browser({gate,frameInFlight:nativeBridge.frameInFlight});
@@ -81,7 +81,7 @@ mgu.run({async start(ctx){
     const clusterVideo=new ClusterVideo({
         followMaps:()=>clusterSource==='follow',
         standalone:()=>clusterSource==='slot',
-        allowed:()=>clusterSource!=='maps'&&!closing&&!movie&&!panel&&!nativePrompt()&&gate.check().allowed&&isParked()&&
+        allowed:()=>clusterSource!=='maps'&&!phoneDisplay&&!closing&&!movie&&!panel&&!nativePrompt()&&gate.check().allowed&&isParked()&&
             media.fullscreen&&!media.paused&&youtubeVideoURL(currentURL),
         capture:()=>browser.clusterVideoFrame(),
         failed:reason=>{
@@ -344,6 +344,7 @@ mgu.run({async start(ctx){
     };
     browser.on('ready',()=>{serviceReady=true;resized='';if(!browser.child){pendingLaunch=true;if(!frame)landing=true;}launch();});
     browser.on('frame',f=>{
+        if(phoneDisplay)return;
         frame=f;setImage(IMAGE,f.width,f.height,f.rgba);nativeBridge.markDirty(IMAGE,f.dirty,f.patch);
         // An idle GPU loop otherwise polls for a picture every 16 ms.
         const display=ctx.display;
@@ -355,8 +356,18 @@ mgu.run({async start(ctx){
         if(!v)return;
         if(v.event==='connected'){if(remoteState)remoteState.phoneConnected=true;note('Handy verbunden');if(panel==='remote'){panel=null;landing=landing&&!currentURL;}}
         else if(v.event==='opened'){note('Link vom Handy geöffnet');panel=panel==='remote'?null:panel;}
-        else if(v.event==='stopped'){remoteRevision++;remoteState=null;remoteQR='';}
+        else if(v.event==='display')setPhoneDisplay(v.phoneDisplay===true);
+        else if(v.event==='stopped'){remoteRevision++;remoteState=null;remoteQR='';setPhoneDisplay(false);}
     });
+    function setPhoneDisplay(active){
+        if(phoneDisplay===active)return;
+        phoneDisplay=active;frame=page=finger=null;lastWebDraw=null;
+        browser.cancelController();clusterVideo.stop();
+        if(active){panel=keyboard=null;draft='';findBar=false;reading=false;}
+        webMode=active||landing?false:'scroll';
+        if(ctx.display)ctx.display.focusKey=active?'tgt:remote-display-return':null;
+        if(renderLoop&&renderLoop.kick)renderLoop.kick();
+    }
     browser.on('tabs',value=>{tabs=value;activeTab=(tabs.find(t=>t.active)||{}).id||'';});
     browser.on('tabSelected',t=>{
         clusterVideo.stop();resetVideoPressure();resetResize();
@@ -367,6 +378,7 @@ mgu.run({async start(ctx){
         if(ctx.display)ctx.display.focusKey=landing?'tgt:urlbar':null;
     });
     browser.on('blocked',reason=>{
+        setPhoneDisplay(false);
         clusterVideo.stop();resetVideoPressure();resetResize();
         frame=null;media={fullscreen:false,playing:false,audible:false};editable=false;password=false;inputType='';keyboard=null;draft='';findBar=false;webMode=false;loading=false;resized='';
         if(reason==='Native movie')return;
@@ -411,7 +423,7 @@ mgu.run({async start(ctx){
     browser.on('input',info=>{
         editable=!!info.editable;password=!!info.password;inputType=info.type||'';multiline=!!info.multiline;
         if(info.adjusting)note('Drehen: Wert ändern. Drücken: fertig. Links: Browserleiste.');
-        if(editable&&!info.controllerFocus&&webMode&&!keyboard&&!panel&&!landing)openText();
+        if(!phoneDisplay&&editable&&!info.controllerFocus&&webMode&&!keyboard&&!panel&&!landing)openText();
     });
     let diagnostic='';browser.on('diagnostic',s=>{if(s!==diagnostic){diagnostic=s;log.warn(s.slice(0,400));}});
     for(const id of ['BTN_OPEN','BTN_BACK','BTN_STOP'])ctx.hideButton(id);
@@ -477,7 +489,7 @@ mgu.run({async start(ctx){
         focus:d=>safe(()=>browser.focusPage(d)),press:()=>safe(()=>browser.pressPage()),keyboard:openText
     });
     function actions(){
-        if(movie||!pictureAllowed()||nativePrompt()||keyboard||panel||findBar&&!webMode)return uiActions;
+        if(phoneDisplay||movie||!pictureAllowed()||nativePrompt()||keyboard||panel||findBar&&!webMode)return uiActions;
         if(media.fullscreen)return media.playerMode?(media.hasSiteControls?siteMediaActions:mediaActions):fullscreenWebActions;
         if(!webMode||landing||!browser.child)return uiActions;
         return webActions;
@@ -505,7 +517,7 @@ mgu.run({async start(ctx){
         };
     }
     ctx.onTap((x,y)=>{if(pictureAllowed()&&!nativePrompt()&&!keyboard&&!panel&&!landing&&page&&frame&&x>=page.x&&x<page.x+page.w&&y>=page.y&&y<page.y+page.h){enterPage();const point=pagePoint(x,y);safe(()=>browser.tap(point.x,point.y));}});
-    ctx.onScroll(d=>{activity();if(nativePrompt()||keyboard||movie||media.fullscreen)return true;if(panel==='library'||(!panel&&landing)){listOffset=Math.max(0,listOffset+(d>0?1:-1));return true;}if(pictureAllowed()&&browser.child&&!panel&&!landing){safe(()=>browser.scroll(d));return true;}return false;});
+    ctx.onScroll(d=>{activity();if(phoneDisplay||nativePrompt()||keyboard||movie||media.fullscreen)return true;if(panel==='library'||(!panel&&landing)){listOffset=Math.max(0,listOffset+(d>0?1:-1));return true;}if(pictureAllowed()&&browser.child&&!panel&&!landing){safe(()=>browser.scroll(d));return true;}return false;});
     function refreshWifi(){
         if(wifiStatusWork)return wifiStatusWork;
         wifiPoll=Date.now();
@@ -1058,6 +1070,16 @@ mgu.run({async start(ctx){
     }
     renderLoop=ctx.loop('MAIN',12,()=>{
         W=(ctx.display&&ctx.display.browserWidth)||1600;
+        if(phoneDisplay){
+            const c=ctx.canvas(W,H).clear(C.bg),middle=(H+c.extra)/2;
+            tipLabels={};
+            if(ctx.display)ctx.display.focusKey='tgt:remote-display-return';
+            icon(c,'phone',W/2,middle-92,C.accent);
+            c.text('Handy steuert Beem-Net',W/2,middle-38,36,C.text,{align:'center',font:'bold'});
+            c.text('Das Bild im Fahrzeug ist pausiert.',W/2,middle+4,22,C.muted,{align:'center'});
+            button(c,W/2-168,middle+36,336,58,'Bild im Fahrzeug anzeigen',()=>browser.request('remoteDisplayReturn'),'remote-display-return',{primary:true});
+            c.scroll=false;return ui.image('MAIN_GFX',c);
+        }
         const showPicture=pictureAllowed(),display=ctx.display,now=Date.now();
         const width=store.data.sharp?1280:960,capture=captureWidth(showPicture,display,now);
         const hidden=showPicture&&!nativePrompt()&&!findBar&&!panel&&!keyboard&&(media.fullscreen||(!landing&&webMode&&frame&&(reading||(store.data.autoHide&&now-lastAction>6500))));

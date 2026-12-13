@@ -45,6 +45,7 @@ const errors={
     'Text fehlt oder ist zu lang (maximal 64 KiB)':'Text is empty or exceeds 64 KiB',
     'Browser nicht im Vordergrund':'Open Beem-Net on iDrive first',
     'Browser nicht gestartet':'Beem-Net has not started',
+    'Öffne zuerst eine Seite in Beem-Net':'Open a page in Beem-Net first',
     'Browser nicht freigegeben':'Beem-Net is unavailable',
     'Tab nicht vorhanden':'Tab not found',
     'HTTP- oder HTTPS-Adresse erforderlich':'Enter an HTTP or HTTPS address',

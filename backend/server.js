@@ -32,7 +32,10 @@ const movie=new NativeMovie({uid:APP_UID,decoders:'/var/opt/mgu-browser/native-c
     allowed:()=>gate.check().allowed,openDownload:id=>browser.openDownload(id),audio:vehicleAudio?new AudioBridge(vehicleAudio):null,
     takeOver:async()=>{remote.stop('movie');browser.stop('Native movie');await browser.closing;if(browser.shutdownFault)throw browser.shutdownFault;phase='movie';status();},
     ended:value=>{if(phase==='movie'){phase='idle';status();}if(owner)owner.json({event:'movieEnded',value});}});
-remote.on('remote',value=>{if(owner)owner.json({event:'remote',value});});
+remote.on('remote',value=>{
+    if(owner)owner.json({event:'remote',value});
+    if(value.event==='display'){frameSender.reset();browser.setPhoneDisplay(value.phoneDisplay);}
+});
 browser.on('frame',frame=>frameSender.send(frame));
 ['started','blocked','fault','version','navigation','location','navigationState','loading','input','tabs','tabSelected','media','dialog','files','fileChooser','permission','privacy','find','findOpen','auth','viewport'].forEach(event=>browser.on(event,value=>{if(['navigation','tabSelected','blocked'].includes(event))frameSender.reset();if(owner)owner.json({event,value:event==='fault'?String(value&&value.message||value):value});}));
 browser.on('performance',value=>fs.writeFileSync('/var/opt/mgu-browser/data/render-performance.json',JSON.stringify(value)));
@@ -135,6 +138,7 @@ const server=net.createServer(socket=>{
                 case 'wifiScan':result=await wifi({op:'scan'});break;
                 case 'remoteStart':if(movie.active)throw new Error('Close the native movie first');result=await remote.start();break;
                 case 'remoteStop':result=remote.stop('user');break;
+                case 'remoteDisplayReturn':remote.setPhoneDisplay(false);result=remote.status();break;
                 case 'remoteStatus':result=remote.status();break;
                 case 'contentBlocking':result=await browser.setContentBlocking(message.enabled===true);break;
                 case 'stop':movie.stop();browser.stop('Browser geschlossen');break;

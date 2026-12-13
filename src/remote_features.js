@@ -14,7 +14,7 @@ const section=`
 `;
 const script=`<script>
 (function(){
-var token=location.pathname.split('/')[2]||'',current={},permissions=null,chooserId='',selected={},staged={},uploading=false,authId='',authSending=false,revealed='';
+var token=location.pathname.split('/')[2]||'',current={},permissions=null,chooserId='',selected={},staged={},uploading=false,authId='',authSending=false,revealed='',rendered='';
 var $=function(id){return document.getElementById(id)},names={geolocation:${literal("Location","Standort")},notifications:${literal("Notifications","Benachrichtigungen")},camera:${literal("Camera","Kamera")},microphone:${literal("Microphone","Mikrofon")},'clipboard-read':${literal("Read clipboard","Zwischenablage lesen")},'clipboard-write':${literal("Write clipboard","Zwischenablage schreiben")}};
 var downloadStates={downloading:${literal('Downloading','Wird geladen')},completed:${literal('Completed','Abgeschlossen')},cancelled:${literal('Cancelled','Abgebrochen')},failed:${literal('Failed','Fehlgeschlagen')}};
 var permissionStates={granted:${literal('Allowed','Erlaubt')},denied:${literal('Blocked','Blockiert')},prompt:${literal('Ask','Fragen')},unsupported:${literal('Unavailable','Nicht verfügbar')}};
@@ -27,6 +27,8 @@ function button(label,handler){var element=document.createElement('button');elem
 function text(value,parent){var element=document.createElement('p');element.className='small';element.textContent=value;parent.appendChild(element);return element}
 function render(state){
   current=state||{};
+  var key=JSON.stringify([current.url,current.auth,current.dialog,current.permission,current.files,current.find,authSending,uploading]);
+  if(key===rendered)return;rendered=key;
   var auth=current.auth;$('web-auth').hidden=!auth;
   if(auth){if(authId!==auth.id){authId=auth.id;$('web-auth-user').value='';$('web-auth-password').value=''}$('web-auth-title').textContent=auth.isProxy?${literal("Proxy sign-in","Proxy-Anmeldung")}:${literal("Website sign-in","Anmeldung der Webseite")};$('web-auth-origin').textContent=auth.origin||'';$('web-auth-realm').textContent=auth.realm||'';$('web-auth-user').disabled=$('web-auth-password').disabled=$('web-auth-submit').disabled=authSending||!!auth.busy;$('web-auth-submit').onclick=function(){if(authSending)return;authSending=true;var password=$('web-auth-password').value;$('web-auth-password').value='';action({op:'authReply',authId:auth.id,username:$('web-auth-user').value,password:password,cancel:false}).catch(function(){}).then(function(){authSending=false;refresh().catch(function(){})});render(current)};$('web-auth-cancel').onclick=function(){run({op:'authReply',authId:auth.id,cancel:true})}}else{authId='';$('web-auth-user').value='';$('web-auth-password').value=''}
   var dialog=current.dialog;$('web-dialog').hidden=!dialog;
@@ -47,8 +49,8 @@ function render(state){
   (files.downloads||[]).forEach(function(file){var row=document.createElement('div');row.className='row';text(file.name+' · '+Math.ceil((file.received||file.size||0)/1024)+' KiB · '+(downloadStates[file.state]||file.state),row);if(file.state==='completed'){var link=document.createElement('a');link.textContent=${literal("Download","Herunterladen")};link.href='/api/download?id='+encodeURIComponent(file.id)+'&t='+encodeURIComponent(token);link.style.color='var(--accent)';link.setAttribute('download',file.name);row.appendChild(link)}row.appendChild(button(file.state==='downloading'?${literal("Cancel","Abbrechen")}:${literal("Delete","Loeschen")},function(){run({op:file.state==='downloading'?'cancelDownload':'deleteDownload',downloadId:file.id})}));downloads.appendChild(row)});
   if(files.error)note(files.error);
   var found=current.find;$('web-find-status').textContent=found&&found.active?(found.found?${literal("Match found.","Treffer gefunden.")}:${literal("No match.","Kein Treffer.")}):${literal("Find is closed.","Suche ist geschlossen.")};
-  var pending=dialog?{key:'dialog:'+dialog.id,node:$('web-dialog')}:auth?{key:'auth:'+auth.id,node:$('web-auth')}:permission?{key:'permission:'+permission.id,node:$('web-permission')}:chooser?{key:'chooser:'+chooser.id,node:$('web-chooser')}:null,key=pending?pending.key:'';
-  if(key!==revealed){var previous=revealed;revealed=key;var target=pending?pending.node:previous?$('screen'):null;if(target&&!target.hidden)target.scrollIntoView({behavior:'auto',block:'start'})}
+  var pending=dialog?{key:'dialog:'+dialog.id,node:$('web-dialog')}:auth?{key:'auth:'+auth.id,node:$('web-auth')}:permission?{key:'permission:'+permission.id,node:$('web-permission')}:chooser?{key:'chooser:'+chooser.id,node:$('web-chooser')}:null,promptKey=pending?pending.key:'';
+  if(promptKey!==revealed){var previous=revealed;revealed=promptKey;var target=pending?pending.node:previous?$('screen'):null;if(target&&!target.hidden)target.scrollIntoView({behavior:'auto',block:'start'})}
   if(permissions){try{if(new URL(current.url).origin!==permissions.origin){permissions=null;renderPermissions()}}catch(ignore){permissions=null;renderPermissions()}}
 }
 function find(backwards){run({op:'findText',query:$('web-find-text').value,options:{backwards:backwards,caseSensitive:$('web-find-case').checked}})}

@@ -105,6 +105,8 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - Rotate your phone to see a wider live preview. The phone remote updates more quickly, combines rapid scroll requests, and puts typing and playback controls next to the preview.
+          - Use phone display pauses the picture on iDrive while you use the same browser tab from your paired phone. Show on iDrive returns the picture without reloading the page. The option starts off, and the picture returns if the phone disconnects.
           - Fast mode adjusts capture quality without changing the website's zoom or viewport when a video preview appears. Same-page navigation keeps the active view and rotary selection.
           - Press the iDrive knob to select visible options in website dialogs and turn it to move the highlight. A repeated, dismissed prompt stays closed, and unsolicited pop-ups reported by Chromium cannot take over the active tab.
           - Beem-Net fills the whole iDrive 7 center display, including the old status strip, on the start screen, websites and settings. On iDrive 8 it fills the app area between BMW's status and climate bars.

@@ -68,3 +68,19 @@ test('A socket drain wakes the pending frame before the backpressure timeout',as
         await until(()=>frames.length===1);
     }finally{b.destroy();}
 });
+
+test('Phone takeover sends encoded frames during iDrive backpressure and restores a static picture',async()=>{
+    const {b,ack,frames,release,valid}=make(),phone=[];
+    b.on('screencastJpeg',picture=>phone.push(picture));
+    try{
+        send(b,1,valid);
+        b.setPhoneDisplay(true);
+        await until(()=>phone.length===1&&!b.decoding);
+        assert.equal(frames.length,0);assert.equal(b.performance.frames,0);
+        assert.deepEqual(ack,[1]);
+        b.setPhoneDisplay(false);release();b.frontendDrained();
+        await until(()=>frames.length===1);
+        assert(frames[0].rgba[0]>200);assert.deepEqual(ack,[1]);
+        assert.equal(phone.length,1,'Handoff reuses the latest encoded picture');
+    }finally{b.destroy();}
+});

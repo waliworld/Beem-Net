@@ -38,6 +38,7 @@ class FakeBrowser extends EventEmitter{
         if(op==='remoteStatus')return this.remote||{active:false};
         if(op==='remoteStart'){this.remote={active:true,url:'http://172.20.10.3:39123/r/AbCdEfGhIjKlMnOpQrStUv',phoneConnected:false};return this.remote;}
         if(op==='remoteStop'){this.remote={active:false};return this.remote;}
+        if(op==='remoteDisplayReturn'){this.emit('remote',{event:'display',phoneDisplay:false});return this.remote;}
         if(op==='contentBlocking'){this.calls.push('block-'+args.enabled);return {enabled:args.enabled};}
         if(op==='audioTest'){this.calls.push('audio-test');return {generated:true,audibleVerified:false,durationMs:1000};}
         if(op==='audioStatus')return {route:this.vehicleRoute?'mgu-smartx':this.audioRoute?'local':'none',bridgeReady:!!this.vehicleRoute&&this.helperReady!==false,routeAvailable:false};
@@ -151,6 +152,12 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     assert(frame.targets.some(t=>t.key==='remote-new')&&frame.targets.some(t=>t.key==='remote-stop'),'QR renewal and remote stop remain available');
     snapshot('remote');
     browser.emit('remote',{event:'connected'});tick();assert(!frame.targets.some(t=>t.key==='remote-stop'),'panel closes when the phone connects');
+    const remotePage={width:32,height:16,rgba:Buffer.alloc(32*16*4,128)};
+    browser.emit('frame',remotePage);tick();assert(frame.images.has(700));
+    browser.emit('remote',{event:'display',phoneDisplay:true});tick();
+    assert.deepEqual(frame.targets.map(t=>t.key),['remote-display-return'],'iDrive keeps an escape control while the phone owns the display');
+    browser.emit('frame',remotePage);tick();assert(!frame.images.has(700),'An in-flight picture cannot show during takeover');
+    await press('remote-display-return');browser.emit('frame',remotePage);tick();assert(frame.images.has(700),'Returning to iDrive restores the browser picture');
     await press('settings');await press('remote-settings');await new Promise(r=>setImmediate(r));tick();await press('remote-stop');assert.equal(browser.remote.active,false);
     await press('block-ads');assert.equal(browser.calls[browser.calls.length-1],'block-true');await press('block-ads');assert.equal(browser.calls[browser.calls.length-1],'block-false');await press('settings-done');
     await press('settings');await press('streaming-settings');

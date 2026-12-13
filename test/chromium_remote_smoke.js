@@ -2,11 +2,14 @@
 // Real Chromium + phone remote control over HTTP, native background scheduling and
 // the content blocker. Run unprivileged: MGU_CHROMIUM=/path/to/chromium node test/chromium_remote_smoke.js
 const assert=require('assert'),fs=require('fs'),os=require('os'),path=require('path'),http=require('http');
-const Browser=require('../src/browser_session'),{RemoteControl}=require('../src/remote_control');
+const backend=process.env.MGU_BROWSER_BACKEND||path.resolve(__dirname,'../src');
+const Browser=require(backend+'/browser_session'),{RemoteControl}=require(backend+'/remote_control');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'mgu-remote-smoke-'));
 const browser=new Browser({gate:{check:()=>({allowed:true})},profileRoot:path.join(root,'profiles'),binary:process.env.MGU_CHROMIUM||'/usr/bin/chromium',viewport:{width:1280,height:384}});
 const port=39000+Math.floor(Math.random()*900);
 const remote=new RemoteControl({browser,port,interfaces:()=>({lo0:[{family:'IPv4',address:'127.0.0.1',internal:false}]}),host:'127.0.0.1'});
+remote.on('remote',value=>{if(value.event==='display')browser.setPhoneDisplay(value.phoneDisplay);});
+let iDriveFrames=0;browser.on('frame',()=>iDriveFrames++);
 let fixtureServer;const fixtureSockets=new Set();
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 function request(method,url,body,headers){
@@ -30,14 +33,24 @@ function request(method,url,body,headers){
     assert.equal((await request('GET',base+'/r/wrong-token-wrong-token')).status,404,'wrong link is refused');
     assert.equal((await request('GET',base+'/api/state')).status,401,'API needs the token');
     const H={'X-Remote-Token':token};
+    const display=enabled=>request('POST',base+'/api/action',{op:'phoneDisplay',enabled},H);
     const frame=await request('GET',base+'/api/frame',null,H);assert.equal(frame.status,200,'live picture');assert(/image\/(jpeg|png)/.test(frame.headers['content-type']));
     assert.equal((await request('GET',base+'/api/frame',null,Object.assign({'If-None-Match':frame.headers.etag},H))).status,304,'unchanged picture is not resent');
+    assert.equal(JSON.parse((await display(true)).body).state.phoneDisplay,true);
+    const baseline=iDriveFrames,tab=browser.activeTab;
     // Tap into the input field via normalized coordinates, then type like a phone.
     assert.equal((await request('POST',base+'/api/action',{op:'tap',x:300/1280,y:130/384},H)).status,200);await wait(300);
     const typed=await request('POST',base+'/api/action',{op:'text',text:'Grüße aus dem Auto'},H);assert.equal(typed.status,200,typed.body.toString());
     const value=(await browser.send('Runtime.evaluate',{expression:'document.getElementById("f").value',returnByValue:true})).result.value;
     assert.equal(value,'Grüße aus dem Auto','text from the phone reaches the focused field');
     const state=JSON.parse((await request('GET',base+'/api/state',null,H)).body);assert.equal(state.editable,true,'phone sees the focused field');
+    assert.equal(iDriveFrames,baseline,'The head unit receives no frames during takeover');
+    const phonePicture=await request('GET',base+'/api/frame',null,Object.assign({'X-Remote-Visible':'1'},H));
+    assert.equal(phonePicture.status,200);assert.notEqual(phonePicture.headers.etag,frame.headers.etag,'Typing refreshed the phone picture');
+    assert.equal(JSON.parse((await display(false)).body).state.phoneDisplay,false);
+    for(let i=0;i<30&&iDriveFrames===baseline;i++)await wait(40);
+    assert(iDriveFrames>baseline,'Returning the display restores a frame on iDrive');
+    assert.equal(browser.activeTab,tab,'The same browser tab stays open');
     assert.equal((await request('POST',base+'/api/action',{op:'open',url:'javascript:alert(1)'},H)).status,409,'Active non-web schemes are refused');
     // Native background policy: hidden page timers can keep login/polling alive.
     const first=browser.activeTab,firstSession=browser.session;

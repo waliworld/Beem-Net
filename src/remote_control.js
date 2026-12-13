@@ -53,10 +53,12 @@ function same(a,b){const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''
 class RemoteControl extends EventEmitter{
     constructor(options){
         super();this.options=options||{};this.browser=this.options.browser;this.port=this.options.port||PORT;
-        this.token=null;this.server=null;this.lastUse=0;this.clientSeen=0;this.frame=null;this.frameSeq=0;this.transfers=new Set();this.permissionRequests=new Map();
+        this.token=null;this.server=null;this.lastUse=0;this.clientSeen=0;this.phoneDisplay=false;this.displaySeen=0;this.displayRevision=0;this.frame=null;this.frameSeq=0;this.transfers=new Set();this.permissionRequests=new Map();
         this.view={url:'',title:'',tabs:[],editable:false,password:false,loading:false,canBack:false,canForward:false};
         const b=this.browser;
         b.on('tabs',tabs=>{this.view.tabs=(tabs||[]).map(t=>({id:t.id,title:Metadata.title(t.title),url:t.url,active:!!t.active}));});
+        b.on('tabSelected',()=>{this.frame=null;});
+        b.on('navigation',()=>{this.frame=null;});
         b.on('navigationState',s=>{if(s){this.view.url=s.url||'';this.view.title=s.title||'';this.view.canBack=!!s.canBack;this.view.canForward=!!s.canForward;}});
         b.on('input',s=>{this.view.editable=!!(s&&s.editable);this.view.password=!!(s&&s.password);this.view.type=s&&s.type||'';this.view.multiline=!!(s&&s.multiline);});
         b.on('dialog',s=>{this.view.dialog=s||null;});
@@ -66,21 +68,37 @@ class RemoteControl extends EventEmitter{
         b.on('fileChooser',s=>{if(this.view.files)this.view.files.chooser=s||null;});
         b.on('permission',s=>{if(s&&s.state==='requested')this.permissionRequests.set(s.id,s);else if(s)this.permissionRequests.delete(s.id);else this.permissionRequests.clear();this.view.permission=this.permissionRequests.values().next().value||null;});
         b.on('loading',v=>{this.view.loading=!!v;});
-        b.on('blocked',()=>{this.frame=null;this.view.tabs=[];this.view.dialog=null;this.view.auth=null;this.permissionRequests.clear();this.view.permission=null;if(this.view.files)this.view.files.chooser=null;});
+        b.on('blocked',()=>{this.setPhoneDisplay(false);this.frame=null;this.view.tabs=[];this.view.dialog=null;this.view.auth=null;this.permissionRequests.clear();this.view.permission=null;if(this.view.files)this.view.files.chooser=null;});
         b.on('screencastJpeg',jpeg=>{this.frame=jpeg;this.frameSeq=(this.frameSeq+1)>>>0;});
-        this.timer=setInterval(()=>{if(this.token&&Date.now()-this.lastUse>IDLE_MS)this.stop('idle');},30000);
+        this.timer=setInterval(()=>this.expire(),1000);
         if(this.timer.unref)this.timer.unref();
     }
     status(){
         const address=localAddress(this.options.interfaces&&this.options.interfaces());
         return {active:!!this.token,url:this.token&&address?'http://'+address+':'+this.port+'/r/'+this.token:'',address:address||'',
-            phoneConnected:!!this.token&&Date.now()-this.clientSeen<CLIENT_MS,expiresInMinutes:this.token?Math.max(0,Math.round((IDLE_MS-(Date.now()-this.lastUse))/60000)):0};
+            phoneConnected:!!this.token&&Date.now()-this.clientSeen<CLIENT_MS,phoneDisplay:this.phoneDisplay,expiresInMinutes:this.token?Math.max(0,Math.round((IDLE_MS-(Date.now()-this.lastUse))/60000)):0};
+    }
+    setPhoneDisplay(enabled){
+        if(enabled){
+            this.browser.requireAllowed();
+            if(!this.token||!this.browser.child)throw Error('Öffne zuerst eine Seite in Beem-Net');
+            this.displaySeen=Date.now();
+        }
+        if(this.phoneDisplay===enabled)return;
+        this.phoneDisplay=enabled;this.displayRevision++;
+        this.emit('remote',{event:'display',phoneDisplay:enabled});
+    }
+    expire(){
+        const now=Date.now();
+        if(this.token&&now-this.lastUse>IDLE_MS)this.stop('idle');
+        if(this.phoneDisplay&&(now-this.displaySeen>=CLIENT_MS||!this.browser.gate.check().allowed))this.setPhoneDisplay(false);
     }
     // A new code always replaces the previous one; an old link stops working.
     async start(){
         const address=localAddress(this.options.interfaces&&this.options.interfaces());
         if(!address)throw new Error('Kein WLAN verbunden. Zuerst den Handy-Hotspot verbinden.');
         await this.listen();
+        this.setPhoneDisplay(false);
         this.revokeTransfers();
         this.token=crypto.randomBytes(16).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
         this.lastUse=Date.now();this.clientSeen=0;
@@ -88,6 +106,7 @@ class RemoteControl extends EventEmitter{
     }
     stop(reason){
         const was=!!this.token;this.token=null;this.clientSeen=0;
+        this.setPhoneDisplay(false);
         this.revokeTransfers();
         if(this.server){const s=this.server;this.server=null;s.close();}
         if(was)this.emit('remote',{event:'stopped',reason:reason||'stopped'});
@@ -148,6 +167,8 @@ class RemoteControl extends EventEmitter{
         }
         if(req.method==='GET'&&url.pathname==='/api/state')return this.send(res,200,this.state(language));
         if(req.method==='GET'&&url.pathname==='/api/frame'){
+            if(!this.browser.gate.check().allowed)return this.send(res,204,'');
+            if(this.phoneDisplay&&req.headers['x-remote-visible']==='1')this.displaySeen=Date.now();
             if(!this.frame)return this.send(res,204,'');
             const etag='"'+this.frameSeq+'"';
             if(req.headers['if-none-match']===etag){res.writeHead(304,{ETag:etag,'Cache-Control':'no-store'});return res.end();}
@@ -185,13 +206,17 @@ class RemoteControl extends EventEmitter{
         const files=this.view.files;
         const view=Object.assign({},this.view);
         if(files&&files.error)view.files=Object.assign({},files,{error:phoneMessage(files.error,language)});
-        return Object.assign(view,{running:!!b.child,foreground:allowed,frame:this.frame?this.frameSeq:0,
+        return Object.assign(view,{running:!!b.child,foreground:allowed,phoneDisplay:this.phoneDisplay,displayRevision:this.displayRevision,frame:this.frame?this.frameSeq:0,
             viewport:b.viewport?{width:b.viewport.width,height:b.viewport.height}:null});
     }
     async action(m){
         if(!m||typeof m!=='object'||typeof m.op!=='string')throw new Error('Ungültige Aktion');
         const b=this.browser;
         switch(m.op){
+            case 'phoneDisplay':
+                if(typeof m.enabled!=='boolean')throw Error('Ungültige Aktion');
+                this.setPhoneDisplay(m.enabled);return {};
+            case 'mediaToggle':await b.mediaAction('toggle');return {};
             case 'open':{
                 const target=inputURL(String(m.url||'').slice(0,4096));
                 if(!target||!URLPolicy.allowed(target))throw new Error('Nur HTTP- und HTTPS-Adressen koennen geoeffnet werden');

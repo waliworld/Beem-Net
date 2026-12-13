@@ -4,14 +4,20 @@
 const fs=require('fs'),os=require('os'),path=require('path'),http=require('http'),zlib=require('zlib'),assert=require('assert');
 const backend=process.env.MGU_BROWSER_BACKEND||path.resolve(__dirname,'../src'),Browser=require(backend+'/browser_session'),Page=require(backend+'/remote_page'),PNG=require(backend+'/png_frame');
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'mgu-phone-input-')),engine=new Browser({binary:process.env.MGU_BROWSER_BINARY||'/usr/bin/chromium',profileRoot:root,gate:{check:()=>({allowed:true})},viewport:{width:640,height:700}}),actions=[],sockets=new Set(),errors=[];let b=engine,phoneTarget=null,fail=false,frameRequests=0,conditionalFrames=0;
-const state={running:true,foreground:true,editable:true,password:false,type:'text',multiline:false,url:'https://example.test/',title:'Authored phone input fixture',viewport:{width:960,height:288},tabs:[{id:'first',active:true,title:'Example'}],files:{downloads:[]}};
+const state={running:true,foreground:true,phoneDisplay:false,displayRevision:0,editable:true,password:false,type:'text',multiline:false,url:'https://example.test/',title:'Authored phone input fixture',viewport:{width:960,height:288},tabs:[{id:'first',active:true,title:'Example'}],files:{downloads:[]}};
+let scrollInFlight=0,maxScrollInFlight=0;
 function remove(dir){for(const n of fs.readdirSync(dir)){const f=path.join(dir,n),s=fs.lstatSync(f);if(s.isDirectory()&&!s.isSymbolicLink())remove(f);else fs.unlinkSync(f);}fs.rmdirSync(dir);}
 function image(){const chunk=(name,data)=>{const type=Buffer.from(name),head=Buffer.alloc(4),tail=Buffer.alloc(4);head.writeUInt32BE(data.length);tail.writeUInt32BE(PNG.crc(Buffer.concat([type,data])));return Buffer.concat([head,type,data,tail]);};const h=Buffer.alloc(13);h.writeUInt32BE(960);h.writeUInt32BE(288,4);h[8]=8;h[9]=2;const rows=Buffer.alloc((960*3+1)*288,42);for(let y=0;y<288;y++)rows[y*(960*3+1)]=0;return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',zlib.deflateSync(rows)),chunk('IEND',Buffer.alloc(0))]);}
 const png=image(),server=http.createServer((req,res)=>{
  if(req.url==='/r/audit-token'){res.writeHead(200,{'Content-Type':'text/html'});res.end(Page.html());return;}
  if(req.url==='/api/state'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(state));return;}
  if(req.url==='/api/frame'){frameRequests++;if(req.headers['if-none-match']==='"fixture1"'){conditionalFrames++;res.writeHead(304,{ETag:'"fixture1"'});res.end();}else{res.writeHead(200,{'Content-Type':'image/png',ETag:'"fixture1"'});res.end(png);}return;}
- if(req.url==='/api/action'){let body='';req.on('data',x=>body+=x);req.on('end',()=>{const m=JSON.parse(body);assert.equal(req.headers['x-remote-token'],'audit-token');actions.push(m);res.writeHead(fail?409:200,{'Content-Type':'application/json'});res.end(JSON.stringify(fail?{error:'Authored rejection'}:{ok:true,state}));fail=false;});return;}res.writeHead(404);res.end();
+ if(req.url==='/api/action'){let body='';req.on('data',x=>body+=x);req.on('end',()=>{
+    const m=JSON.parse(body);assert.equal(req.headers['x-remote-token'],'audit-token');actions.push(m);
+    if(m.op==='phoneDisplay'){state.phoneDisplay=m.enabled;state.displayRevision++;}
+    const reply=()=>{res.writeHead(fail?409:200,{'Content-Type':'application/json'});res.end(JSON.stringify(fail?{error:'Authored rejection'}:{ok:true,state}));fail=false;};
+    if(m.op==='scroll'){scrollInFlight++;maxScrollInFlight=Math.max(maxScrollInFlight,scrollInFlight);setTimeout(()=>{scrollInFlight--;reply();},90);}else reply();
+ });return;}res.writeHead(404);res.end();
 });server.on('connection',s=>{sockets.add(s);s.on('close',()=>sockets.delete(s));});
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
 const value=async expression=>{const r=await b.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture:true});if(r.exceptionDetails)throw Error('Authored phone UI evaluation failed');return r.result.value;};
@@ -29,6 +35,19 @@ async function click(selector){const r=await rect(selector);await b.tap(r.x+r.w/
  engine.pipe.on('event',event=>{if(event.sessionId!==b.session)return;if(event.method==='Runtime.exceptionThrown')errors.push('uncaught-script-error');if(event.method==='Runtime.executionContextsCleared')b.inputFrameGeneration++;if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId){b.pageGeneration++;b.mainFrame=event.params.frame.id;}});
  await b.send('Page.enable');await b.send('Runtime.enable');await b.send('Emulation.setFocusEmulationEnabled',{enabled:true});await b.send('Emulation.setDeviceMetricsOverride',{width:414,height:700,deviceScaleFactor:1,mobile:true});await b.send('Page.navigate',{url:'http://127.0.0.1:'+server.address().port+'/r/audit-token'});await until(()=>value('document.readyState==="complete"'),'Phone document did not finish its initial navigation');await b.send('Page.bringToFront');
  await until(()=>value('document.querySelector("#status")&&document.querySelector("#status").textContent==="Connected"&&document.querySelector("#shot").naturalWidth===960'),'Phone UI did not render its active preview');assert.equal(await value('document.title'),'Beem-Net phone remote');
+ await b.send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true,screenOrientation:{type:'landscapePrimary',angle:90}});
+ b.viewport={width:844,height:390};
+ const landscape=await value('(()=>{const r=document.querySelector("#screen").getBoundingClientRect();return {w:r.width,h:r.height,y:r.y};})()');
+ assert(landscape.w>=800&&landscape.y<100&&landscape.y+landscape.h<=390,'Landscape makes the preview the main, fully visible part of the layout');
+ assert(await value('document.documentElement.scrollWidth<=innerWidth'),'Landscape fits without sideways scrolling');
+ await click('#phone-display');await until(()=>value('document.querySelector("#phone-display").textContent==="Show on iDrive"'),'Phone takeover control did not switch');
+ assert(state.phoneDisplay&&await value('document.querySelector("#shot").naturalWidth===960'),'The live picture stays on the phone during takeover');
+ await value('(()=>{const s=document.querySelector("#screen"),r=s.getBoundingClientRect();const burst=()=>{for(let i=0;i<15;i++)s.dispatchEvent(new WheelEvent("wheel",{clientX:r.x+r.width/2,clientY:r.y+r.height/2,deltaY:20,cancelable:true}));};burst();setTimeout(burst,25);return true;})()');
+ await until(()=>actions.filter(a=>a.op==='scroll').length>=2&&scrollInFlight===0,'Both preview wheel bursts reached iDrive');
+ assert.equal(maxScrollInFlight,1);assert.equal(actions.filter(a=>a.op==='scroll').length,2,'Fast wheel input waits behind the current request and coalesces');
+ await click('#phone-display');await until(()=>value('document.querySelector("#phone-display").textContent==="Use phone display"'),'Returning the display did not restore the toggle');assert.equal(state.phoneDisplay,false);
+ await b.send('Emulation.setDeviceMetricsOverride',{width:414,height:700,deviceScaleFactor:1,mobile:true,screenOrientation:{type:'portraitPrimary',angle:0}});
+ b.viewport={width:414,height:700};
  assert.deepEqual(await value('({lang:document.documentElement.lang,gesture:document.querySelector("#pointermode option").textContent,send:document.querySelector("#sendtext").textContent,find:document.querySelector("#web-find-status").textContent})'),{lang:'en',gesture:'Tap and scroll',send:'Send',find:'Find is closed.'});
  await value('document.querySelector(".tab").focus();true');
  state.loading=true;
