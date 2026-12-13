@@ -3,6 +3,22 @@ const test=require('node:test'),assert=require('node:assert/strict'),PassThrough
 function filtered(raw,step,max){const f=new Filter(max||4096),bytes=Buffer.from(raw);for(let at=0;at<bytes.length;at+=step)f.write(bytes.slice(at,at+step));return{filter:f,value:Filter.strip(JSON.parse(f.finish().toString('utf8')))};}
 function event(method,body){return{method,params:{requestId:'owned-request',frameId:'owned-frame',request:Object.assign({url:'https://example.invalid/upload',method:'POST',headers:{postData:'header stays',escaped:'"\\漢😀'}},body),other:{postData:'unrelated metadata'}},sessionId:'owned-session'};}
 
+test('Complete resource messages use the native parser while escaped uploads and oversize packets remain bounded',t=>{
+    const pipe=new CdpPipe(new PassThrough(),new PassThrough(),{maxBytes:1024}),events=[];
+    pipe.on('event',e=>events.push(e));
+    const write=t.mock.method(Filter.prototype,'write');
+    const get={method:'Fetch.requestPaused',params:{requestId:'get',request:{method:'GET',url:'https://example.org/resource'}}};
+    pipe.receive(Buffer.from(JSON.stringify(get)+'\0'));
+    assert.deepEqual(events,[get]);assert.equal(write.mock.callCount(),0);
+    for(const name of ['postData','\\u0070ostData','postDataEntries']){
+        pipe.receive(Buffer.from('{"method":"Fetch.requestPaused","params":{"request":{"'+name+'":"'+'x'.repeat(4096)+'"}}}\0'));
+        assert.deepEqual(events.at(-1).params.request,{});
+    }
+    assert.equal(write.mock.callCount(),3);assert.equal(pipe.closed,false);
+    pipe.receive(Buffer.from(JSON.stringify({method:'Network.dataReceived',params:{data:'x'.repeat(1024)}})+'\0'));
+    assert.equal(pipe.closed,true);assert.equal(events.length,4);
+});
+
 test('Only native request event body copies are removed, with byte-split UTF-8 and escaped JSON',()=>{
     for(const method of ['Fetch.requestPaused','Fetch.authRequired','Network.requestWillBeSent']){
         const input=event(method,{postData:'quote"slash\\\r\n漢😀',postDataEntries:[{bytes:'YWJj',nested:[{postData:'discard with its body entry'}]}],hasPostData:true}),expected=JSON.parse(JSON.stringify(input));delete expected.params.request.postData;delete expected.params.request.postDataEntries;

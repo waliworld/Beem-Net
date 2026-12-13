@@ -1,6 +1,35 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),os=require('os'),path=require('path');
 const {BrowserState,inputURL}=require('../src/browser_state');
+test('Tablet mode defaults on after an upgrade and keeps the saved Desktop choice',()=>{
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'beem-tablet-'));
+    try{
+        const settings=new BrowserState(dir);
+        assert.equal(settings.data.tablet,true);
+        for(const tablet of [undefined,'desktop',0]){
+            fs.writeFileSync(settings.file,JSON.stringify({tablet,zoom:125}));
+            const restored=new BrowserState(dir);
+            assert.equal(restored.data.tablet,true);assert.equal(restored.data.zoom,125);
+            assert.equal(restored.set('tablet',tablet),false);
+        }
+        assert(settings.set('tablet',false));assert.equal(new BrowserState(dir).data.tablet,false);
+        assert(settings.set('tablet',true));assert.equal(new BrowserState(dir).data.tablet,true);
+    }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test('The frontend batches history updates, flushes before shutdown and saves explicit changes immediately',t=>{
+    t.mock.timers.enable({apis:['setTimeout']});
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),'beem-history-burst-'));
+    try{
+        const store=new BrowserState(dir,{deferHistory:true}),url='https://example.org/';
+        for(let i=0;i<60;i++)store.visit(url,'Page '+i,false);
+        assert.equal(store.data.history[0].title,'Page 59');assert(!fs.existsSync(store.file));
+        t.mock.timers.tick(350);assert.equal(new BrowserState(dir).data.history[0].title,'Page 59');
+        store.visit(url,'Page 60',false);store.set('tablet',false);
+        assert.equal(new BrowserState(dir).data.history[0].title,'Page 60');assert.equal(store.historyTimer,null);
+        store.visit(url,'Page 61',false);store.flushHistory();
+        assert.equal(new BrowserState(dir).data.history[0].title,'Page 61');
+    }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
 test('browser preferences, bounded history and bookmarks survive reopening',()=>{
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mgu-browser-state-'));
     try{

@@ -1,6 +1,9 @@
 'use strict';
 // Language comes from the same CurrentVehicleUnits object the BMW SDK uses.
 const en={
+ 'Website-Version':'Website mode',
+ 'Zum Anwenden die Seite neu laden.':'Reload the page to apply the change.',
+ 'Falls eine App verlangt wird, Desktop wählen und die Seite neu laden.':'If a site asks for an app, choose Desktop and reload the page.',
  'Schnellzugriff beim Start anzeigen':'Show Quick access on startup',
  'Adresse eingeben oder das Web durchsuchen.':'Enter a web address or search the web.',
  'Drehen zum Auswählen. Drücken zum Eingeben.':'Turn to choose a key. Press to type.',

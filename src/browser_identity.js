@@ -1,6 +1,5 @@
 'use strict';
-// Preserve the running engine's own identity. Normal Chromium supplies its UA,
-// platform, brands and Client Hints; the Browser only selects its language.
+// Start from the running engine, including its real Chromium version.
 function create(version){
     const userAgent=version&&version.userAgent;
     if(typeof userAgent!=='string'||!userAgent||userAgent.length>2048||/[\r\n\0]/.test(userAgent))throw new Error('Browser identity unavailable');
@@ -14,4 +13,15 @@ function languages(locale){
 function localeOverride(locale){
     return {userAgent:'',acceptLanguage:languages(locale).map((language,index)=>language+(index?';q=0.9':'')).join(',')};
 }
-module.exports={create,languages,localeOverride};
+function siteOverride(locale,tablet,userAgent){
+    const params=localeOverride(locale);
+    if(!tablet)return params;
+    // Chromium's reduced Android tablet UA omits the phone-only Mobile
+    // token. Keep its own brands and versions, including high-entropy hints.
+    const native=create({userAgent}).userAgent;
+    if(!/^Mozilla\/5\.0 \([^)]+\).* Chrome\/[\d.]+ /.test(native))throw Error('Browser identity unavailable');
+    params.userAgent=native.replace(/\([^)]+\)/,'(Linux; Android 10; K)');
+    params.userAgentMetadata={platform:'Android',platformVersion:'10.0.0',architecture:'',model:'',mobile:false,formFactors:['Tablet']};
+    return params;
+}
+module.exports={create,languages,localeOverride,siteOverride};

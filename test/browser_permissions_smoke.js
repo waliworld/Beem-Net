@@ -63,9 +63,12 @@ async function frameValue(context,expression){const r=await browser.pipe.send('R
         decision='granted';const capture=await frameValue(remoteContext,'navigator.mediaDevices.getUserMedia({audio:true,video:true}).then(stream=>{stream.getTracks().forEach(track=>track.stop());return {stream:true};},error=>({error:error.name}))');
         assert.equal(capture.error,'NotFoundError');assert.equal(await frameValue(remoteContext,'(async()=>(await navigator.permissions.query({name:"camera"})).state)()'),'granted');assert.equal(await frameValue(remoteContext,'(async()=>(await navigator.permissions.query({name:"microphone"})).state)()'),'granted');native.oopifNoDevice=capture.error;
     }
-    decision='denied';await browser.pipe.send('Browser.setPermission',{permission:{name:'geolocation'},setting:'prompt',origin:next,embeddedOrigin:origin});
+    decision='denied';
     await frameValue(remoteContext,'document.body.innerHTML='+JSON.stringify('<iframe allow="geolocation" src="'+origin+'/"></iframe>')+';true');
     const nestedContext=await frameContext(origin),nestedOwner=browser.frameOwner(nestedContext.session);assert.equal(nestedOwner.mainSession,browser.session);assert.equal(nestedOwner.parentSession,remoteContext.session);
+    // This origin pair already answered once in the same-process frame.
+    // Reset both Chromium and the broker's repeat-prompt suppression.
+    await browser.permissionApply(await browser.permissionAuthority(nestedContext.session,nestedContext.frameId),['geolocation'],'prompt');
     const nestedBefore=requests.length,nestedDenied=await frameValue(nestedContext,'new Promise(resolve=>navigator.geolocation.getCurrentPosition(()=>resolve({position:true}),error=>resolve({error:error.code}),{timeout:500}))');
     assert.equal(nestedDenied.error,1);assert.equal(requests.length,nestedBefore+1);assert.equal(requests[nestedBefore].origin,origin);assert.equal(requests[nestedBefore].embeddingOrigin,next);
     await browser.send('Page.navigate',{url:origin+'/'});await loaded();

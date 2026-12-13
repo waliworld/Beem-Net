@@ -105,6 +105,8 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - Beem-Net requests the tablet version of websites by default. If Netflix or another site asks for an app, choose **Settings → Website mode → Desktop**, then **Done** and reload the page. Beem-Net remembers this choice across all tabs.
+          - Pages start at the selected size. Opening tabs, loading resources and highlighting the first control with the iDrive knob take less processing. Fast mode can reduce the picture size during heavy scrolling without resizing the website.
           - Cluster video reuses its capture canvas and YUV buffer between frames. Media & Streaming → Cluster shows why playback is waiting or stopped, including the renderer's reason when it provides one.
           - Rotate your phone to see a wider live preview. The phone remote updates more quickly, combines rapid scroll requests, and puts typing and playback controls next to the preview.
           - Use phone display pauses the picture on iDrive while you use the same browser tab from your paired phone. Show on iDrive returns the picture without reloading the page. The option starts off, and the picture returns if the phone disconnects.

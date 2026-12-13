@@ -40,9 +40,21 @@ const visibleControl='('+function(delta){
     const modal=Array.prototype.slice.call(dialogs,-16).reverse().find(visible);
     if(delta&&!modal)return false;
     const nodes=(modal||document).querySelectorAll(selector),targets=[];
+    const eligible=e=>(e.tabIndex>=0||modal&&e.matches('button,a[href],[tabindex]'))&&visible(e);
+    if(!delta&&document.activeElement){
+        const active=document.activeElement;
+        for(let i=0;i<nodes.length&&i<512;i++)if(nodes[i]===active&&eligible(active))return true;
+    }
     for(let i=0;i<nodes.length&&i<512;i++){
         const e=nodes[i];
-        if((e.tabIndex>=0||modal&&e.matches('button,a[href],[tabindex]'))&&visible(e))targets.push(e);
+        if(eligible(e)){
+            // Entering selection needs only the first focusable control.
+            // Avoid hundreds of hit tests on a long catalog or search page.
+            if(!delta){
+                e.focus({preventScroll:true});
+                if(document.activeElement===e)return true;
+            }else targets.push(e);
+        }
     }
     if(!targets.length)return false;
     const index=targets.indexOf(document.activeElement),step=delta<0?-1:1;

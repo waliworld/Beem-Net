@@ -11,7 +11,9 @@ module.exports={
     async installAuth(session,pipe){
         pipe=pipe||this.pipe;
         const owner=this.frameOwner(session);
-        if(owner&&owner.mainSession!==session)await pipe.send('Network.enable',{maxPostDataSize:1},session);
+        // Completion events retire challenges. We never read response bodies
+        // through DevTools, so keep its extra copy out of the browser's RAM.
+        if(owner&&owner.mainSession!==session)await pipe.send('Network.enable',{maxPostDataSize:1,maxTotalBufferSize:0,maxResourceBufferSize:0},session);
         // Chromium rejects empty auth patterns and does not issue auth events
         // for response-only interception. Immediately continue ordinary request
         // pauses; retain the existing optional document/media restrictions.

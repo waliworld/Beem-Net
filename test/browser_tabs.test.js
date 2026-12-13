@@ -1,6 +1,18 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),EE=require('events');
 const Pages=require('../src/browser_pages');
+test('Tab setup activates each domain once and requests no DevTools response cache',async()=>{
+    const {b,calls}=fixture();
+    Object.assign(b,require('../src/browser_permissions'),require('../src/browser_auth'),require('../src/browser_media'),
+        {fileEvent(){},locale:'en-GB',userAgent:'Mozilla/5.0 (X11; Linux x86_64) Chrome/156.0.0.0 Safari/537.36',tablet:true});
+    await b._initializeTabSession(b.tabs[0],b.pipe,b.epoch);
+    for(const method of ['Page.enable','Runtime.enable','Network.enable','WebAudio.enable','Fetch.enable',
+        'Page.setInterceptFileChooserDialog','Runtime.addBinding','Network.setUserAgentOverride','Emulation.setTouchEmulationEnabled']){
+        assert.equal(calls.filter(call=>call.method===method).length,1,method);
+    }
+    const config=calls.find(call=>call.method==='Network.enable').params;
+    assert.equal(config.maxTotalBufferSize,0);assert.equal(config.maxResourceBufferSize,0);assert.equal(config.maxPostDataSize,1);
+});
 function fixture(){
     const calls=[],b=Object.assign(new EE(),Pages,require('../src/browser_performance'),{options:{},pipe:{send:async(method,params,session)=>{calls.push({method,params,session});return {}; }},epoch:1,tabQueue:Promise.resolve(),tabs:[{id:'tab-1',target:'opener',session:'session-1'}],activeTab:'tab-1',requireAllowed(){}});
     b.on('fault',e=>calls.push({fault:e.message}));

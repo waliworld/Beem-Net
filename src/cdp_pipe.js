@@ -34,8 +34,18 @@ class CdpPipe extends EventEmitter {
             let message;
             try{
                 if(!this.filter&&!tail.length){start=end+1;continue;}
-                const filter=this.filter||(this.filter=new RequestFilter(this.maxBytes));filter.write(tail);const raw=filter.finish();
-                message=JSON.parse(raw.toString('utf8'));if(!message||typeof message!=='object'||Array.isArray(message)||filter.filtered&&!['Fetch.requestPaused','Fetch.authRequired','Network.requestWillBeSent'].includes(message.method))throw Error('Ungültige Browser-Nachricht');RequestFilter.strip(message);
+                // Most resource events arrive complete and contain no upload.
+                // Let V8 parse them directly instead of walking every header
+                // byte in JS. Escaped field names, uploads and split packets
+                // still use the bounded streaming filter before JSON.parse.
+                let raw=tail;
+                if(this.filter||tail.length>this.maxBytes||tail.includes('postData')||tail.includes('\\u')){
+                    const filter=this.filter||(this.filter=new RequestFilter(this.maxBytes));
+                    filter.write(tail);raw=filter.finish();
+                }
+                message=JSON.parse(raw.toString('utf8'));
+                if(!message||typeof message!=='object'||Array.isArray(message)||this.filter&&this.filter.filtered&&!['Fetch.requestPaused','Fetch.authRequired','Network.requestWillBeSent'].includes(message.method))throw Error('Ungültige Browser-Nachricht');
+                RequestFilter.strip(message);
             }catch(e){return this.close(new Error(e.message==='Browser-Nachricht zu groß'?e.message:'Ungültige Browser-Nachricht'));}
             this.filter=null;this.size=0;start=end+1;
             this.dispatch(message);

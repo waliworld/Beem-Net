@@ -6,8 +6,9 @@ const ZOOMS=[50,67,75,90,100,125,150];
 const QUICK_MAX=6;
 function historyURL(url){try{const parsed=new (require('url').URL)(url);for(const key of Array.from(parsed.searchParams.keys()))if(/token|auth|password|session|serverstate|nonce|^state$|^code$|^pin$/i.test(key))parsed.searchParams.delete(key);if(/token|auth|password|session|code=/i.test(parsed.hash))parsed.hash='';return parsed.href;}catch(e){return '';}}
 class BrowserState{
-    constructor(directory){
-        this.file=path.join(directory,'browser-state.json');this.data={homepage:'',autoHide:false,zoom:100,historyEnabled:true,blockAds:false,sharp:false,passengerVideo:false,history:[],bookmarks:[],quick:[]};
+    constructor(directory,options){
+        this.deferHistory=!!(options&&options.deferHistory);
+        this.file=path.join(directory,'browser-state.json');this.data={homepage:'',autoHide:false,zoom:100,historyEnabled:true,blockAds:false,tablet:true,sharp:false,passengerVideo:false,history:[],bookmarks:[],quick:[]};
         try{if(fs.statSync(this.file).size<524288){const saved=JSON.parse(fs.readFileSync(this.file,'utf8'));for(const key of Object.keys(this.data))if(saved&&Object.prototype.hasOwnProperty.call(saved,key))this.data[key]=saved[key];}}catch(e){}
         this.data.history=(Array.isArray(this.data.history)?this.data.history:[]).filter(i=>i&&Policy.allowed(i.url)).map(i=>({url:historyURL(i.url),title:Metadata.title(i.title),count:Number.isFinite(i.count)?Math.max(0,i.count):0,at:Number.isFinite(i.at)?i.at:0})).slice(0,120);
         this.data.bookmarks=(Array.isArray(this.data.bookmarks)?this.data.bookmarks:[]).filter(i=>i&&Policy.allowed(i.url)).map(i=>({url:i.url,title:Metadata.title(i.title)})).slice(0,80);
@@ -17,6 +18,7 @@ class BrowserState{
         if(ZOOMS.indexOf(this.data.zoom)<0)this.data.zoom=100;
         if(typeof this.data.autoHide!=='boolean')this.data.autoHide=false;
         if(typeof this.data.blockAds!=='boolean')this.data.blockAds=false;
+        this.data.tablet=this.data.tablet!==false;
         this.data.passengerVideo=this.data.passengerVideo===true;
         if(typeof this.data.sharp!=='boolean')this.data.sharp=false;   // (the page's picture: 1280 px wide, or 960 - fewer to draw)
     }
@@ -33,6 +35,7 @@ class BrowserState{
             }
             fs.writeFileSync(this.file+'.partial',encoded,{mode:0o600});
             fs.renameSync(this.file+'.partial',this.file);
+            clearTimeout(this.historyTimer);this.historyTimer=null;
             if(state!==this.data)Object.assign(this.data,state);
             this.error='';return true;
         }catch(e){this.error='Browser-Einstellungen konnten nicht gespeichert werden';if(this.onError)this.onError(this.error);return false;}
@@ -42,7 +45,7 @@ class BrowserState{
             if(value!==''&&!Policy.allowed(value))return false;
         }else if(key==='zoom'){
             if(ZOOMS.indexOf(value)<0)return false;
-        }else if(!['autoHide','historyEnabled','blockAds','sharp'].includes(key)||typeof value!=='boolean')return false;
+        }else if(!['autoHide','historyEnabled','blockAds','sharp','tablet'].includes(key)||typeof value!=='boolean')return false;
         return this.data[key]===value||this.save(Object.assign({},this.data,{[key]:value}));
     }
     setPassengerVideo(enabled){
@@ -50,6 +53,10 @@ class BrowserState{
         return enabled===true&&this.save(Object.assign({},this.data,{passengerVideo:true}));
     }
     clearHistory(){this.data.history=[];this.save();}
+    flushHistory(){
+        if(!this.historyTimer)return;
+        clearTimeout(this.historyTimer);this.historyTimer=null;this.save();
+    }
     visit(url,title,count){
         if(!Policy.allowed(url)||!this.data.historyEnabled)return;
         url=historyURL(url);if(!url)return;
@@ -59,7 +66,11 @@ class BrowserState{
         if(count===false&&old&&old===this.data.history[0]&&(!title||old.title===String(title).slice(0,140)))return;
         if(!old||(count!==false&&now-old.at>2000))entry.count++;
         entry.at=now;if(title)entry.title=String(title).slice(0,140);
-        this.data.history=[entry].concat(this.data.history.filter(i=>i!==entry)).slice(0,120);this.save();
+        this.data.history=[entry].concat(this.data.history.filter(i=>i!==entry)).slice(0,120);
+        // Navigation, title and SPA URL updates often arrive together. Keep
+        // the library live, but write at most once per burst on the head unit.
+        if(!this.deferHistory)this.save();
+        else if(!this.historyTimer)this.historyTimer=setTimeout(()=>this.flushHistory(),350);
     }
     bookmarked(url){return this.data.bookmarks.some(i=>i.url===url);}
     toggleBookmark(url,title){

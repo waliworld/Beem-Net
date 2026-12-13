@@ -204,6 +204,19 @@ function checkMovieRenderer() {
     await draw();
     assert.equal(raster.at(-1)[0], 960, 'Fast mode keeps the usual size when browsing');
     const browsingSize=raster.at(-1).slice(0,3);
+    assert.equal(browsingSize[2],100,'Tablet mode starts at native zoom without a private settings target');
+    const originalTime=Date.now,initialSent=disp.lastSent,wasWaiting=disp.gpu.waiting;
+    try {
+        let clock=Date.now();
+        Date.now=()=>clock;
+        for(let i=0;i<3;i++){
+            disp.gpu.waiting=true;disp.lastSent=clock-150;
+            await draw();clock+=250;
+        }
+        assert.deepEqual(raster.at(-1),[...browsingSize,768],'Slow page delivery reduces capture without relayout');
+        browser.emit('navigation','https://example.org/next');
+    } finally {Date.now=originalTime;disp.lastSent=initialSent;disp.gpu.waiting=wasWaiting;}
+    await draw();assert.equal(raster.at(-1)[3],1280,'The next page starts with normal quality');
     browser.emit('media', { fullscreen: false, hasMedia: true, playerMode: true, playing: true });
     await draw();
     assert.deepEqual(raster.at(-1),[...browsingSize,768],'Fast mode reduces capture size without resizing an inline player');
@@ -272,7 +285,7 @@ function checkMovieRenderer() {
     await draw();
     const [videoWidth, , videoZoom, videoCapture] = raster.at(-1);
     assert.equal(videoCapture, 768, 'Fast mode uses a smaller fullscreen capture');
-    assert.equal(videoWidth * 100 / videoZoom, 1280, 'Fullscreen video keeps the same CSS width');
+    assert.equal(videoWidth * 100 / videoZoom, 960, 'Fullscreen video keeps the tablet CSS width');
     const tap = browser.tap, taps = [];
     browser.tap = async (...point) => { taps.push(point); };
     disp.gpu.emit('touch',1,1,32);
@@ -296,7 +309,7 @@ function checkMovieRenderer() {
         disp.gpu.waiting=false;
         await draw();
         assert.equal(raster.at(-1)[3],640,'Fast mode holds the reduced capture size when the renderer catches up');
-        assert.equal(raster.at(-1)[0]*100/raster.at(-1)[2],1280,'Reduced raster keeps the fullscreen CSS width');
+        assert.equal(raster.at(-1)[0]*100/raster.at(-1)[2],960,'Reduced raster keeps the fullscreen CSS width');
     } finally {
         Date.now=realNow;disp.lastSent=sent;disp.gpu.waiting=waiting;
     }

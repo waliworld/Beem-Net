@@ -15,7 +15,7 @@ require.cache[require.resolve(root+'/cluster_video')].exports=class extends Clus
 let browser,ready,tick,frame,closed=false,controllerInput,recorder,extra=0;const timers=[];
 class FakeBrowser extends EventEmitter{
     constructor(){super();browser=this;this.calls=[];this.tabs=[];}
-    async start(url){this.child=true;await this.newTab(url);this.emit('started');if(url)this.emit('navigation',url);}
+    async start(url,options){this.startSize=options.viewport;this.child=true;await this.newTab(url);this.emit('started');if(url)this.emit('navigation',url);}
     async newTab(url){const t={id:'test-'+(this.tabs.length+1),url:url||'',title:'',active:true};this.tabs.forEach(t=>t.active=false);this.tabs.push(t);this.url=t.url;this.emit('tabs',this.tabs);this.emit('tabSelected',t);}
     async selectTab(id){this.tabs.forEach(t=>t.active=t.id===id);const t=this.tabs.find(t=>t.active);this.url=t.url;this.emit('tabs',this.tabs);this.emit('tabSelected',t);}
     async closeTab(id){this.calls.push('closeTab');this.tabs=this.tabs.filter(t=>t.id!==id);if(!this.tabs.length)await this.newTab('');else await this.selectTab(this.tabs[0].id);}
@@ -23,7 +23,7 @@ class FakeBrowser extends EventEmitter{
     async wifiStatus(){return {supported:true,connected:false};}async wifiConnect(ssid,password){this.wifi={ssid,password};return {supported:true,joining:true};}
     async wifiScan(){return {supported:true,networks:[{ssid:'Test-Hotspot',signal:-53,secure:true}]};}
     async wifiReconnect(){}async mediaAction(action){this.calls.push('video-'+action);}
-    async syncPreferences(locale,blockAds){await this.setLocale(locale);return this.request('contentBlocking',{enabled:blockAds});}
+    async syncPreferences(locale,blockAds,tablet){this.tablet=tablet;await this.setLocale(locale);return this.request('contentBlocking',{enabled:blockAds});}
     async selectVisible(){this.calls.push('web-select');}
     async setLocale(locale){this.locale=locale;}
     async navigate(url){this.url=url;if(this.tabs[0])this.tabs.find(t=>t.active).url=url;this.emit('navigation',url);}
@@ -58,7 +58,7 @@ class FakeBrowser extends EventEmitter{
     cancelController(){this.calls.push('controller-cancel');return RealBrowserClient.prototype.cancelController.call(this);}
     controller(op,delta,mode){return RealBrowserClient.prototype.controller.call(this,op,delta,mode);}pumpController(){return RealBrowserClient.prototype.pumpController.call(this);}
     async back(){this.calls.push('back');}async forward(){this.calls.push('forward');}async reload(){this.calls.push('reload');}
-    async stopLoading(){}async resize(w,h){this.size=[w,h];}
+    async stopLoading(){}async resize(w,h,zoom){this.size=[w,h,zoom];}
     async stop(){this.child=null;this.calls.push('stop');this.emit('blocked','Browser geschlossen');}destroy(){}
 }
 const display={_place(){},_drawChrome(){},_claimTabs(){},_touch(){},_repaint(){},pageTargets:[],focusKey:null};
@@ -100,6 +100,7 @@ function checkTargets(){
 const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Missing target '+key);await t.run();tick();checkTargets();};
 (async()=>{try{
     await ready;browser.emit('ready');await new Promise(r=>setImmediate(r));tick();assert(frame.targets.some(t=>t.key==='home'));assert(!frame.targets.some(t=>t.key==='address'));
+    assert.strictEqual(browser.tablet,true);assert.equal(browser.startSize.width,960);assert.equal(browser.startSize.zoom,100);
     for(const [width,heightExtra] of [[1960,0],[1600,0],[1600,80]]){
         display.browserWidth=width;
         extra=heightExtra;
@@ -131,6 +132,13 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     await press('tab-new');assert.equal(browser.tabs.length,2);await press('tab-test-1');assert.equal(browser.url,'https://q.com/');await press('tab-close-test-2');assert.equal(browser.tabs.length,1);
     await press('bookmark');assert(JSON.parse(fs.readFileSync(storeFile)).bookmarks.some(i=>i.url==='https://q.com/'));
     await press('settings');await press('home-current');assert.equal(JSON.parse(fs.readFileSync(storeFile)).homepage,'https://q.com/');
+    await press('site-desktop');assert.strictEqual(browser.tablet,false);
+    assert.strictEqual(JSON.parse(fs.readFileSync(storeFile)).tablet,false);
+    await press('settings-done');assert.equal(browser.size[2],75,'Desktop restores the old 1280 CSS pixel layout');
+    await press('settings');await press('site-tablet');await press('settings-done');
+    assert.strictEqual(browser.tablet,true);assert.equal(browser.size[2],100,'Fast tablet uses 960 CSS pixels');
+    assert(!browser.calls.includes('reload'),'Switching modes must never resubmit or reload a page automatically');
+    await press('settings');
     await press('home-edit');await press('mode-123');await press('mode-symbols');
     const {Display}=require(root+'/kit/display');
     const ring=Display.prototype._ring.call({_tabList:()=>({tabs:[],settings:-1}),pageTargets:frame.targets,pageScroll:frame.scroll,onScroll:()=>{},buttons:()=>[]});

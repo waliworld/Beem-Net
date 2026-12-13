@@ -163,8 +163,8 @@ class BrowserClient extends EventEmitter {
     focusMedia(delta){return this.controller('mediaFocus',delta,'media');}pressMedia(){return this.controller('mediaPress',null,'media');}
     clusterVideoFrame(){return this.request('clusterVideoFrame',{binary:true}).then(result=>result.atlas);}
     mediaAction(action){if(action==='fullscreen'||action==='exit')this.cancelController();return this.request('mediaAction',{action});}
-    setLocale(locale){return this.request('locale',{locale});}
-    syncPreferences(locale,blockAds){
+    setLocale(locale,tablet){return this.request('locale',tablet===undefined?{locale}:{locale,tablet});}
+    syncPreferences(locale,blockAds,tablet){
         const channel=this.channel;
         if(!channel)return Promise.reject(new Error('Browser-Dienst noch nicht bereit'));
         // New connections may reach a fresh backend. A warm backend keeps
@@ -176,9 +176,9 @@ class BrowserClient extends EventEmitter {
         const check=()=>{if(this.channel!==channel)throw new Error('Browser-Dienst getrennt');};
         const apply=async()=>{
             check();
-            if(prefs.locale!==locale){
-                await this.setLocale(locale);
-                prefs.locale=locale;
+            if(prefs.locale!==locale||prefs.tablet!==tablet){
+                await this.setLocale(locale,tablet);
+                prefs.locale=locale;prefs.tablet=tablet;
             }
             check();
             if(prefs.blockAds!==blockAds){

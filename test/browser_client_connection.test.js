@@ -2,6 +2,14 @@
 const test=require('node:test'),assert=require('node:assert/strict'),net=require('net'),fs=require('fs'),os=require('os'),path=require('path');
 const Client=require('../src/browser_client'),Channel=require('../src/ipc_protocol');
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
+test('Changing only website mode sends one preference update and preserves language',async()=>{
+    const client=Object.create(Client.prototype),calls=[];
+    client.channel={};client.request=async(op,args)=>calls.push([op,args]);
+    await client.syncPreferences('en-GB',false,true);
+    await client.syncPreferences('en-GB',false,true);
+    await client.syncPreferences('en-GB',false,false);
+    assert.deepEqual(calls,[['locale',{locale:'en-GB',tablet:true}],['contentBlocking',{enabled:false}],['locale',{locale:'en-GB',tablet:false}]]);
+});
 function bounded(event,target){return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{target.removeListener(event,done);reject(Error('Timed out waiting for '+event));},1000);function done(value){clearTimeout(timer);resolve(value);}target.once(event,done);});}
 async function fixture(){
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mgu-client-disconnect-')),socketPath=path.join(dir,'backend.sock'),sockets=new Set();let peer,serverChannel;

@@ -17,7 +17,7 @@ let W=1600;const H=520,IMAGE=700,QR_IMAGE=701,BAR=68,TABS=50,SIDE=600,TOOL=52;
 const {colors:C,surfaces,fit}=require('./browser_theme');
 const displayURL=value=>String(value||'').replace(/^https:\/\//,'').split(/[?#]/)[0];
 mgu.run({async start(ctx){
-    const {ui,log}=ctx,store=new BrowserState(ctx.dataDir),gate=new Gate();
+    const {ui,log}=ctx,store=new BrowserState(ctx.dataDir,{deferHistory:true}),gate=new Gate();
     const emulator=process.env.MGU_EMULATOR_MODE==='1';
     const park=emulator?null:watchParkSignals(ctx.signals,new ParkGate(),log);
     const parkedState=()=>emulator?{allowed:true,centerAllowed:true}:park.check(gate.check().allowed);
@@ -75,7 +75,8 @@ mgu.run({async start(ctx){
     let privacyState=null,privacyBusy=false,logins=[],loginOffset=0,privacyConfirmation=null,vaultSetup='',storageIssue='';
     const videoActions=['back','toggle','forward','mute','exit'];
     const browser=new Browser({gate,frameInFlight:nativeBridge.frameInFlight});
-    const locale=new BrowserLocale(ctx.app,language=>{if(serviceReady&&gate.check().allowed)safe(()=>browser.syncPreferences(language,store.data.blockAds===true));});
+    const syncPreferences=language=>browser.syncPreferences(language,store.data.blockAds===true,store.data.tablet);
+    const locale=new BrowserLocale(ctx.app,language=>{if(serviceReady&&gate.check().allowed)safe(()=>syncPreferences(language));});
     const ascii=s=>locale.text(s);
     const makeCanvas=ctx.canvas.bind(ctx);
     ctx.canvas=(w,h)=>{
@@ -206,6 +207,7 @@ mgu.run({async start(ctx){
     };
     shutdown.register(()=>{
         closing=true;
+        store.flushHistory();
         clusterVideo.stop();
         const stop=()=>Promise.all([browser.stop('Browser beendet'),park&&park.close(),controllerInput.close()]);
         return closeMovie('',false).then(()=>syncVehicleAudio(false)).then(stop,stop);
@@ -244,10 +246,19 @@ mgu.run({async start(ctx){
         });
         return movieClosing;
     }
+    function pageSize(w,h){
+        const width=store.data.sharp?1280:960,layout=store.data.tablet?960:1280;
+        return {width,height:Math.max(200,Math.min(720,Math.round(width*h/w))),zoom:Math.round(store.data.zoom*width/layout)};
+    }
+    function startBrowser(url,options){
+        const display=ctx.display,extra=display&&display.place&&display.place.extra||0;
+        const viewport=pageSize(display&&display.browserWidth||W,H+extra-BAR-TABS);
+        return browser.start(url,Object.assign({},options,{viewport}));
+    }
     async function navigate(value,launchOptions){
         const url=inputURL(value);if(!url){note('Bitte eine gueltige Webadresse eingeben');return;}
         if(starting)return;starting=true;loading=true;landing=false;keyboard=null;panel=null;reading=false;webMode=false;currentURL=url;activity();
-        try{await browser.syncPreferences(locale.language,store.data.blockAds===true);await(browser.child?browser.navigate(url):browser.start(url,launchOptions));}
+        try{await syncPreferences(locale.language);await(browser.child?browser.navigate(url):startBrowser(url,launchOptions));}
         catch(e){loading=false;note(e.message);if(!frame)landing=true;log.warn(e.message);}
         finally{starting=false;}
     }
@@ -308,7 +319,7 @@ mgu.run({async start(ctx){
         pendingLaunch=false;if(browser.child)return;
         const resume=currentURL||store.data.homepage;
         if(resume)safe(()=>navigate(resume,{restore:true}));
-        else {landing=true;webMode=false;panel=null;safe(async()=>{await browser.syncPreferences(locale.language,store.data.blockAds===true);await browser.start('',{restore:true});});}
+        else {landing=true;webMode=false;panel=null;safe(async()=>{await syncPreferences(locale.language);await startBrowser('',{restore:true});});}
     }
     function resetVideoPressure(){videoBusySince=videoBusyAt=0;videoReduced=videoProfile=false;}
     function captureWidth(showPicture,display,now){
@@ -316,7 +327,6 @@ mgu.run({async start(ctx){
         // Responsive artwork and autoplay previews must not change the page's
         // zoom or layout. Hold the capture profile until document replacement.
         if(media.fullscreen&&(media.playerMode||media.hasMedia)||media.playing&&media.playerMode)videoProfile=true;
-        if(!videoProfile)return 1280;
         const gpu=display&&display.gpu;
         if(showPicture&&!videoReduced&&gpu&&gpu.native&&display.active('MAIN')){
             const queued=gpu.sock&&gpu.sock.bufferSize>0;
@@ -328,6 +338,9 @@ mgu.run({async start(ctx){
                 if(now-videoBusySince>=500)videoReduced=true;
             }
         }
+        // Busy scrolling can saturate the same socket as a movie. Reduce
+        // only the capture, and keep text at the higher of the two sizes.
+        if(!videoProfile)return videoReduced?768:1280;
         return videoReduced?640:768;
     }
     function resetResize(){resizeWork=null;resized=failedSize='';resizeRetry=resizeFailures=0;}
@@ -375,7 +388,7 @@ mgu.run({async start(ctx){
         if(renderLoop&&renderLoop.kick&&page&&!panel&&!keyboard&&display&&display.active&&display.active('MAIN')&&
             display.gpu.native&&!display.gpu.waiting)renderLoop.kick();
     });
-    browser.on('started',()=>{landing=!currentURL;resized='';activity();safe(()=>browser.syncPreferences(locale.language,store.data.blockAds===true));safe(async()=>setPrivacyState(await browser.request('privacyStatus')));});
+    browser.on('started',()=>{landing=!currentURL;resized='';activity();safe(()=>syncPreferences(locale.language));safe(async()=>setPrivacyState(await browser.request('privacyStatus')));});
     browser.on('remote',v=>{
         if(!v)return;
         if(v.event==='connected'){if(remoteState)remoteState.phoneConnected=true;note('Handy verbunden');if(panel==='remote'){panel=null;landing=landing&&!currentURL;}}
@@ -402,6 +415,7 @@ mgu.run({async start(ctx){
         if(ctx.display)ctx.display.focusKey=landing?'tgt:urlbar':null;
     });
     browser.on('blocked',reason=>{
+        store.flushHistory();
         setPhoneDisplay(false);
         clusterVideo.stop();resetVideoPressure();resetResize();
         frame=null;media={fullscreen:false,playing:false,audible:false};editable=false;password=false;inputType='';keyboard=null;draft='';findBar=false;webMode=false;loading=false;resized='';
@@ -889,6 +903,11 @@ mgu.run({async start(ctx){
         button(c,W-578,126,258,54,'Medien & Streaming',()=>openStreaming(true),'home-media',{icon:'play'});
         button(c,W-306,126,266,54,'Mit Handy steuern (QR)',()=>openRemote(false,true),'home-remote',{icon:'phone'});
     }
+    async function setWebsiteMode(tablet){
+        if(!store.set('tablet',tablet))return;
+        if(serviceReady)await syncPreferences(locale.language);
+        if(currentURL)note('Zum Anwenden die Seite neu laden.');
+    }
     function drawSettings(c,bottom){
         c.text('Einstellungen',64,112,34,C.text);
         const homeText=keyboard==='homepage'?draft:store.data.homepage;
@@ -897,14 +916,16 @@ mgu.run({async start(ctx){
         button(c,64,211,244,48,'Adresse bearbeiten',()=>editURL('homepage'),'home-edit');
         button(c,320,211,244,48,'Aktuelle Seite',()=>{if(store.set('homepage',currentURL))note('Startseite gespeichert');},'home-current',{enabled:!!currentURL});
         button(c,576,211,244,48,'Ohne Startseite',()=>{if(store.set('homepage',''))note('Start ohne feste Seite');},'home-empty');
-        c.fillRect(64,280,756,1,C.line);
-        c.text('DARSTELLUNG',65,312,17,C.accent);
-        c.text('Seitenzoom',65,358,23,C.text);
-        button(c,420,325,178,46,store.data.zoom+' %',()=>{store.set('zoom',ZOOMS[(ZOOMS.indexOf(store.data.zoom)+1)%ZOOMS.length]);resized='';},'zoom');
-        button(c,610,325,210,46,store.data.sharp?'Bild: Scharf':'Bild: Schnell',()=>{store.set('sharp',!store.data.sharp);resized='';},'picture');
-        c.text('Leiste beim Lesen ausblenden',65,415,23,C.text);
-        button(c,610,382,210,46,store.data.autoHide?'Ein':'Aus',()=>store.set('autoHide',!store.data.autoHide),'auto-hide',{primary:store.data.autoHide});
-        c.text('Controller nach links oder die kleine Leiste oben holt die Bedienung zurueck.',65,460,18,C.muted);
+        c.fillRect(64,272,756,1,C.line);
+        c.text('Website-Version',65,314,23,C.text);
+        button(c,420,282,178,46,'Tablet',()=>setWebsiteMode(true),'site-tablet',{primary:store.data.tablet});
+        button(c,610,282,210,46,'Desktop',()=>setWebsiteMode(false),'site-desktop',{primary:!store.data.tablet});
+        c.text('Seitenzoom',65,369,23,C.text);
+        button(c,420,337,178,46,store.data.zoom+' %',()=>{store.set('zoom',ZOOMS[(ZOOMS.indexOf(store.data.zoom)+1)%ZOOMS.length]);resized='';},'zoom');
+        button(c,610,337,210,46,store.data.sharp?'Bild: Scharf':'Bild: Schnell',()=>{store.set('sharp',!store.data.sharp);resized='';},'picture');
+        c.text('Leiste beim Lesen ausblenden',65,424,23,C.text);
+        button(c,610,392,210,46,store.data.autoHide?'Ein':'Aus',()=>store.set('autoHide',!store.data.autoHide),'auto-hide',{primary:store.data.autoHide});
+        c.text('Falls eine App verlangt wird, Desktop wählen und die Seite neu laden.',65,462,18,C.muted);
         if(keyboard)return;
         c.fillRect(858,84,1,344,C.line);
         const action=(col,row,label,fn,key,opt)=>button(c,896+col*326,136+row*67,314,58,label,fn,key,opt);
@@ -915,7 +936,7 @@ mgu.run({async start(ctx){
         action(0,2,store.data.blockAds?'Werbe- und Trackerblocker: Ein':'Werbe- und Trackerblocker: Aus',()=>{
             const next=!store.data.blockAds;
             if(!store.set('blockAds',next))return;
-            return browser.child?browser.syncPreferences(locale.language,next):null;
+            return browser.child?syncPreferences(locale.language):null;
         },'block-ads',{primary:store.data.blockAds,size:18});
         action(1,2,'Downloads',async()=>{await chrome.refreshFiles();chrome.offset=0;panel='browser-files';keyboard=null;webMode=false;},'downloads-settings');
         action(0,3,'Auf der Seite suchen',openFind,'find-settings',{enabled:!!currentURL&&!!browser.child});
@@ -1130,9 +1151,9 @@ mgu.run({async start(ctx){
         lastWebDraw=null;
         if(display&&display.lastWords&&display.own&&display.own()&&display.active('MAIN')&&
             !display.sheet&&!(display.gpu.sock&&display.gpu.sock.bufferSize>0)&&now-display.lastSent<950&&showPicture&&
-            !loading&&!landing&&!movie&&!panel&&!keyboard&&!findBar&&!nativePrompt()&&frame&&resized&&
+            !landing&&!movie&&!panel&&!keyboard&&!findBar&&!nativePrompt()&&frame&&resized&&
             !resizeWork&&!failedSize&&now>=toastUntil&&!storageIssue&&(!media.fullscreen||media.hasSiteControls)){
-            const key=[frame,display.place,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,
+            const key=[frame,display.place,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,loading?Math.floor(now/150):0,
                 canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized,width,capture];
             lastWebDraw=key;
             if(previous&&key.every((value,i)=>previous[i]===value))return;
@@ -1180,7 +1201,7 @@ mgu.run({async start(ctx){
         // Waiting for an image before resizing can leave Ozone with no paint
         // and no hit-test surface after navigation.
         if(webSurface&&browser.child&&page){
-            const height=Math.max(200,Math.min(720,Math.round(width*page.h/page.w))),zoom=Math.round(store.data.zoom*width/1280);
+            const {height,zoom}=pageSize(page.w,page.h);
             resizeView(width,height,zoom,capture,now);
         }
         if(hidden&&!media.fullscreen){
@@ -1203,5 +1224,5 @@ mgu.run({async start(ctx){
         }
         cv.scroll=false;return ui.image('MAIN_GFX',cv);
     });
-    process.once('exit',()=>{clusterVideo.stop();if(movie)try{movie.surface.remove();}catch(e){}locale.close();browser.destroy();});
+    process.once('exit',()=>{store.flushHistory();clusterVideo.stop();if(movie)try{movie.surface.remove();}catch(e){}locale.close();browser.destroy();});
 }});

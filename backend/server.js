@@ -131,7 +131,7 @@ const server=net.createServer(socket=>{
                 case 'vaultSave':result=await browser.vaultSave();break;
                 case 'vaultFill':result=await browser.vaultFill(message.loginId);break;
                 case 'vaultRemove':result=await browser.vaultRemove(message.loginId);break;
-                case 'locale':result=await browser.setLocale(message.locale);break;
+                case 'locale':result=await browser.setLocale(message.locale,message.tablet);break;
                 case 'wifiStatus':result=await wifi({op:'status'});break;
                 case 'wifiConnect':result=await wifi({op:'connect',ssid:message.ssid,password:message.password});message.password=null;break;
                 case 'wifiReconnect':result=await wifi({op:'reconnect'});break;

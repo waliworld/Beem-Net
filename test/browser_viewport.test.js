@@ -23,6 +23,32 @@ function fixture(){
 test('Native zoom validates physical frame limits and supported levels before CDP',async()=>{
     const f=fixture();for(const args of [[639,400,100],[1281,400,100],[1280,199,100],[1280,721,100],[1280,400,151],[1280,400,29],[1280,400,99.5]])await assert.rejects(()=>f.browser.resize(...args),/Browsergroesse/);assert.equal(f.calls.length,0);
 });
+test('Sharp tablet zoom retains the full slider range without increasing physical frame limits',async()=>{
+    const f=fixture();f.browser.tablet=true;
+    const view=await f.browser.resize(1280,400,200);
+    assert.equal(view.width,640);assert.equal(view.height,200);
+    await assert.rejects(f.browser.resize(1280,400,201),/Browsergroesse/);
+    await assert.rejects(f.browser.resize(1281,400,200),/Browsergroesse/);
+});
+test('A picture arriving during viewport setup avoids a redundant screenshot and restart',async()=>{
+    const f=fixture(),original=f.browser.pipe.send;
+    f.browser.pipe.send=async(...args)=>{
+        if(args[0]==='Runtime.evaluate')f.browser.lastScreencast={epoch:f.browser.epoch,view:f.browser.pageGeneration};
+        return original(...args);
+    };
+    await f.browser.resize(null,null,null,true);
+    assert(!f.calls.some(call=>call.method==='Page.captureScreenshot'||call.method==='Page.stopScreencast'));
+});
+test('A confirmed layout can change capture quality without waiting on page JavaScript',async()=>{
+    const f=fixture();await f.browser.resize(960,300,100);
+    f.browser.nativeViewportApplied={epoch:1,session:'main',view:2};
+    f.calls.length=0;
+    await f.browser.resize(960,300,100,false,768);
+    assert.deepEqual(f.calls.map(call=>call.method),['Page.stopScreencast','Page.startScreencast']);
+    f.browser.pageGeneration++;
+    await f.browser.resize(960,300,100,false,640);
+    assert(f.calls.some(call=>call.method==='Runtime.evaluate'),'A new document must verify its own layout');
+});
 test('Native mouse/drag positions stay CSS while wheel distances preserve CSS scrolling',()=>{
     const wheel={type:'mouseWheel',x:120,y:80,deltaX:70,deltaY:110};assert.deepEqual(Viewport.inputParams({zoom:150},'Input.dispatchMouseEvent',wheel),{type:'mouseWheel',x:120,y:80,deltaX:105,deltaY:165});assert.equal(wheel.deltaX,70);
     const drag={type:'dragOver',x:50,y:90,data:{items:[],dragOperationsMask:1}};assert.equal(Viewport.inputParams({zoom:125},'Input.dispatchDragEvent',drag),drag);const mouse={type:'mouseMoved',x:40,y:50};assert.equal(Viewport.inputParams({zoom:150},'Input.dispatchMouseEvent',mouse),mouse);

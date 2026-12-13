@@ -75,7 +75,7 @@ const server=net.createServer(socket=>{
                 case 'vaultFill':result=await browser.vaultFill(m.loginId);break;
                 case 'vaultRemove':result=await browser.vaultRemove(m.loginId);break;
                 case 'mediaDemo':result=await require('./browser_media_demo')(browser);break;
-                case 'locale':result=await browser.setLocale(m.locale);break;
+                case 'locale':result=await browser.setLocale(m.locale,m.tablet);break;
                 case 'wifiStatus':result={supported:false,mode:'laptop',connected:null,message:'Im Emulator wird die Internetverbindung des Laptops genutzt.'};break;
                 case 'wifiScan':result={supported:false,networks:[],message:'Die WLAN-Antenne der Headunit ist im Emulator nicht verfügbar.'};break;
                 case 'wifiConnect':case 'wifiReconnect':throw new Error('Hotspot-Verbindung nur auf der Headunit verfuegbar.');

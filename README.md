@@ -8,6 +8,16 @@ app supports touch, the iDrive controller and a phone remote.
 
 > **Beta 4, experimental.** Unofficial and unaffiliated with BMW or Google.
 
+**New in 1.2.18** · Beem-Net requests Android tablet pages by default, including on Netflix.
+Fast picture mode starts at a 960-pixel layout at 100% zoom. Sites choose which layout and assets they serve.
+If a site asks you to install an app or a player stops working, choose **Settings → Website mode → Desktop**,
+then select **Done** and reload the page. The setting applies to all tabs and is saved on the head unit.
+Switching modes leaves the page open so you can finish forms or playback before reloading.
+
+This update reduces repeated work when opening tabs, loading resources and selecting the first visible
+control with the iDrive knob. When the renderer falls behind while scrolling, Fast mode can send a smaller
+picture without changing the page layout. Choose **Picture → Sharp** to keep full capture resolution.
+
 **New in 1.2.10** · The dark start screen puts Media & streaming and Control with phone one tap away.
 A warm outline follows the controller. The active tab has an underline, and the selected library section has a bar on its left edge.
 Websites that support the browser's dark color preference can use their own dark theme. Images and video keep their original colors.

@@ -128,16 +128,31 @@ module.exports={
             throw Error('Seitenverbindung konnte nicht wiederhergestellt werden');
         }
     },
-    async setLocale(locale){
-        this.requireAllowed();if(typeof locale!=='string'||!(/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$/.test(locale)))throw new Error('Invalid browser locale');
-        this.locale=locale;for(const tab of this.tabs)if(tab.session)await this.applyLocale(tab.session);
+    async setLocale(locale,tablet){
+        this.requireAllowed();Identity.languages(locale);
+        if(tablet!==undefined&&typeof tablet!=='boolean')throw Error('Invalid website mode');
+        this.locale=locale;
+        if(tablet!==undefined)this.tablet=tablet;
+        const pipe=this.pipe,frames=this.permissionFrameOwners;
+        const updates=this.tabs.filter(tab=>tab.session&&!tab.detachedSession).map(tab=>this.applyLocale(tab.session,pipe));
+        if(frames)for(const [session,frame] of frames){
+            if(frame.pipe!==pipe||frame.epoch!==this.epoch)continue;
+            updates.push(this.applySiteMode(session,pipe).catch(error=>{
+                if(this.pipe===pipe&&frames.get(session)===frame)throw error;
+            }));
+        }
+        await Promise.all(updates);
+    },
+    async applySiteMode(session,pipe){
+        const params=Identity.siteOverride(this.locale,this.tablet,this.userAgent);
+        const work=[pipe.send('Network.setUserAgentOverride',params,session)];
+        if(this.tablet!==undefined)work.push(pipe.send('Emulation.setTouchEmulationEnabled',
+            this.tablet?{enabled:true,maxTouchPoints:5}:{enabled:false},session));
+        await Promise.all(work);
     },
     async applyLocale(session,pipe){
         pipe=pipe||this.pipe;
-        // An empty UA clears CDP's identity override while still applying the
-        // selected language. Chromium supplies its own UA, platform, brands,
-        // GREASE and high-entropy hints on every tab and after locale changes.
-        await pipe.send('Network.setUserAgentOverride',Identity.localeOverride(this.locale),session);
+        await module.exports.applySiteMode.call(this,session,pipe);
         // Same-origin popups can share their opener's renderer and inherit its
         // locale override. Chromium permits only one CDP owner per renderer.
         try{await pipe.send('Emulation.setLocaleOverride',{locale:this.locale},session);}
@@ -211,18 +226,17 @@ module.exports={
     async _initializeTabSession(tab,pipe,epoch){
         const check=()=>{if(this.pipe!==pipe||this.epoch!==epoch||this.tabs.indexOf(tab)<0)throw Error('Tabstart abgebrochen');this.requireAllowed();};
         const send=async(method,params)=>{check();const result=await pipe.send(method,params,tab.session);check();return result;};
-        // Enable independent Chromium domains together. File chooser handling
-        // still waits for Page.enable and navigation waits for all setup.
+        // Install the common page domains once. The permission bridge uses
+        // this same setup for independently attached iframe renderers.
         await Promise.all([
-            send('Page.enable').then(()=>send('Page.setInterceptFileChooserDialog',{enabled:true})),
-            send('Runtime.enable'),
-            send('Network.enable',{maxPostDataSize:1}),
+            send('Network.enable',{maxPostDataSize:1,maxTotalBufferSize:0,maxResourceBufferSize:0}),
             send('Log.enable'),
-            send('WebAudio.enable').catch(()=>{})
+            this.installPermissions&&this.installPermissions(tab.session,pipe),
+            this.applyLocale(tab.session,pipe),
+            this.applyPagePerformance(tab.session,pipe)
         ]);
         check();
-        if(this.installPermissions){await this.installPermissions(tab.session,pipe);check();}
-        await this.applyLocale(tab.session,pipe);check();await this.applyPagePerformance(tab.session,pipe);check();await this.installVideoFit(tab.session);check();
+        await this.installVideoFit(tab.session);check();
     },
     async _attachTab(targetId,info,url,savedTab,background){
         this.requireAllowed();const pipe=this.pipe,epoch=this.epoch,previous=this.activeTab;
@@ -299,7 +313,10 @@ module.exports={
         await this.lifecycle(previous,tab);check();
         await send('Page.bringToFront');
         await send('Emulation.setFocusEmulationEnabled',{enabled:true});
-        await this.resize(this.viewport.pixelWidth||this.viewport.width,this.viewport.pixelHeight||this.viewport.height,this.viewport.zoom||100);check();
+        // The tab strip is live while Settings is open. A switch to Desktop
+        // can precede the frontend's first resize out of Sharp tablet zoom.
+        const zoom=Math.min(this.tablet?200:150,this.viewport.zoom||100);
+        await this.resize(this.viewport.pixelWidth||this.viewport.width,this.viewport.pixelHeight||this.viewport.height,zoom);check();
         // resize() may already have re-armed this view's stream (viewport
         // rebuild); an active screencast is exactly the wanted state.
         await send('Page.startScreencast',screencastOptions(this,this.captureWidth))

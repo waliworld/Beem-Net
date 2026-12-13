@@ -69,13 +69,17 @@ function findFrame(tree,id){
 module.exports={
     async installPermissions(session,pipe){
         pipe=pipe||this.pipe;
-        await pipe.send('Page.enable',{},session);
-        await pipe.send('Runtime.enable',{},session);
-        if(this.installAuth)await this.installAuth(session,pipe);
-        if(this.fileEvent)await pipe.send('Page.setInterceptFileChooserDialog',{enabled:true},session);
-        await pipe.send('WebAudio.enable',{},session).catch(()=>{});
-        await pipe.send('Runtime.addBinding',{name:BINDING},session);
-        await pipe.send('Page.addScriptToEvaluateOnNewDocument',{source:bridge},session);
+        await Promise.all([
+            pipe.send('Page.enable',{},session),
+            pipe.send('Runtime.enable',{},session),
+            pipe.send('WebAudio.enable',{},session).catch(()=>{}),
+            this.installAuth&&this.installAuth(session,pipe)
+        ]);
+        await Promise.all([
+            this.fileEvent&&pipe.send('Page.setInterceptFileChooserDialog',{enabled:true},session),
+            pipe.send('Runtime.addBinding',{name:BINDING},session),
+            pipe.send('Page.addScriptToEvaluateOnNewDocument',{source:bridge},session)
+        ]);
         // Cross-site iframes have separate renderer targets. Pause only those
         // targets briefly while their ordinary permission UI binding is added.
         await pipe.send('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true,filter:[{type:'iframe',exclude:false},{exclude:true}]},session);
@@ -118,7 +122,10 @@ module.exports={
             if(this.pipe!==pipe||this.epoch!==epoch||!parentOwner||!current||current.target!==parentOwner.target||current.generation!==parentOwner.generation||!findFrame(tree,info.parentFrameId))return;
             const entry={session,target:info.targetId,parentSession:event.sessionId,parentTarget,parentFrame:info.parentFrameId,owner,pipe,epoch,generation:0};
             frames.set(session,entry);accepted=true;
-            await this.installPermissions(session,pipe);
+            // An out-of-process frame inherits the navigation headers but
+            // starts with its own navigator and pointer settings.
+            await Promise.all([this.installPermissions(session,pipe),
+                this.applySiteMode&&this.applySiteMode(session,pipe)]);
         }catch(error){
             if(accepted){this.permissionDetachFrame(session);accepted=false;}
             throw error;

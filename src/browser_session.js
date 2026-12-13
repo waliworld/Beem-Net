@@ -37,6 +37,14 @@ class BrowserSession extends EventEmitter {
         await this.closing;await this.storageChange;this.requireAllowed();if(this.shutdownFault)throw this.shutdownFault;
         if(this.child)return this.navigate(url);
         if(process.platform!=='linux'||process.getuid()===0)throw new Error('Browser benötigt einen unprivilegierten Linux-Benutzer');
+        // Give restored tabs the intended layout before their first request.
+        // Otherwise responsive websites can start downloading desktop artwork
+        // before the first frame makes the frontend resize the page.
+        const size=launchOptions&&launchOptions.viewport;
+        if(size){
+            if(!require('./browser_viewport').validSize(size.width,size.height,size.zoom,this.tablet))throw Error('Ungueltige Browsergroesse');
+            this.viewport={width:size.width,height:size.height,zoom:size.zoom};
+        }
         const epoch=++this.epoch;
         try{fs.mkdirSync(this.options.profileRoot,0o700);}catch(e){if(e.code!=='EEXIST')throw e;}
         const profileStat=fs.lstatSync(this.options.profileRoot);
@@ -109,6 +117,19 @@ class BrowserSession extends EventEmitter {
         return this.navigateWithAuth(url);
     }
     event(event) {
+        // Resource progress and header notifications dominate page loads.
+        // Only completion changes authentication state or diagnostics.
+        if(event.method.indexOf('Network.')===0){
+            if(event.method==='Network.loadingFinished'||event.method==='Network.loadingFailed'){
+                this.authEvent(event);
+                if(event.method==='Network.loadingFailed'&&event.sessionId===this.session)this.pageDiagnostic('network','[page-network] Request failed');
+            }
+            return;
+        }
+        if(event.method==='Page.screencastFrame'){
+            if(event.sessionId===this.session)this.screencastFrame(event);
+            return;
+        }
         this.findEvent(event);
         if(this.authEvent(event))return;
         if(this.permissionEvent(event))return;
@@ -148,10 +169,8 @@ class BrowserSession extends EventEmitter {
         if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId)this.mainFrame=event.params.frame.id;
         if(event.method==='Runtime.exceptionThrown')this.pageDiagnostic('exception','[page] JavaScript exception (content omitted)');
         if(event.method==='Log.entryAdded'&&event.params.entry.level==='error')this.pageDiagnostic('console','[page] Browser error (content omitted)');
-        if(event.method==='Network.loadingFailed')this.pageDiagnostic('network','[page-network] Request failed');
         if(event.method==='Inspector.targetCrashed'){this.emit('fault',new Error('Webseite abgestürzt. Browser erneut öffnen.'));this.stop('Webseite abgestürzt');return;}
         if(event.method==='Page.loadEventFired')this.scheduleCookieCheckpoint(3000);
-        if(event.method==='Page.screencastFrame')this.screencastFrame(event);
     }
     pageDiagnostic(category,message){
         const marks=this.pageDiagnosticMarks||(this.pageDiagnosticMarks={});
