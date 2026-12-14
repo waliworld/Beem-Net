@@ -71,6 +71,15 @@ function mapsPlacement(status,targets,host){
         w:fitWidth,h:fitHeight};
 }
 
+// Keep the Maps grant intact. Every resize starts from the full fitted
+// rectangle, even if several changes arrive before the next picture.
+function sized(box,percent){
+    if(percent===100)return box;
+    const w=Math.max(2,Math.floor(box.w*percent/100)),h=Math.max(2,Math.floor(box.h*percent/100));
+    if(w>=box.w||h>=box.h)return box;
+    return Object.assign({},box,{x:box.x+Math.floor((box.w-w)/2),y:box.y+Math.floor((box.h-h)/2),w,h});
+}
+
 function unchanged(a,b,fields){
     return a===b||!!(a&&b&&fields.every(field=>a[field]===b[field]));
 }
@@ -86,6 +95,9 @@ function hostToken(event){
 class ClusterVideo {
     constructor(options){
         this.options=options;
+        this.size=100;
+        this.canZoom=false;this.zoom=100;
+        this.blocked=false;
         this.socket=null;
         this.targets=null;this.placement=null;
         this.layer=false;
@@ -98,6 +110,20 @@ class ClusterVideo {
         this.sequence=0;
         this.lastStop=null;
         this.previousStatus=null;
+    }
+    move(box){
+        const {x,y,w,h,host_token}=sized(box,this.size);
+        this.socket.write(jsonMessage({op:'set',ref:REF,x,y,w,h,host_token}));
+    }
+    setSize(percent){
+        if(![50,75,100].includes(percent)||percent===this.size)return;
+        this.size=percent;
+        if(this.layer&&this.placement&&this.options.allowed())this.move(this.placement);
+    }
+    cycleZoom(){
+        if(!this.canZoom||!this.layer||!this.options.allowed())return;
+        this.zoom=this.zoom===150?100:this.zoom+25;
+        this.socket.write(jsonMessage({op:'video_zoom',ref:REF,zoom:this.zoom}));
     }
     status(){
         if(this.lastStop)return this.lastStop;
@@ -126,6 +152,11 @@ class ClusterVideo {
         let input=Buffer.alloc(0),closeReason='';
         const timeout=setTimeout(()=>{if(!this.targets)socket.destroy();},1500);
         socket.on('connect',()=>socket.write(jsonMessage({op:'hello',app:'mgu_browser_video',proto:1})));
+        socket.on('drain',()=>{
+            if(this.socket!==socket||!this.blocked)return;
+            clearTimeout(this.timer);this.timer=null;
+            this.blocked=false;this.update();
+        });
         socket.on('error',error=>{
             closeReason=error.code==='ENOENT'||error.code==='ECONNREFUSED'?'renderer-missing':'renderer-disconnected';
         });
@@ -169,6 +200,7 @@ class ClusterVideo {
                         this.fail('renderer-unsupported');return;
                     }
                     this.targets=targets;
+                    this.canZoom=event.video_zoom===1;
                     if(!this.followMaps&&this.options.standalone&&this.options.standalone()&&targets.map){
                         const map=targets.map;
                         this.placement=videoPlacement({into:'map',shown:1,x:0,y:0,w:map.w,h:map.h},targets);
@@ -197,7 +229,7 @@ class ClusterVideo {
                     const previous=this.placement;
                     if(previous&&next&&previous.target===next.target){
                         if(previous.x===next.x&&previous.y===next.y&&previous.w===next.w&&previous.h===next.h&&previous.host_token===token)continue;
-                        if(this.layer)socket.write(jsonMessage({op:'set',ref:REF,x:next.x,y:next.y,w:next.w,h:next.h,host_token:token}));
+                        if(this.layer)this.move(next);
                     }else{
                         if(next||!this.hold)this.drop(socket);
                     }
@@ -239,6 +271,7 @@ class ClusterVideo {
         }else if(this.socket)this.previousStatus=this.status();
         clearTimeout(this.timer);this.timer=null;
         this.nextFrame=0;this.fps=FPS;
+        this.blocked=false;this.canZoom=false;this.zoom=100;
         const socket=this.socket,hold=this.hold,hadLayer=this.layer;
         this.socket=null;this.hold=null;this.targets=null;this.placement=null;this.host=null;this.layer=false;
         if(!socket)return;
@@ -265,11 +298,12 @@ class ClusterVideo {
             (needMapWindow?this.hold:!placement)||
             (this.hold&&(!this.hold.status||this.hold.sentAt!==null&&!this.hold.held)))return;
         const interval=1000/this.fps;
-        if(socket.bufferSize>0){
-            this.nextFrame=now+interval;
-        }
-        if(this.nextFrame-now>0.5){
-            this.timer=setTimeout(()=>{this.timer=null;this.update();},Math.ceil(this.nextFrame-now));
+        // Drain wakes us as soon as the transport catches up. Keep the
+        // original deadline and still enforce the renderer's frame cap.
+        this.blocked=socket.bufferSize>0;
+        if(this.blocked||this.nextFrame-now>0.5){
+            const wait=this.blocked?interval:this.nextFrame-now;
+            this.timer=setTimeout(()=>{this.timer=null;this.update();},Math.ceil(wait));
             return;
         }
         this.inFlight=true;
@@ -292,7 +326,7 @@ class ClusterVideo {
             if(!this.layer){
                 const hosted=this.followMaps?placement.hosted:placement.target==='map'?'':'map';
                 socket.write(jsonMessage(Object.assign({op:'layer',ref:REF,kind:'video',class:'ambient',z:-1000,
-                    vw:WIDTH,vh:HEIGHT,fps:FPS,stall_ms:500,exclusive:0,contend:0,prewarm:0},placement,{hosted})));
+                    vw:WIDTH,vh:HEIGHT,fps:FPS,stall_ms:500,exclusive:0,contend:0,prewarm:0},sized(placement,this.size),{hosted})));
                 this.layer=true;
             }
             const head=Buffer.alloc(19);
@@ -311,7 +345,7 @@ class ClusterVideo {
         });
     }
     drop(socket){
-        if(this.layer){socket.write(jsonMessage({op:'drop',ref:REF}));this.layer=false;}
+        if(this.layer){socket.write(jsonMessage({op:'drop',ref:REF}));this.layer=false;this.zoom=100;}
     }
 }
 

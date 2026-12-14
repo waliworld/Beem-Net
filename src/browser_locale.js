@@ -151,6 +151,7 @@ Object.assign(en,{
  'Downloads auf dem Handy oeffnen':'Open downloads on your phone',
  'Film abspielen':'Play natively','Film wird geöffnet ...':'Opening movie ...','Film schließen':'Close movie',
  'Kombi: ':'Cluster: ','Navigation':'Navigation','Video (Kartenfeld)':'Video (map slot)','Video (Design)':'Video (theme)',
+ 'Auto':'Fit','Kombi-Größe':'Cluster size',
  'Video ins Kombi':'Play on cluster','Zurück zur Karte':'Back to maps','Verbinde …':'Connecting…',
  'Playerfehler':'Player error','Videofehler':'Video decode error','Video hängt':'Playback stalled',
  'Netzwerkfehler':'Network error','Video erneut starten':'Retry video','Seite neu laden':'Reload page',

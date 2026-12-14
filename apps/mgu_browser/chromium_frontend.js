@@ -162,6 +162,7 @@ mgu.run({async start(ctx){
             releasePin();clusterSource='maps';note(clusterReasonText(reason));
         }
     });
+    clusterVideo.setSize(store.data.clusterSize);
     function releasePin(){
         if(!clusterPin)return;
         clusterPin=null;
@@ -995,7 +996,20 @@ mgu.run({async start(ctx){
         tool(c,1472+R,'expand',()=>{enterPage();reading=true;panel=null;keyboard=null;},'reading',!!frame);
         tool(c,1536+R,'close',closeApp,'close',true);
     }
-    function videoShortcut(c,x,y){
+    function videoShortcut(c,x,y,fullscreen){
+        const sizes=fullscreen?x+234:x-258;
+        for(let i=0;i<3;i++){
+            const percent=50+i*25;
+            button(c,sizes+i*86,y,80,46,percent===100?'Auto':percent+'%',()=>{
+                if(store.set('clusterSize',percent))clusterVideo.setSize(percent);
+                showMedia();
+            },'cluster-size-'+percent,{primary:clusterVideo.size===percent,size:18,tip:'Kombi-Größe'});
+        }
+        if(clusterVideo.layer&&clusterVideo.canZoom){
+            button(c,fullscreen?sizes+258:sizes-142,y,136,46,'Zoom '+clusterVideo.zoom+'%',()=>{
+                clusterVideo.cycleZoom();showMedia();
+            },'cluster-zoom',{size:18,primary:clusterVideo.zoom>100,literal:true});
+        }
         const active=clusterPin||clusterSource!=='maps'&&(media.fullscreen||playbackIssues[media.issue]);
         const label=clusterStarting?'Verbinde …':active?'Zurück zur Karte':'Video ins Kombi';
         button(c,x,y,226,46,label,quickCluster,'quick-cluster',{primary:true,enabled:!clusterStarting});
@@ -1003,7 +1017,8 @@ mgu.run({async start(ctx){
     function tabstrip(c,shortcut){
         c.fillRect(0,BAR,W,TABS,C.bar);c.fillRect(0,BAR+TABS-1,W,1,C.line);
         if(shortcut)videoShortcut(c,W-234,BAR+2);
-        const width=Math.min(360,Math.floor((W-78-(shortcut?234:0))/Math.max(1,tabs.length)));
+        const reserved=shortcut?492+(clusterVideo.layer&&clusterVideo.canZoom?142:0):0;
+        const width=Math.min(360,Math.floor((W-78-reserved)/Math.max(1,tabs.length)));
         tabs.forEach((t,i)=>{
             const x=8+i*width,w=width-6,selected=t.id===activeTab;
             if(selected){
@@ -1487,7 +1502,7 @@ mgu.run({async start(ctx){
             const data=store.data;
             lastMenuKey=[display.place,display.place.extra,display.place.scale,display.focusKey,W,panel,landing,showPicture,
                 currentURL,tabs,activeTab,webMode,canBack,canForward,editable,locale.language,!!browser.child,!!frame,
-                !!shortcut,clusterSource,clusterStarting,!!clusterPin,listTab,listOffset,data.history,data.history.length,
+                !!shortcut,clusterVideo.size,clusterVideo.layer&&clusterVideo.canZoom,clusterVideo.zoom,clusterSource,clusterStarting,!!clusterPin,listTab,listOffset,data.history,data.history.length,
                 data.bookmarks,data.bookmarks.length,data.quick,data.homepage,data.tablet,data.zoom,data.sharp,data.autoHide,
                 data.blockAds,!!admin.until];
             if(previousMenu&&lastMenuKey.every((value,i)=>previousMenu[i]===value))return;
@@ -1496,7 +1511,7 @@ mgu.run({async start(ctx){
             !resizeWork&&!failedSize&&(!media.fullscreen||media.hasSiteControls)){
             const key=[display.place,display.place.extra,display.place.scale,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,loading?Math.floor(now/150):0,
                 canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized,width,capture];
-            key.push(streaming,!!shortcut,clusterSource,clusterStarting,!!clusterPin,issue,retrying,!!browser.child);
+            key.push(streaming,!!shortcut,clusterVideo.size,clusterVideo.layer&&clusterVideo.canZoom,clusterVideo.zoom,clusterSource,clusterStarting,!!clusterPin,issue,retrying,!!browser.child);
             if(previous&&key.every((value,i)=>previous.key[i]===value)){
                 if(previous.frame===frame){lastWebDraw=previous;return;}
                 const saved=previous.canvas;
@@ -1564,7 +1579,7 @@ mgu.run({async start(ctx){
             cv.target(12,8,72,44,()=>{browser.cancelController();webMode=false;reading=false;activity();},'show-toolbar');tipLabels['show-toolbar']='Browserleiste anzeigen';
         }
         if(showPicture&&media.fullscreen&&media.playerMode&&!nativePrompt()&&!panel&&!keyboard&&!media.hasSiteControls)drawVideoControls(cv,bottom);
-        if(hidden&&shortcut)videoShortcut(cv,22,78);
+        if(hidden&&shortcut)videoShortcut(cv,22,78,true);
         if(issue){
             const y=top+12;
             cv.roundRect(W/2-246,y,492,60,6,C.panel);

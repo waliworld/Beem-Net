@@ -10,6 +10,19 @@ With a compatible MGU Maps installation, follow these steps while stopped in Par
 4. Wait for the picture on the cluster. You can then exit fullscreen, open another tab, switch apps or close the Beem-Net window. Home, typing a new address and moving through browser history from the playing tab open another tab. Keep the original tab open. Following a link that replaces the video in that tab ends the feed.
 5. Reopen Beem-Net and select **Back to maps** to release the cluster. In fullscreen, tap the video to reveal the button. Close the browser after that to end the session.
 
+### Quick sizing
+
+Choose **50%**, **75%** or **Fit** next to **Play on cluster** before or during
+playback. Tap the fullscreen video to reveal the controls. Fit uses the largest
+uncropped picture inside the selected Maps or MGU Styles window. The smaller
+choices scale both dimensions around the same center. Beem-Net saves this
+preference locally. To enlarge the window itself, adjust the layout in MGU Maps.
+
+If the renderer advertises `video_zoom`, **Zoom** cycles through 100%, 125%
+and 150% while a layer is live. Zoom crops the edges inside the selected size
+and resets when that layer closes. Neither control changes the stream resolution,
+restarts playback or releases the map hold.
+
 ### Background playback
 
 Only a video already playing on the cluster can continue with the window closed. Beem-Net keeps the original browser process, video tab, active audio connection and Park signal subscriptions. It releases center controls and disconnects the phone remote. The background connection accepts frame requests for the selected tab and shutdown only. A new video, a replaced player, protected media or a different tab cannot supply substitute pixels.
@@ -39,6 +52,13 @@ In Beem-Net, open **Settings → Media & Streaming → Cluster** to see the clus
 Chromium decodes the live page. Beem-Net fits the picture inside a 320 × 180 preview and sends up to 60 frames per second to the cluster renderer's existing Unix stream socket. It writes one video layer and binary F packets (reference 1, increasing sequence, zero dirty rectangles). Each packet contains 86,400 bytes of limited-range BT.601 4:2:0 pixels, with Y first, then U and V side by side in each chroma row. Playback audio follows Chromium's vehicle audio route. The cluster service receives pixels only. Protected media is excluded from capture.
 
 Beem-Net 1.2.8 requests a 60 fps video layer. Chromium signals a new picture through `requestVideoFrameCallback` so a 30 fps source normally sends 30 distinct pictures per second. The preview has its own timer independent of the 100 ms UI visibility check. Only one capture can be in progress. The frontend skips work while the renderer socket is backed up and respects the renderer’s `fps_cap` until it is cleared. The center browser view keeps its existing 30 fps target.
+
+From 1.2.29 the browser watches for one presentation while a frame travels to
+the renderer. Only a timestamp is kept. If a new picture is ready, the next
+request rechecks eligibility and samples the current picture immediately.
+Socket drain wakes the sender without rescheduling the original frame deadline.
+Use `MGU_CLUSTER_DELAY_MS=40 node test/cluster_video_benchmark.js` to simulate
+40 ms of extra delay per request during a 30 fps sample on a local test clip.
 
 Run `node test/cluster_video_benchmark.js` on Linux with FFmpeg and Chromium installed. The test uses local generated 30 and 60 fps clips in an intercepted watch page, sends the center picture and cluster preview over IPC, and counts consecutive pixel changes at a simulated renderer socket. It checks pause and navigation release on the iDrive 7 hosted and upper panel layouts and the iDrive 8 map slot. Set `MGU_BROWSER_BINARY` and `MGU_BROWSER_BACKEND` to benchmark a specific engine and backend directory.
 

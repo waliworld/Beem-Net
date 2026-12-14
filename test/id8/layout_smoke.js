@@ -503,7 +503,9 @@ function checkMovieRenderer() {
     browser.emit('media',{hasMedia:true,playerMode:true,fullscreen:true,playing:true,paused:false});
     browser.clusterVideoFrame=async()=>Buffer.alloc(86400);
     await draw();await press('quick-cluster');
-    assert(feed);await feed.options.capture();feed.layer=true;
+    assert(feed);await press('cluster-size-50');assert.equal(feed.size,50);
+    await press('cluster-size-100');assert.equal(feed.size,100);
+    await feed.options.capture();feed.layer=true;
     browser.emit('media',{hasMedia:true,playerMode:true,fullscreen:false,playing:true,paused:false});
     assert(feed.options.allowed(),'Exiting fullscreen retains the pinned video');
     hu.ui.isVisible=()=>false;visibilityChanged('MAIN',false);

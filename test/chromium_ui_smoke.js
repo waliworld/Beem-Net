@@ -150,7 +150,16 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     const watch='https://m.youtube.com/watch?v=one&list=group';
     browser.emit('location',watch);browser.emit('media',{paused:true,hasMedia:true});tick();
     checkTargets();
+    await press('cluster-size-75');
+    assert.equal(clusterVideo.size,75);
+    assert.equal(JSON.parse(fs.readFileSync(storeFile)).clusterSize,75);
+    assert.equal(connections,0);
     await press('quick-cluster');
+    await press('cluster-size-50');
+    assert.equal(clusterVideo.size,50);
+    await press('cluster-size-100');
+    assert.equal(clusterVideo.size,100);
+    assert(!frame.targets.some(t=>t.key==='cluster-zoom'));
     assert.deepEqual(browser.calls.filter(call=>call.startsWith('video-')).slice(-2),['video-fullscreen','video-play']);
     assert(clusterVideo.options.followMaps()&&connections>0,'One press starts the fullscreen Maps layout');
     const originalPage=browser.url;

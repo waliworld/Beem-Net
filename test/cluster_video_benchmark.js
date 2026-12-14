@@ -12,6 +12,9 @@ const ClusterVideo=require('../src/cluster_video'),servicesFixture=require('./fi
 const {ATLAS_BYTES}=require('../src/cluster_video_source');
 
 async function run(rate,standalone,id8=false){
+    // Inject transport delay only during sampling, after the source is pinned.
+    const lag=Number(process.env.MGU_CLUSTER_DELAY_MS)||0;
+    let sampling=false;
     const root=fs.mkdtempSync(path.join(os.tmpdir(),'cluster-pacing-'));
     const movie=path.join(root,'fixture.mp4'),address='https://'+(standalone?'m':'www')+'.youtube.com/watch?v=beem-fixture';
     const socketPath=path.join(root,'browser.sock');
@@ -84,7 +87,10 @@ async function run(rate,standalone,id8=false){
         await browser.mediaAction('fullscreen');
         video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,followMaps:()=>true,
             allowed:()=>selected,failed:()=>{failed=true;selected=false;},
-            capture:()=>client.clusterVideoFrame(sourceTab)});
+            capture:async()=>{
+                if(sampling&&lag)await delay(lag);
+                return client.clusterVideoFrame(sourceTab);
+            }});
         timer=setInterval(()=>video.update(),100);
         await until(()=>video.targets);
         if(!standalone)services.host();
@@ -92,6 +98,7 @@ async function run(rate,standalone,id8=false){
         sourceTab=browser.activeTab;
         await delay(400);
         received=changes=center=0;
+        sampling=true;
         const start=performance.now();
         const soak=Number(process.env.MGU_CLUSTER_SOAK_SECONDS)||0;
         if(soak){
@@ -104,7 +111,8 @@ async function run(rate,standalone,id8=false){
             }
         }else await delay(4000);
         const seconds=(performance.now()-start)/1000;
-        console.log({rate,standalone,id8,codec:browser.performance.codec,received,changes,
+        sampling=false;
+        console.log({rate,lag,standalone,id8,codec:browser.performance.codec,received,changes,
             distinctFps:+(changes/seconds).toFixed(2),centerFps:+(center/seconds).toFixed(2)});
         assert(changes>0&&center>0&&!failed);
         const layer=services.messages.find(message=>message.op==='layer');
@@ -165,6 +173,6 @@ async function run(rate,standalone,id8=false){
     }
 }
 (async()=>{
-    if(Number(process.env.MGU_CLUSTER_SOAK_SECONDS)>0||Number(process.env.MGU_CLUSTER_BACKGROUND_SECONDS)>0)return run(30,true);
+    if(Number(process.env.MGU_CLUSTER_DELAY_MS)>0||Number(process.env.MGU_CLUSTER_SOAK_SECONDS)>0||Number(process.env.MGU_CLUSTER_BACKGROUND_SECONDS)>0)return run(30,true);
     await run(30,false);await run(60,true);await run(30,true,true);
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -352,6 +352,16 @@ test('Maps layout hands over only after applied geometry and an acknowledged hol
     const first=services.messages.find(message=>message.op==='layer');
     assert.deepEqual([first.target,first.hosted,first.x,first.y,first.w,first.h],['panel','map',520,347,500,281]);
     assert.equal(first.host_token,91);
+    video.setSize(75);video.setSize(50);video.setSize(160);video.cycleZoom();video.setSize(100);
+    await wait(()=>services.messages.filter(m=>m.op==='set').length===3);
+    assert.deepEqual(services.messages.filter(m=>m.op==='set'),[
+        {op:'set',ref:1,x:582,y:382,w:375,h:210,host_token:91},
+        {op:'set',ref:1,x:645,y:417,w:250,h:140,host_token:91},
+        {op:'set',ref:1,x:520,y:347,w:500,h:281,host_token:91}
+    ]);
+    assert(!services.messages.some(m=>m.op==='video_zoom'||m.op==='drop'));
+    assert.equal(services.messages.filter(m=>m.op==='layer').length,1);
+    assert(!services.holds.includes(0));
     assert.equal(first.exclusive,0);
     services.host({shown:0,x:480,y:320,w:640,h:400});
     await wait(()=>services.holds.includes(0));
@@ -396,4 +406,52 @@ test('iDrive 8 follows the actual Maps slot and drops the layer before returning
     await wait(()=>services.holds.includes(0));
     assert.deepEqual(services.messages.slice(-2).map(m=>m.op),['drop','status']);
     assert.equal(reason,'');
+});
+
+test('Delayed requests consume a fresh presentation once, without background pixel reads',async()=>{
+    const page=videoContext();
+    let present,reads=0;
+    page.document.addEventListener=page.document.removeEventListener=()=>{};
+    page.video.requestVideoFrameCallback=fn=>{present=fn;return 42;};
+    page.video.cancelVideoFrameCallback=()=>{};
+    const canvas=page.document.createElement();
+    const context=canvas.getContext(),read=context.getImageData;
+    context.getImageData=()=>{reads++;return read();};
+    page.document.createElement=()=>({getContext:()=>context});
+    const ctx=vm.createContext(Object.assign(page,{setTimeout,clearTimeout}));
+    const first=vm.runInContext(captureScript,ctx);
+    present();await first;
+    present();assert.equal(reads,1);
+    const immediate=vm.runInContext(pinnedCall,ctx);
+    assert.equal(typeof immediate,'string');
+    assert.equal(reads,2);
+    const pending=vm.runInContext(pinnedCall,ctx);
+    assert.equal(typeof pending.then,'function');
+    present();await pending;
+    assert.equal(reads,3);
+    present();page.video.mediaKeys={};
+    assert.equal(vm.runInContext(pinnedCall,ctx),null);
+    assert.equal(reads,3);
+});
+
+test('Cluster size applies on first frame and live zoom stays inside the same layer',async t=>{
+    const services=await clusterServices(null,{cluster:1},{ev:'hello',backend:'id7',targets:'map:640x360',video_zoom:1});
+    let parked=true;
+    const video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,
+        standalone:()=>true,allowed:()=>parked,capture:()=>Buffer.alloc(ATLAS_BYTES),failed:()=>{parked=false;}});
+    t.after(()=>{video.stop();return services.close();});
+    const wait=async fn=>{
+        for(let i=0;i<180;i++){if(fn())return;await new Promise(resolve=>setTimeout(resolve,10));}
+        assert.fail('Timed out waiting for '+fn);
+    };
+    video.setSize(50);video.update();
+    await wait(()=>services.frameCount()>0);
+    const layer=services.messages.find(m=>m.op==='layer');
+    assert.deepEqual([layer.x,layer.y,layer.w,layer.h],[160,90,320,180]);
+    video.cycleZoom();video.cycleZoom();video.cycleZoom();
+    parked=false;video.cycleZoom();video.setSize(100);video.update();
+    await wait(()=>services.holds.includes(0));
+    assert.deepEqual(services.messages.filter(m=>m.op==='video_zoom').map(m=>m.zoom),[125,150,100]);
+    assert(!services.messages.some(m=>m.op==='set'));
+    assert.equal(video.canZoom,false);
 });

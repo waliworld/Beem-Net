@@ -8,7 +8,7 @@ function historyURL(url){try{const parsed=new (require('url').URL)(url);for(cons
 class BrowserState{
     constructor(directory,options){
         this.deferHistory=!!(options&&options.deferHistory);
-        this.file=path.join(directory,'browser-state.json');this.data={homepage:'',autoHide:false,zoom:100,historyEnabled:true,blockAds:false,tablet:true,sharp:false,passengerVideo:false,history:[],bookmarks:[],quick:[]};
+        this.file=path.join(directory,'browser-state.json');this.data={homepage:'',autoHide:false,zoom:100,clusterSize:100,historyEnabled:true,blockAds:false,tablet:true,sharp:false,passengerVideo:false,history:[],bookmarks:[],quick:[]};
         try{if(fs.statSync(this.file).size<524288){const saved=JSON.parse(fs.readFileSync(this.file,'utf8'));for(const key of Object.keys(this.data))if(saved&&Object.prototype.hasOwnProperty.call(saved,key))this.data[key]=saved[key];}}catch(e){}
         this.data.history=(Array.isArray(this.data.history)?this.data.history:[]).filter(i=>i&&Policy.allowed(i.url)).map(i=>({url:historyURL(i.url),title:Metadata.title(i.title),count:Number.isFinite(i.count)?Math.max(0,i.count):0,at:Number.isFinite(i.at)?i.at:0})).slice(0,120);
         this.data.bookmarks=(Array.isArray(this.data.bookmarks)?this.data.bookmarks:[]).filter(i=>i&&Policy.allowed(i.url)).map(i=>({url:i.url,title:Metadata.title(i.title)})).slice(0,80);
@@ -16,6 +16,7 @@ class BrowserState{
         this.data.quick=(Array.isArray(this.data.quick)?this.data.quick:[]).filter(i=>i&&Policy.allowed(i.url)).map(i=>({url:i.url,title:Metadata.title(i.title)})).slice(0,QUICK_MAX);
         if(!Policy.allowed(this.data.homepage))this.data.homepage='';
         if(ZOOMS.indexOf(this.data.zoom)<0)this.data.zoom=100;
+        if(![50,75,100].includes(this.data.clusterSize))this.data.clusterSize=100;
         if(typeof this.data.autoHide!=='boolean')this.data.autoHide=false;
         if(typeof this.data.blockAds!=='boolean')this.data.blockAds=false;
         this.data.tablet=this.data.tablet!==false;
@@ -43,6 +44,8 @@ class BrowserState{
     set(key,value){
         if(key==='homepage'){
             if(value!==''&&!Policy.allowed(value))return false;
+        }else if(key==='clusterSize'){
+            if(![50,75,100].includes(value))return false;
         }else if(key==='zoom'){
             if(ZOOMS.indexOf(value)<0)return false;
         }else if(!['autoHide','historyEnabled','blockAds','sharp','tablet'].includes(key)||typeof value!=='boolean')return false;

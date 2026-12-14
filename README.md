@@ -10,7 +10,12 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.28** · Eligible fullscreen videos switch automatically to the
+**New in 1.2.29** · Choose **50%**, **75%** or **Fit** next to **Play on cluster**.
+The size is saved and adjusts live inside the MGU Maps window. On supported
+renderers, **Zoom** crops the picture inside that area. Beem-Net now checks for
+a new picture during each frame transfer to reduce delays on busy head units.
+
+**1.2.28** · Eligible fullscreen videos switch automatically to the
 head unit’s shared-memory video layer. Audio, subtitles, site controls and phone
 input stay with the website. Netflix and encrypted videos keep their regular
 browser display. Unsupported renderers fall back automatically.
