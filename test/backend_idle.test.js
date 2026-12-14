@@ -17,6 +17,7 @@ function fixture(){
         './remote_control':{RemoteControl:class extends EE{
             constructor(){super();remote=this;}stop(){this.token=null;}destroy(){this.destroyed=true;}
         }},
+        './web_video':require('../src/web_video'),
         './native_movie':class{stop(){}},'./browser_audio_bridge':class{},
         './secure_browser_data':{SecureBrowserData:class{}},
         './frame_delta':require('../src/frame_delta'),'./ipc_protocol':require('../src/ipc_protocol'),

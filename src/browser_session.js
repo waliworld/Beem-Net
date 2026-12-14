@@ -10,6 +10,18 @@ const InputEvents=require('./input_events');
 let JPEG=null;try{JPEG=require('./jpeg_frame.node');}catch(e){}
 const monotonic=()=>{const t=process.hrtime();return t[0]*1000+t[1]/1e6;};
 
+// Use the normal Chromium GPU sandbox only on units with a usable Intel
+// render node and the VA-API ABI expected by the packaged Linux engine.
+// No new group memberships, forced driver selection or GPU blocklist changes.
+function intelVideo(){
+    try{
+        fs.accessSync('/dev/dri/renderD128',fs.constants.R_OK|fs.constants.W_OK);
+        if(fs.readFileSync('/sys/class/drm/renderD128/device/vendor','utf8').trim()!=='0x8086')return false;
+        return ['/usr/lib','/usr/lib64','/usr/lib/x86_64-linux-gnu'].some(dir=>
+            fs.existsSync(dir+'/libva.so.2')&&fs.existsSync(dir+'/libva-drm.so.2')&&
+            ['i965','iHD'].some(driver=>fs.existsSync(dir+'/dri/'+driver+'_drv_video.so')));
+    }catch(ignore){return false;}
+}
 class BrowserSession extends EventEmitter {
     constructor(options) {
         super();this.options=options;this.gate=options.gate;this.child=null;this.pipe=null;
@@ -60,8 +72,11 @@ class BrowserSession extends EventEmitter {
         // Run the ordinary Chromium browser on its built-in offscreen display.
         // Keep the existing software WebGL capability without requiring an X
         // server, GPU device access, or a different engine package.
+        const accelerated=!this.options.mediaDisabled&&!this.gpuFailed&&intelVideo();
+        const graphics=accelerated?['--enable-gpu','--use-gl=angle','--use-angle=gl','--enable-features=AcceleratedVideoDecodeLinuxGL']:
+            ['--disable-gpu','--use-gl=angle','--use-angle=swiftshader'];
         const args=['--ozone-platform=headless','--ozone-override-screen-size='+this.viewport.width+','+this.viewport.height,
-            '--disable-gpu','--use-gl=angle','--use-angle=swiftshader',
+            ...graphics,
             '--remote-debugging-pipe','--no-first-run','--no-default-browser-check','--lang='+this.locale,'--accept-lang='+Identity.languages(this.locale).join(','),
             '--disable-sync','--disable-background-networking','--disable-extensions','--disable-component-update',
             '--disable-breakpad','--disable-dev-shm-usage','--disk-cache-size=67108864','--media-cache-size=16777216',
@@ -88,7 +103,7 @@ class BrowserSession extends EventEmitter {
         const pipe=this.pipe=new CdpPipe(child.stdio[3],child.stdio[4]);
         child.on('error',e=>{this.emit('fault',e);this.stop('Browser konnte nicht starten');});
         child.stderr.on('data',data=>{const text=data.toString('utf8',0,16000).slice(0,4000);this.audio.observe(text);this.emit('diagnostic',text.slice(0,1000));});
-        child.once('exit',(code,signal)=>{if(this.child===child){this.stop('Browser beendet ('+(signal||code)+')');}});
+        child.once('exit',(code,signal)=>{if(this.child===child){if(accelerated)this.gpuFailed=true;this.stop('Browser beendet ('+(signal||code)+')');}});
         pipe.on('closed',()=>{if(this.pipe===pipe)this.stop('Browser-Verbindung beendet');});
         pipe.on('event',event=>{if(epoch===this.epoch)this.event(event);});
         try {
@@ -107,7 +122,17 @@ class BrowserSession extends EventEmitter {
             this.requireAllowed();if(this.pipe!==pipe||this.epoch!==epoch)throw new Error('Browserstart abgebrochen');
             this.restoringTabs=false;this.checkpointTabs();
             this.emit('started');this.scheduleCookieCheckpoint();
-        } catch(e) {this.stop('Browserstart fehlgeschlagen');this.restoringTabs=false;throw e;}
+        } catch(e) {
+            const retry=accelerated&&this.child===child&&this.epoch===epoch&&this.gate.check().allowed;
+            this.stop('Browserstart fehlgeschlagen');this.restoringTabs=false;
+            if(retry){
+                this.gpuFailed=true;
+                const stopped=this.epoch;
+                await this.closing;
+                if(this.epoch===stopped&&!this.child&&this.gate.check().allowed)return this.start(url,launchOptions);
+            }
+            throw e;
+        }
     }
     send(method,params,timeoutMs) {
         if(!this.pipe||!this.session)return Promise.reject(new Error('Browser nicht verbunden'));
@@ -207,6 +232,15 @@ class BrowserSession extends EventEmitter {
         this.pendingFrame={params,ack,epoch:this.epoch,view:this.pageGeneration};
         this.pumpFrames();
     }
+    restorePageImage(){
+        // A paused player can be the final paint. Reissue it even if
+        // Chromium never sends another screencast frame.
+        const last=this.lastScreencast;
+        if(!this.pendingFrame&&last&&last.video&&last.epoch===this.epoch&&last.view===this.pageGeneration){
+            this.pendingFrame={params:{data:last.data},ack:()=>{},epoch:last.epoch,view:last.view};
+            this.frontendDrained();this.pumpFrames();
+        }
+    }
     frontendDrained(){
         // Wake a blocked decoder as soon as the socket drains. pumpFrames
         // still enforces the ordinary frame interval and the session gate.
@@ -262,6 +296,12 @@ class BrowserSession extends EventEmitter {
             if(!same&&epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed&&this.listenerCount('screencastJpeg'))this.emit('screencastJpeg',{data:encoded,type:JPEG?'image/jpeg':'image/png'});
             if(this.phoneDisplay){
                 if(epoch===this.epoch&&view===this.pageGeneration)this.lastScreencast={epoch,view,data:p.params.data,frame:null};
+                return null;
+            }
+            if(JPEG&&epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed&&
+                this.options.videoOutput&&this.options.videoOutput(encoded)){
+                this.performance.videoFrames=(this.performance.videoFrames||0)+1;
+                this.lastScreencast={epoch,view,data:p.params.data,video:true};
                 return null;
             }
             return Promise.resolve(JPEG?JPEG.decode(encoded):PNG.decode(encoded)).then(frame=>{

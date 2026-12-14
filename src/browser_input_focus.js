@@ -4,6 +4,26 @@
 const focused='document.activeElement';
 const markControl=function(element){
     if(!element.style||element.tagName==='BODY'||element.tagName==='HTML')return;
+    // A deliberate controller dwell prepares one likely destination. Only
+    // prefetch a public, same-origin watch page with a bare video ID.
+    if(element.tagName==='A'&&element.href&&typeof location!=='undefined'&&/^https:\/\/(www|m)\.youtube\.com$/.test(location.origin)){
+        let url;try{url=new URL(element.href);}catch(ignore){}
+        if(url&&url.origin===location.origin&&url.pathname==='/watch'&&/^[a-zA-Z0-9_-]{11}$/.test(url.searchParams.get('v')||'')){
+            const href=url.origin+'/watch?v='+url.searchParams.get('v');
+            clearTimeout(document.__beemDwell);
+            document.__beemDwell=setTimeout(()=>{
+                if(document.hidden||document.activeElement!==element||document.fullscreenElement||
+                    navigator.connection&&navigator.connection.saveData||
+                    Array.from(document.querySelectorAll('video')).some(v=>!v.paused&&!v.ended))return;
+                const last=document.__beemHint;
+                if(last&&(last.href===href||Date.now()-last.at<10000))return;
+                if(last)last.remove();
+                const hint=document.createElement('link');
+                hint.rel='prefetch';hint.as='document';hint.href=href;hint.at=Date.now();
+                document.head.appendChild(hint);document.__beemHint=hint;
+            },1000);
+        }
+    }
     const style=element.style,properties=[['outline-width','3px'],['outline-style','solid'],['outline-color','rgb(120, 191, 255)'],['outline-offset','3px']];
     if(properties.every(([name,value])=>style.getPropertyValue(name)===value&&style.getPropertyPriority(name)==='important'))return;
     const previous=properties.map(([name])=>[style.getPropertyValue(name),style.getPropertyPriority(name)]);

@@ -5,7 +5,7 @@ const path=require('path');
 const {spawn}=require('child_process');
 const {PassThrough}=require('stream');
 const removeProfile=require('./remove_profile');
-const {framePath,MovieFrames}=require('./movie_surface');
+const {framePath,MovieFrames,openSurface}=require('./movie_surface');
 const {O_RDWR,O_NOFOLLOW,O_NONBLOCK}=fs.constants;
 const SOURCE='/proc/self/fd/3';
 const INPUT=['-protocol_whitelist','file,pipe','-enable_drefs','0','-use_absolute_path','0','-f','mov'];
@@ -80,23 +80,18 @@ class NativeMovie {
     }
     async prepare(inputId,token){
         if(this.active)throw new Error('A movie is already open');
-        const filename=framePath(this.options.uid,token);
+        framePath(this.options.uid,token);
         const owner=this.options.decoderOwner||0;
         const binary=decoder(this.options.decoders,'ffmpeg',owner),probeBinary=decoder(this.options.decoders,'ffprobe',owner);
         const input=this.options.openDownload(inputId);
         const session=this.active={token,input,binary,phase:'preparing'};
-        session.preparation=this.open(session,filename,probeBinary);
+        session.preparation=this.open(session,probeBinary);
         try{return await session.preparation;}
         catch(error){await this.stop(token);throw error;}
     }
-    async open(session,filename,probeBinary){
+    async open(session,probeBinary){
         this.check(session);
-        const stat=fs.lstatSync(filename);
-        if(!stat.isFile())throw new Error('Invalid movie surface');
-        session.fd=fs.openSync(filename,O_RDWR|O_NOFOLLOW|O_NONBLOCK);
-        const opened=fs.fstatSync(session.fd);
-        if(!opened.isFile()||opened.ino!==stat.ino||opened.dev!==stat.dev||opened.nlink!==1||opened.uid!==this.options.uid||
-            opened.gid!==this.options.uid||opened.size!==0||(opened.mode&0o777)!==0o660)throw new Error('Invalid movie surface');
+        session.fd=openSurface(this.options.uid,session.token);
         const metadata=await probe(session,probeBinary);
         this.check(session);
         const track=session.track=tracks(metadata);
@@ -132,7 +127,14 @@ class NativeMovie {
         const {audio,video,width,height}=session.track;
         if(audio!==null&&!this.options.audio.open)throw new Error('Vehicle audio is unavailable');
         const filter='scale='+width+':'+height+':out_color_matrix=bt709:out_range=tv,setsar=1,fps=30:start_time=0';
-        const args=['-nostdin','-v','error','-max_alloc','67108864','-filter_threads','1','-threads','2',...INPUT,'-i',SOURCE,
+        // Let the installed decoder pick an available device and fall
+        // back to software if no supported hardware decoder is present.
+        let hw=[];
+        try{
+            fs.accessSync('/dev/dri/renderD128',fs.constants.R_OK|fs.constants.W_OK);
+            hw=['-hwaccel','auto'];
+        }catch(ignore){}
+        const args=['-nostdin','-v','error','-max_alloc','67108864','-filter_threads','1','-threads','2',...hw,...INPUT,'-i',SOURCE,
             '-map','0:'+video,'-vf',filter,'-pix_fmt','yuv420p','-threads','1','-c:v','rawvideo','-f','rawvideo','pipe:1'];
         if(audio!==null)args.push('-map','0:'+audio,'-af','aresample=48000:async=1:first_pts=0','-ac','2','-c:a','pcm_s16le','-f','s16le','pipe:4');
         const child=session.child=spawn(session.binary,args,{env:ENV,stdio:['ignore','pipe','ignore',session.input.stream.fd,audio===null?'ignore':'pipe']});

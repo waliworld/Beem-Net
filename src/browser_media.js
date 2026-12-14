@@ -102,7 +102,10 @@ const snapshot=`JSON.stringify((()=>{
     const watchPage=typeof location!=="undefined"&&(${youtubeVideoURL.toString()})(location.href);
     const adPlaying=watchPage&&!!document.querySelector("#movie_player.ad-showing");
     const issue=adPlaying?"":(${playbackIssue.toString()})(v,playerMode,watchPage);
-    return {issue,adPlaying,hasMedia:elements.length>0||!!customRoot,domPlayerAccessible,playing,audible,
+    const videoLayer=!!(f&&v&&domPlayerAccessible&&!customRoot&&!adPlaying&&!issue&&!v.paused&&!v.ended&&
+        !v.mediaKeys&&!v.srcObject&&v.readyState>=2&&v.videoWidth&&v.videoHeight&&
+        !/(^|\\.)netflix\\.com$/i.test(location.hostname));
+    return {issue,adPlaying,videoLayer,hasMedia:elements.length>0||!!customRoot,domPlayerAccessible,playing,audible,
         fullscreen:!!f,fullscreenFrame:!!f&&/^(IFRAME|FRAME)$/.test(f.tagName),customPlayer:!!customRoot,
         rootTag:root&&root.tagName||"",playerMode,hasSiteControls,customSiteControls,controlCount:buttons.length,
         paused:v?!!v.paused:true,muted:v?!!v.muted:false,currentTime:v&&Number.isFinite(v.currentTime)?v.currentTime:0,

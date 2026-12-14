@@ -21,6 +21,17 @@ const now=()=>{const t=process.hrtime();return t[0]*1000+t[1]/1e6;};
 const gate={onBlock:null,check(){return {allowed:allowed&&now()-updated>=0&&now()-updated<1500};}};
 let clusterOnly=null;
 const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>!clusterOnly&&gate.check().allowed,generation:()=>generation,reuseBuffers:true});
+const WebVideo=require('./web_video');
+let videoEligible=false;
+const webVideo=new WebVideo(APP_UID,value=>{
+    if(!value.ready)frameSender.reset();
+    if(owner)owner.json({event:'videoLayer',value});
+});
+function endVideo(){
+    if(!webVideo.active)return;
+    webVideo.close();
+    if(allowed&&!clusterOnly)browser.restorePageImage();
+}
 const audioGid=Number(process.env.MGU_BROWSER_AUDIO_GID);
 // Same firmware marker as BeeMTube2. Choose once, independently of a
 // renderer reconnect or a late change in screen size.
@@ -30,13 +41,14 @@ const vehicleAudio=dynamic||Number.isInteger(audioGid)&&audioGid>0&&audioGid<=65
 // A drained IPC socket does not mean the second hop to the display
 // is ready. Keep the compressed frame until both hops can use it.
 // A paired phone also consumes the screencast while menus cover the page.
-const browser=new Browser({gate,frameReady:()=>frameSender.canSend()&&(!owner.holdFrames||!!remote.token),mediaDisabled:false,
+const browser=new Browser({gate,
+    videoOutput:jpeg=>!!(webVideo.active&&owner&&!owner.holdFrames&&!clusterOnly&&gate.check().allowed&&webVideo.write(jpeg)),frameReady:()=>frameSender.canSend()&&(!owner.holdFrames||!!remote.token),mediaDisabled:false,
     keepFrameCurrent:()=>!!(owner&&owner.holdFrames&&!clusterOnly),
     cdmConfig:'/var/opt/mgu-browser/cdm.json',cdmBundledDirectory:path.join(__dirname,'..','WidevineCdm'),
     cdmStoreRoot:'/var/opt/beem-net-cdm',cdmPackageRoot:'/var/opt/beem-net-widevine',
     binary:'/var/opt/mgu-browser/current/browser-launch',profileRoot:'/var/opt/mgu-browser/work/profiles',fileRoot:'/var/opt/mgu-browser/data/files',profileStore,viewport:{width:1280,height:384},vehicleAudio,env:{FONTCONFIG_FILE:ENGINE+'/fonts.conf',CHROME_DEVEL_SANDBOX:ENGINE+'/chrome-sandbox'}});
 function stop(reason){
-    clusterOnly=null;
+    clusterOnly=null;videoEligible=false;webVideo.close();
     allowed=false;remote.stop('closed');frameSender.reset();movie.stop();browser.stop(reason);phase='idle';status();
 }
 const {RemoteControl}=require('./remote_control');
@@ -49,6 +61,13 @@ const movie=new NativeMovie({uid:APP_UID,decoders:'/var/opt/mgu-browser/native-c
 remote.on('remote',value=>{
     if(owner)owner.json({event:'remote',value});
     if(value.event==='display'){frameSender.reset();browser.setPhoneDisplay(value.phoneDisplay);}
+});
+browser.on('media',m=>{
+    videoEligible=!!(m&&m.fullscreen&&m.videoLayer);
+    if(!videoEligible)endVideo();
+});
+for(const event of ['tabSelected','navigation','blocked'])browser.on(event,()=>{
+    videoEligible=false;webVideo.close();
 });
 browser.on('frame',frame=>frameSender.send(frame));
 ['started','blocked','fault','version','navigation','location','navigationState','loading','input','tabs','tabSelected','media','dialog','files','fileChooser','permission','privacy','find','findOpen','auth','viewport'].forEach(event=>browser.on(event,value=>{if(['navigation','tabSelected','blocked'].includes(event))frameSender.reset();if(owner)owner.json({event,value:event==='fault'?String(value&&value.message||value):value});}));
@@ -102,7 +121,7 @@ const server=net.createServer(socket=>{
     let uid;try{uid=peer.peerUid(socket._handle.fd);}catch(e){socket.destroy();return;}
     if(uid!==APP_UID||owner||shuttingDown){socket.destroy();return;}
     clearTimeout(idleTimer);
-    const channel=owner=new Channel(socket);channel.json({event:'ready'});
+    const channel=owner=new Channel(socket);channel.json({event:'ready',value:{videoLayer:!!webVideo.codec}});
     if(lastNetwork)channel.json({event:'network',value:lastNetwork});
     status();
     channel.on('closed',()=>{if(owner===channel){owner=null;stop('Browser-App getrennt');scheduleIdle(5000);}});
@@ -129,6 +148,7 @@ const server=net.createServer(socket=>{
             if(allowed&&!next)stop('Browser nicht im Vordergrund');
             const entering=next&&!allowed;
             allowed=next;if(changed)status();
+            if(source||changed)webVideo.close();
             if(next&&resume)browser.frontendDrained();
             if(entering&&(!lastNetwork||now()-lastNetworkProbe>15000))probe();
             return;
@@ -155,6 +175,11 @@ const server=net.createServer(socket=>{
                 case 'authReply':try{result=await browser.authReply(message.authId,{username:message.username,password:message.password,cancel:message.cancel});}finally{message.password=null;}break;
                 case 'dialogReply':result=await browser.dialogReply(message.dialogId,message.accept,message.promptText);break;
                 case 'files':result=browser.fileStatus();break;
+                case 'webVideo':
+                    if(!message.token){endVideo();break;}
+                    browser.requireAllowed();
+                    if(!videoEligible||movie.active||browser.phoneDisplay||message.generation!==generation)throw Error('Video layer unavailable');
+                    webVideo.open(message.token);break;
                 case 'moviePrepare':result=await movie.prepare(message.downloadId,message.token);break;
                 case 'moviePlay':movie.play(message.token);break;
                 case 'movieAudio':result=await movie.route(message.token,message.enabled,message.preferPath);break;

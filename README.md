@@ -10,7 +10,17 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.27** · Beem-Net starts Chromium with one fewer hidden page and skips
+**New in 1.2.28** · Eligible fullscreen videos switch automatically to the
+head unit’s shared-memory video layer. Audio, subtitles, site controls and phone
+input stay with the website. Netflix and encrypted videos keep their regular
+browser display. Unsupported renderers fall back automatically.
+
+Resting the controller on a YouTube link for a second can prefetch its watch page
+when playback is idle and data saver is off. This can contact YouTube before you
+press Play. A direct HTTPS MP4 can retry a network failure once from the last
+observed position. Adaptive streams keep the site’s buffer and recovery logic.
+
+**1.2.27** · Beem-Net starts Chromium with one fewer hidden page and skips
 rebuilding unchanged Home, Library and Settings screens. Small animations send only
 the changed area. Video with side bars can reuse the same memory for successive
 frames. Playback quality, Widevine, downloads and the phone and cluster controls
@@ -162,7 +172,11 @@ New in Beta 3:
   one public instance - if it is down, pick another from <https://instances.invidious.io/> and bookmark it),
   PeerTube (through Sepia Search) and the Internet Archive's films, next to Wikipedia, DuckDuckGo and YouTube.
 
-Web videos still use Chromium's page image pipeline. [BeeMTube2](https://github.com/waliworld/iDrive8-RideTube)
+Chromium handles web playback and still captures the full page. On compatible
+Intel systems with a render device and VA-API 2 libraries, it can try accelerated
+decoding. The fullscreen fast path sends the captured JPEG directly into I420
+planes in shared memory, skipping RGBA conversion and the large image transfers
+through the app. Hardware decode depends on firmware, drivers and access. [BeeMTube2](https://github.com/waliworld/iDrive8-RideTube)
 is a separate YouTube player for iDrive 8. Netflix and Disney+ require a supported DRM module and device approval.
 
 ### Native MP4 playback preview
@@ -236,7 +250,7 @@ If it does not open a page, a photo of what the screen says is what helps.
   each unit's screen description - and places its page for the iDrive 8 screen too
   ([src/browser_layout.js](src/browser_layout.js)); on iDrive 7 the placement is upstream's.
 - **The service** uses upstream's 0.16.1 package with updates from [src/](src/) and [runtime/](runtime/) and a
-  rebuilt [audio bridge](native/audio_bridge.c). The release builder checks the bridge's ABI before packaging it.
+  rebuilt [audio bridge](native/audio_bridge.c) and [video helper](native/video_planes.c). The release builder checks the bridge's ABI before packaging it.
 - **The engine** is upstream's published Chromium package, byte for byte.
 - **Protected playback** contains the licensed Widevine module. All four packages declare support for iDrive 7 and 8.
 

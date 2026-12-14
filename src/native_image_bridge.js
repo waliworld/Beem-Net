@@ -81,12 +81,15 @@ function install(){
     RenderClient.prototype._reset=function(){this.registeredMovie=null;return oldReset.call(this);};
     RenderClient.prototype._data=function(data){
         // The kit reads this handshake but keeps only the touch/controller bits.
-        if(!this.ready){
+        if(!this.ready||this.registeredMovie){
             const bytes=Buffer.concat([this.inbuf,data]);
             for(let i=0;i+8<=bytes.length;){
                 const type=bytes.readUInt32LE(i),length=bytes.readUInt32LE(i+4);
                 if(i+8+length>bytes.length)break;
                 if(type===0x4d520101&&length>=12)this.movieCap=!!(bytes.readUInt32LE(i+16)&16);
+                // The daemon reports a refused video file without closing
+                // the connection. Stop offering the layer on this connection.
+                if(type===103&&this.registeredMovie)this.movieCap=false;
                 i+=8+length;
             }
         }

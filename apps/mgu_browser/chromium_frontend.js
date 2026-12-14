@@ -320,6 +320,7 @@ mgu.run({async start(ctx){
     });
     async function openMovie(item){
         if(movie||movieClosing||!pictureAllowed()||!nativeBridge.movieSupported(ctx.display))return;
+        releaseStream();
         const surface=createSurface(),state=movie={surface,name:item.name,playing:false};
         keyboard=null;findBar=false;webMode=false;page=null;finger=null;pendingLaunch=false;
         ctx.display.focusKey='tgt:movie-close';
@@ -486,7 +487,46 @@ mgu.run({async start(ctx){
         // mistaken for the previous upload. Drop the full RGBA and patch.
         setImage(id,1,1,Buffer.alloc(4));nativeBridge.markDirty(id,null);
     }
+    // Keep the page alive for sound, seek, subtitles, phone and cluster.
+    // Switch the image only after the renderer's first complete frame.
+    let videoCap=false,streamSurface=null,videoRetry=0;
+    function releaseStream(notifyBackend=true){
+        const surface=streamSurface;
+        if(!surface)return;
+        streamSurface=null;lastWebDraw=null;
+        if(surface.ready)nativeBridge.dropMovie(ctx.display);
+        if(notifyBackend&&browser.channel&&!browser.clusterOnly&&gate.check().allowed)
+            browser.request('webVideo',{token:null}).catch(()=>{});
+        try{surface.remove();}catch(e){log.warn(e.message);}
+    }
+    function syncStream(show,display,now){
+        if(!videoCap||!media.videoLayer||!media.fullscreen||!show||!frame||!resized||resizeWork||
+            !nativeBridge.movieSupported(display)||!display.active('MAIN')||landing||panel||keyboard||
+            nativePrompt()||findBar||movie||background||closing||phoneDisplay){
+            releaseStream();return false;
+        }
+        if(!streamSurface&&now>=videoRetry){
+            try{
+                const s=streamSurface=createSurface();
+                s.started=now;
+                browser.request('webVideo',{token:s.token,generation:browser.generation}).catch(()=>{
+                    if(streamSurface===s){videoRetry=Date.now()+30000;releaseStream();}
+                });
+            }catch(ignore){videoRetry=now+30000;releaseStream();}
+        }
+        if(streamSurface&&!streamSurface.ready&&now-streamSurface.started>2000){
+            videoRetry=now+10000;releaseStream();
+        }
+        return !!(streamSurface&&streamSurface.ready);
+    }
+    browser.on('videoLayer',v=>{
+        if(!streamSurface||!v||v.token!==streamSurface.token)return;
+        if(!v.ready){videoRetry=Date.now()+1500;releaseStream(false);}
+        else {streamSurface.ready=true;lastWebDraw=null;}
+        if(renderLoop&&renderLoop.kick)renderLoop.kick();
+    });
     function releaseCenter(){
+        releaseStream();
         lockAdmin();
         lastWebDraw=lastMenuKey=null;frame=null;page=null;finger=null;
         if(controllerInput){Promise.resolve(controllerInput.close()).catch(()=>{});controllerInput=null;}
@@ -538,7 +578,7 @@ mgu.run({async start(ctx){
         }
         wasVisible=v;if(v&&pendingLaunch)launch();
     };
-    browser.on('ready',()=>{serviceReady=true;resized='';if(!browser.child){pendingLaunch=true;if(!frame)landing=true;}launch();});
+    browser.on('ready',caps=>{videoCap=!!(caps&&caps.videoLayer);serviceReady=true;resized='';if(!browser.child){pendingLaunch=true;if(!frame)landing=true;}launch();});
     browser.on('frame',f=>{
         if(phoneDisplay||background)return;
         frame=f;setImage(IMAGE,f.width,f.height,f.rgba);nativeBridge.markDirty(IMAGE,f.dirty,f.patch);
@@ -558,7 +598,7 @@ mgu.run({async start(ctx){
     });
     function setPhoneDisplay(active){
         if(phoneDisplay===active)return;
-        phoneDisplay=active;frame=page=finger=null;lastWebDraw=lastMenuKey=null;
+        releaseStream();phoneDisplay=active;frame=page=finger=null;lastWebDraw=lastMenuKey=null;
         browser.cancelController();clusterVideo.stop();
         if(active){panel=keyboard=null;draft='';findBar=false;reading=false;}
         webMode=active||landing?false:'scroll';
@@ -573,6 +613,7 @@ mgu.run({async start(ctx){
         }
     });
     browser.on('tabSelected',t=>{
+        releaseStream(false);
         resumeAtSecond=0;
         if(!clusterPin)clusterVideo.stop();
         resetVideoPressure();resetResize();
@@ -583,6 +624,7 @@ mgu.run({async start(ctx){
         if(ctx.display)ctx.display.focusKey=landing?'tgt:urlbar':null;
     });
     browser.on('blocked',reason=>{
+        releaseStream(false);
         store.flushHistory();
         if(reason==='Browser-Dienst getrennt')serviceReady=false;
         lastWebDraw=lastMenuKey=null;releaseImage(IMAGE);
@@ -619,6 +661,7 @@ mgu.run({async start(ctx){
     browser.on('find',value=>{findState=value||{active:false,query:'',found:false};findBar=!media.fullscreen&&!!findState.active;});
     browser.on('findOpen',()=>openFind());
     browser.on('navigation',url=>{
+        releaseStream(false);
         resumeAtSecond=0;
         if(onSource())returnToMaps();
         else if(!clusterPin)clusterVideo.stop();
@@ -1421,6 +1464,7 @@ mgu.run({async start(ctx){
         }
         const showPicture=pictureAllowed(),display=ctx.display,now=Date.now();
         syncFrameDemand(display,showPicture,false);
+        const streaming=syncStream(showPicture,display,now);
         const width=store.data.sharp?1280:960,capture=captureWidth(showPicture,display,now);
         const hidden=showPicture&&!nativePrompt()&&!findBar&&!panel&&!keyboard&&(media.fullscreen||(!landing&&webMode&&frame&&(reading||(store.data.autoHide&&now-lastAction>6500))));
         const videoPage=showPicture&&frame&&!landing&&!panel&&!keyboard&&!movie&&!findBar&&!nativePrompt()&&!phoneDisplay;
@@ -1452,7 +1496,7 @@ mgu.run({async start(ctx){
             !resizeWork&&!failedSize&&(!media.fullscreen||media.hasSiteControls)){
             const key=[display.place,display.place.extra,display.place.scale,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,loading?Math.floor(now/150):0,
                 canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized,width,capture];
-            key.push(!!shortcut,clusterSource,clusterStarting,!!clusterPin,issue,retrying,!!browser.child);
+            key.push(streaming,!!shortcut,clusterSource,clusterStarting,!!clusterPin,issue,retrying,!!browser.child);
             if(previous&&key.every((value,i)=>previous.key[i]===value)){
                 if(previous.frame===frame){lastWebDraw=previous;return;}
                 const saved=previous.canvas;
@@ -1503,7 +1547,8 @@ mgu.run({async start(ctx){
         else if(!showPicture){cv.text(parkedState().centerReason||'Bild nur im Stand und in P',W/2,280,27,C.muted,{align:'center'});}
         else if(frame&&gate.check().allowed){
             page={x:0,y:top,w:W-(keyboard?SIDE:0),h:bottom-top};
-            cv.image(IMAGE,page.x,page.y,page.w,page.h);
+            if(!streaming||!nativeBridge.drawMovie(display,cv,streamSurface.path,page.x,page.y,page.w,page.h))
+                cv.image(IMAGE,page.x,page.y,page.w,page.h);
             if(lastWebDraw&&cv.u&&display.gpu.native){lastWebDraw.canvas=cv;lastWebDraw.end=cv.n;}
             if(!keyboard&&!media.fullscreen){cv.target(page.x,page.y,page.w,page.h,enterPage,'page-controller');cv.targets[cv.targets.length-1].controllerOnly=true;tipLabels['page-controller']='Webseite steuern';}
         }else{cv.text(loading||browser.child&&!landing?'Seite wird geladen ...':'Browser bereit',W/2,280,27,C.muted,{align:'center'});}
@@ -1542,5 +1587,5 @@ mgu.run({async start(ctx){
         }
         cv.scroll=false;return ui.image('MAIN_GFX',cv);
     });
-    process.once('exit',()=>{store.flushHistory();clusterVideo.stop();if(movie)try{movie.surface.remove();}catch(e){}locale.close();browser.destroy();});
+    process.once('exit',()=>{store.flushHistory();clusterVideo.stop();if(streamSurface)try{streamSurface.remove();}catch(e){}if(movie)try{movie.surface.remove();}catch(e){}locale.close();browser.destroy();});
 }});

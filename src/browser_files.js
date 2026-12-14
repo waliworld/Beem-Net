@@ -87,9 +87,14 @@ module.exports={
         const name=filename(m.name),type=mime(m.type),length=Number(m.length);if(!Number.isInteger(length)||length<0||length>LIMITS.upload||!accepts(c.accept,name,type))return Promise.reject(new Error('File type or size is not allowed'));
         const used=Array.from(b.staged.values()).reduce((n,x)=>n+x.size,0)+Array.from(b.activeUploads.values()).reduce((n,x)=>n+x.reserved,0);if(used+length>LIMITS.uploads)return Promise.reject(new Error('Upload storage is full'));
         const token=id(),folder=path.join(b.uploads,token);directory(folder);const item={id:token,name,type,size:0,path:path.join(folder,name),chooser:c.id,session:c.session,mainSession:c.mainSession,mainTarget:c.tabTarget,frame:c.frame};
-        return new Promise((resolve,reject)=>{let done=false;const output=fs.createWriteStream(path.join(folder,'.partial'),{flags:'wx',mode:0o600});
+        // Reserve the file before subscribing to the input. An immediate
+        // cancel must never race a deferred open that recreates .partial.
+        const partial=path.join(folder,'.partial');
+        let fd;
+        try{fd=fs.openSync(partial,'wx',0o600);}catch(e){removeUpload(item);return Promise.reject(e);}
+        return new Promise((resolve,reject)=>{let done=false;const output=fs.createWriteStream(partial,{fd,autoClose:true});
             const cleanup=()=>{clearTimeout(timer);readable.removeListener('data',data);readable.removeListener('end',ended);readable.removeListener('error',fail);readable.removeListener('aborted',aborted);readable.removeListener('close',closed);b.activeUploads.delete(token);};
-            const fail=e=>{if(done)return;done=true;cleanup();readable.unpipe(output);readable.pause();output.destroy();output.once('close',()=>removeUpload(item));removeUpload(item);reject(e instanceof Error?e:new Error('Upload cancelled'));};
+            const fail=e=>{if(done)return;done=true;cleanup();readable.unpipe(output);readable.pause();output.destroy();removeUpload(item);reject(e instanceof Error?e:new Error('Upload cancelled'));};
             const aborted=()=>fail(new Error('Upload interrupted')),closed=()=>{if(!readable.readableEnded&&!endedInput)aborted();};let endedInput=false;
             const data=chunk=>{item.size+=chunk.length;if(item.size>length||item.size>LIMITS.upload||!context(this,c))fail(new Error('Upload size or page changed'));};
             const ended=()=>{endedInput=true;if(item.size!==length||!context(this,c))fail(new Error('Incomplete upload or page changed'));};

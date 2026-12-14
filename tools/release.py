@@ -41,7 +41,7 @@ ENGINE = ('v0.10.0/mgu-browser-engine%400.1.0.tgz', '0b6a73c964354214262d01f2d9b
 # there is compared with the repository's and replaced where it differs; the release prints which.
 RUNTIME_OURS = {'runtime/': 'runtime/', 'backend/': 'src/'}
 # Beem-Net's own version line for the app and the runtime (upstream's are 0.x under the same ids)
-VERSION = '1.2.27'
+VERSION = '1.2.28'
 CDM_ID = 'beem-net-cdm'
 CDM_VERSION = '1.0.0'  # Change only when the licensed payload changes.
 HMI = ['ID7', 'ID8']
@@ -52,11 +52,11 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def fetch(item, cache):
+def fetch(item, cache, base=UPSTREAM):
     name, want = item
     target = cache / name.split('/')[-1].replace('%40', '@')
     if not target.is_file() or sha(target.read_bytes()) != want:
-        with urllib.request.urlopen(UPSTREAM + name, timeout=120) as source, target.open('wb') as out:
+        with urllib.request.urlopen(base + name, timeout=120) as source, target.open('wb') as out:
             shutil.copyfileobj(source, out, 1 << 20)
     if sha(target.read_bytes()) != want:
         raise SystemExit(target.name + ': not the package pinned here (sha256 differs)')
@@ -191,7 +191,9 @@ def main():
         made['version'] = VERSION
         made['nativeSources']['audio_bridge.c'] = bridge_record['sourceSha256']
         made['builtNative']['helpers']['audio-bridge'] = bridge_record
-        made['beemNet'] = {'upstream': '0.16.1', 'rebuiltHelpers': ['audio-bridge']}
+        made['nativeSources']['video_planes.c'] = plane_record['sourceSha256']
+        made['builtNative']['helpers']['backend/video_planes.node'] = plane_record
+        made['beemNet'] = {'upstream': '0.16.1', 'rebuiltHelpers': ['audio-bridge', 'backend/video_planes.node']}
         if widevine_version:
             made['beemNet']['widevineVersion'] = widevine_version
         return (json.dumps(made, indent=2) + '\n').encode('utf-8')
@@ -211,6 +213,25 @@ def main():
         bridge_record['compiler'] = subprocess.check_output(['gcc', '--version'], text=True).splitlines()[0]
         bridge_record['binutils'] = subprocess.check_output(['readelf', '--version'], text=True).splitlines()[0]
         changed['audio-bridge'] = bridge.read_bytes()
+        # Build against the same libjpeg ABI already shipped in the runtime.
+        source = ROOT / 'native/video_planes.c'
+        plane = Path(temporary) / 'video_planes.node'
+        headers = fetch(('libjpeg62-turbo-dev_2.1.5-4_amd64.deb',
+                         'e687e3c8b24a3aa74974928b8e0b07f6df2442187492d85cbcea7dacd91e3aba'),
+                        cache, 'https://deb.debian.org/debian/pool/main/libj/libjpeg-turbo/')
+        subprocess.run(['dpkg-deb', '-x', str(headers), temporary], check=True)
+        include = Path(temporary) / 'usr/include'
+        with tarfile.open(fetch(RUNTIME, cache), 'r:gz') as package:
+            library = package.extractfile('files/backend/codec/libjpeg.so.62').read()
+            (Path(temporary) / 'libjpeg.so.62').write_bytes(library)
+        node_headers = Path(shutil.which('node')).resolve().parents[1] / 'include/node'
+        subprocess.run(['gcc', '-O3', '-Wall', '-Wextra', '-shared', '-fPIC', '-Wno-deprecated-declarations',
+                        '-I' + str(include), '-I' + str(include / 'x86_64-linux-gnu'), '-L' + temporary,
+                        '-I' + str(node_headers), '-I/usr/include/node', str(source), '-l:libjpeg.so.62',
+                        '-Wl,-rpath,$ORIGIN/codec', '-o', str(plane)], check=True)
+        plane_data = plane.read_bytes()
+        plane_record = {'source': 'native/video_planes.c', 'sourceSha256': sha(source.read_bytes()),
+                        'sha256': sha(plane_data)}
     print('the runtime\'s files that are this repository\'s: ' + ', '.join(sorted(changed)))
     changed['build-provenance.json'] = provenance
     changed['backend/server.js'] = (ROOT / 'backend/server.js').read_bytes()
@@ -219,8 +240,9 @@ def main():
         ROOT / 'backend/mgu-browser-backend.service', ROOT / 'backend/mgu-browser-backend.socket',
         ROOT / 'network/mgu-browser-wifi.service')}
     added_modules = {'backend/' + name: (ROOT / 'src' / name).read_bytes()
-                     for name in ('native_movie.js', 'movie_surface.js', 'cluster_video_source.js', 'browser_playback.js',
+                     for name in ('native_movie.js', 'web_video.js', 'movie_surface.js', 'cluster_video_source.js', 'browser_playback.js',
                                   'remove_profile.js', 'remote_language.js', 'id8_audio_stream.js')}
+    added_modules['backend/video_planes.node'] = plane_data
     added_modules['id8-tone.m4a'] = (ROOT / 'assets/id8-tone.m4a').read_bytes()
     runtime_file = out / ('mgu-browser@' + VERSION + '.tgz')
     runtime = repack(fetch(RUNTIME, cache), runtime_file, ours('Beem-Net service', VERSION), changed, added_modules, units)

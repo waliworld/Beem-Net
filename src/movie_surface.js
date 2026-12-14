@@ -10,6 +10,19 @@ function framePath(uid,token){
     return '/dev/shm/mgu-video-beem-'+uid+'-'+token;
 }
 
+function openSurface(uid,token){
+    const filename=framePath(uid,token);
+    const stat=fs.lstatSync(filename);
+    if(!stat.isFile())throw new Error('Invalid movie surface');
+    const fd=fs.openSync(filename,O_RDWR|O_NOFOLLOW|fs.constants.O_NONBLOCK);
+    try{
+        const opened=fs.fstatSync(fd);
+        if(!opened.isFile()||opened.ino!==stat.ino||opened.dev!==stat.dev||opened.nlink!==1||opened.uid!==uid||
+            opened.gid!==uid||opened.size!==0||(opened.mode&0o777)!==0o660)throw new Error('Invalid movie surface');
+        return fd;
+    }catch(error){fs.closeSync(fd);throw error;}
+}
+
 function createSurface(){
     const token=randomBytes(16).toString('hex');
     const path=framePath(process.getuid(),token);
@@ -25,7 +38,7 @@ function createSurface(){
 // MGVF v1, limited-range BT.709 I420. Publish completed frames only. Copy
 // partial chunks straight into the staging slot to avoid buffering a frame.
 class MovieFrames {
-    constructor(fd,width,height){
+    constructor(fd,width,height,jpeg=false){
         this.fd=fd;
         this.frameSize=width*height*3/2;
         this.sequence=0;
@@ -33,7 +46,7 @@ class MovieFrames {
         this.offset=0;
         this.latest=Buffer.alloc(8);
         const header=Buffer.alloc(HEADER);
-        [0x4656474d,1,width,height,0,0,SLOTS,1].forEach((word,i)=>header.writeUInt32LE(word,i*4));
+        [0x4656474d,1,width,height,0,0,SLOTS,jpeg?0:1,jpeg?1:0].forEach((word,i)=>header.writeUInt32LE(word,i*4));
         fs.ftruncateSync(fd,HEADER+SLOTS*this.frameSize);
         if(fs.writeSync(fd,header,0,HEADER,0)!==HEADER)throw new Error('Incomplete movie header');
     }
@@ -58,4 +71,4 @@ class MovieFrames {
     }
 }
 
-module.exports={createSurface,framePath,MovieFrames};
+module.exports={createSurface,framePath,MovieFrames,openSurface};

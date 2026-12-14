@@ -13,6 +13,7 @@ on:
       - 'network/**'
       - 'runtime/**'
       - 'native/audio_bridge.c'
+      - 'native/video_planes.c'
       - 'release/native_build.py'
       - 'release/build.py'
       - 'tools/**'
@@ -92,11 +93,13 @@ jobs:
       - name: Check the branch build, startup units and playback package
         run: python3 test/store_sources.py dist/release
 
-      - name: Verify the packaged iDrive 8 audio helper
+      - name: Verify the packaged video and iDrive 8 audio helpers
         run: |
           mkdir "$RUNNER_TEMP/player-check"
           tar -xzf dist/release/mgu-browser@*.tgz -C "$RUNNER_TEMP/player-check" \
-            files/audio-bridge files/backend/browser_audio_bridge.js files/id8-tone.m4a
+            files/audio-bridge files/backend/browser_audio_bridge.js files/id8-tone.m4a \
+            files/backend/video_planes.node files/backend/codec/libjpeg.so.62
+          node test/video_planes_smoke.js "$RUNNER_TEMP/player-check/files"
           node test/id8/player_pipe_smoke.js "$RUNNER_TEMP/player-check/files"
 
       - name: Keep Beta 2 as the release beta2 (once)
@@ -119,6 +122,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - 1.2.28 sends compatible fullscreen web video to the native display layer and falls back to regular browser rendering when needed. YouTube controller focus can prepare the watch page. A plain MP4 stream can recover once from a network error. Netflix and Widevine stay on the regular browser path.
           - 1.2.27 removes an unused Chromium page at startup, skips unchanged menu redraws and reduces memory allocations during video playback. Small animations send less data to the display. Widevine, downloads, phone control and cluster playback are included.
           - 1.2.26 fixes delayed input after changing pages and missed scroll gestures. Beem-Net reuses the toolbar between pictures and pauses unnecessary center display updates while menus are open or the renderer is busy.
           - 1.2.25 keeps an established YouTube cluster video playing while parked when you exit fullscreen, switch tabs, or close the Beem-Net window. Reopen Beem-Net and tap **Back to maps** to end the feed. The original video tab needs to stay open.

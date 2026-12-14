@@ -62,6 +62,10 @@ try{
     const installable=validate(prepared.file,work);
     assert.equal(installable.prepare,null,'The donor-prepared app must be ready for installation');
     const nativeDir=path.join(tool.dir,'files/backend');
+    if(provenance.nativeSources['video_planes.c']){
+        const decode=require(path.join(nativeDir,'video_planes.node')).decode;
+        assert.equal(decode(Buffer.alloc(32),Buffer.alloc(64)),0,'Malformed frames must fall back to page rendering');
+    }
     assert.equal(typeof require(path.join(nativeDir,'peer_uid.node')).peerUid,'function');
     assert.equal(typeof require(path.join(nativeDir,'jpeg_frame.node')).decode,'function');
     if(catalogPath){
