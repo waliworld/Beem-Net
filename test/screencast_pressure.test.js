@@ -84,3 +84,18 @@ test('Phone takeover sends encoded frames during iDrive backpressure and restore
         assert.equal(phone.length,1,'Handoff reuses the latest encoded picture');
     }finally{b.destroy();}
 });
+
+test('A busy socket after decode does not lose the last static frame or ACK it twice',async()=>{
+    const {b,ack,frames,valid}=make();
+    let ready=true;
+    b.options.frameReady=()=>ready;
+    try{
+        send(b,10,valid);ready=false;
+        await until(()=>b.waitingForFrontend);
+        assert.equal(frames.length,0);assert.deepEqual(ack,[10]);
+        ready=true;b.frontendDrained();
+        await until(()=>frames.length===1);
+        assert.equal(b.performance.frames,1);
+        assert.deepEqual(ack,[10]);
+    }finally{b.destroy();}
+});

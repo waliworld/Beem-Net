@@ -4,8 +4,13 @@ const fs=require('fs'),path=require('path'),cp=require('child_process');
 // loader/libasound/SmartX plugin, keeping their libc instances separate.
 class VehicleAudioBridge {
     constructor(options){this.options=options;this.child=null;this.ready=false;this.open=false;this.pcmActive=null;this.error='not-started';this.pending=null;this.closing=Promise.resolve();this.routeQueue=Promise.resolve();}
-    status(enabled){return {enabled:enabled!==false,configured:true,route:'mgu-smartx',routeAvailable:enabled!==false&&this.open,prepared:this.ready,
-        bridgeReady:this.ready,pcmActive:this.pcmActive,reason:enabled===false?'media-disabled':this.error||(this.open?'smartx-device-open':'awaiting-audio-route'),speakerVerified:false,testRequired:true};}
+    status(enabled){
+        const dynamic=this.options.dynamic,connected=this.open&&(!dynamic||!!this.stream&&this.stream.connected());
+        const reason=dynamic?(connected?'player-reading':'awaiting-player'):(this.open?'smartx-device-open':'awaiting-audio-route');
+        return {enabled:enabled!==false,configured:true,route:dynamic?'mgu-dynamic':'mgu-smartx',routeAvailable:enabled!==false&&connected,prepared:this.ready,
+            bridgeReady:this.ready,pcmActive:this.pcmActive,reason:enabled===false?'media-disabled':this.error||reason,speakerVerified:false,testRequired:true};
+    }
+    closeStream(){if(this.stream){this.stream.close();this.stream=null;}}
     async start(profile){
         await this.stop();this.error='audio-helper-starting';
         const dir=path.join(profile,'mgu-audio');
@@ -20,12 +25,18 @@ class VehicleAudioBridge {
         }
         const fifo=path.join(dir,'pcm.fifo'),config=path.join(dir,'alsa.conf');
         fs.writeFileSync(config,'pcm.null { type null }\npcm.mgu_file { type file slave.pcm null file "'+fifo+'" format raw }\npcm.mgu_browser { type plug slave { pcm mgu_file rate 48000 channels 2 format S16_LE } }\n',{mode:0o600,flag:'wx'});
-        const args=['--fifo',fifo,'--device','plug:smartx:CarLifeMedia_CF_48_STEREO','--lock','/run/smartx/smartx_CarLifeMedia_CF_48_STEREO_p.lock','--lock-gid',String(this.options.gid)];
+        const args=this.options.dynamic?['--fifo',fifo,'--stream']:['--fifo',fifo,'--device','plug:smartx:CarLifeMedia_CF_48_STEREO','--lock','/run/smartx/smartx_CarLifeMedia_CF_48_STEREO_p.lock','--lock-gid',String(this.options.gid)];
         // Fixtures use a private ALSA file sink; this option is never IPC input.
         if(this.options.fixture){args.splice(4);args[3]=this.options.fixture.device;args.push('--fixture');}
         const command=this.options.loader||this.options.binary;
         if(this.options.loader)args.unshift(this.options.binary);
-        const child=this.child=cp.spawn(command,args,{stdio:['pipe','pipe','ignore'],env:Object.assign({},process.env,this.options.fixture?{MGU_EMULATOR_MODE:'1'}:{},this.options.helperEnv||{})});
+        const stdio=['pipe','pipe','ignore'];
+        if(this.options.dynamic)stdio.push('pipe');
+        const child=this.child=cp.spawn(command,args,{stdio,env:Object.assign({},process.env,this.options.fixture?{MGU_EMULATOR_MODE:'1'}:{},this.options.helperEnv||{})});
+        if(this.options.dynamic){
+            child.stdio[3].on('data',pcm=>{if(this.child===child&&this.stream)this.stream.write(pcm);});
+            child.stdio[3].on('error',()=>{if(this.child===child)this.fail('audio-helper-pipe');});
+        }
         child.stdin.on('error',()=>{if(this.child===child)this.fail('audio-helper-pipe');});
         let buffer='';child.stdout.on('data',chunk=>{if(this.child!==child)return;buffer+=chunk.toString('ascii');if(buffer.length>4096){this.fail('audio-helper-protocol');return;}let at;while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at).trim();buffer=buffer.slice(at+1);this.message(line);}});
         child.once('error',()=>{if(this.child===child)this.fail('audio-helper-unavailable');});
@@ -47,7 +58,7 @@ class VehicleAudioBridge {
         if(this.pending)return Promise.reject(new Error('Audioausgabe wird bereits umgeschaltet'));
         return new Promise((resolve,reject)=>{const pending={event,resolve,reject};this.pending=pending;pending.timer=setTimeout(()=>{if(this.pending===pending){this.pending=null;this.error='audio-helper-timeout';reject(new Error('Audioausgabe antwortet nicht'));this.stop();}},timeout);});
     }
-    fail(code){this.error=code;this.open=false;if(this.pending){const p=this.pending;this.pending=null;clearTimeout(p.timer);p.reject(new Error('Fahrzeug-Audio nicht verfügbar ('+code+')'));}}
+    fail(code){this.closeStream();this.error=code;this.open=false;if(this.pending){const p=this.pending;this.pending=null;clearTimeout(p.timer);p.reject(new Error('Fahrzeug-Audio nicht verfügbar ('+code+')'));}}
     route(enabled){
         const child=this.child;
         const work=this.routeQueue.catch(()=>{}).then(async()=>{
@@ -58,14 +69,23 @@ class VehicleAudioBridge {
                 if(child&&this.child===child)await this.stop();
                 return this.status();
             }
-            if(enabled===this.open)return this.status();
+            if(!enabled)this.closeStream();
+            if(enabled===this.open)return this.stream?Object.assign(this.status(),{streamURL:this.stream.url}):this.status();
+            if(enabled&&this.options.dynamic){
+                const PlayerStream=require('./id8_audio_stream');
+                const stream=this.stream=new PlayerStream();
+                try{await stream.listen();}catch(e){this.closeStream();throw e;}
+                if(this.child!==child||this.stream!==stream)throw new Error('audio-stream-closed');
+            }
             const response=this.wait(enabled?'OPEN':'CLOSED',2500);
             try{child.stdin.write(enabled?'1\n':'0\n');}catch(e){this.fail('audio-helper-pipe');}
-            await response;return this.status();
+            await response;
+            return this.stream?Object.assign(this.status(),{streamURL:this.stream.url}):this.status();
         });
         this.routeQueue=work.catch(()=>{});return work;
     }
     stop(){
+        this.closeStream();
         const child=this.child;this.child=null;this.ready=false;this.open=false;this.pcmActive=null;
         if(this.pending){const p=this.pending;this.pending=null;clearTimeout(p.timer);p.reject(new Error('Audioausgabe beendet'));}
         if(!child)return this.closing;

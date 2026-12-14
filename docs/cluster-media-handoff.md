@@ -1,8 +1,15 @@
 # Beem-Net media input for Faster-ida
 
-The iDrive 7 source selector defaults to **Waze / Navigation**. To use the applied layout, turn on the cluster in Maps on Cluster and choose **Media & streaming → Cluster → Video in the Maps on Cluster layout** in Beem-Net. Open an unprotected YouTube video in fullscreen while stopped in Park. Beem-Net uses the active map slot, the style's map window, or the upper panel's applied size and position. The two manual placement options remain available.
+The source selector defaults to **Waze / Navigation**. For the handoff with MGU Maps (Maps on Cluster 1.7.23 and Phone map service 1.16.18), follow these steps while stopped in Park.
 
-The **Video** row in Maps on Cluster 1.7.19 indicates a map hold. Select the playback source in Beem-Net. The receiver must report an applied map window to use the automatic layout. Beem-Net shows a message if the cluster is off, the receiver is busy, or no window is available.
+1. In MGU Maps, enable **Phone map**, set the size and position, and wait for the map to appear. Leave the style's map window open if using MGU Styles.
+2. Select **Beem-Net Video** in Maps. This releases the control connection. The map remains visible until Beem-Net has a picture.
+3. In Beem-Net, choose **Settings → Media & Streaming → Cluster → Video in the Maps on Cluster layout**. Play an unprotected YouTube watch video in fullscreen. Both the desktop and mobile watch pages work. Keep Beem-Net in front.
+4. Pause or choose **Waze / Navigation** in Beem-Net to return the cluster to navigation.
+
+On iDrive 7 Beem-Net can follow the standalone map, the style's window or the upper panel. It sends the current `host_token` with a hosted layer or move when the renderer provides one. A change of grant invalidates a held automatic placement, even if its coordinates stay the same. Legacy renderers can omit the token.
+
+On iDrive 8 the renderer advertises a center `map` target, typically 874 × 749. Beem-Net fits the picture inside the reported rectangle and waits for the map hold. A compatible Maps service is required. The iDrive 8 handoff has been tested with simulated services. Actual firmware acceptance, speaker output and display latency need vehicle testing. Protected media such as Netflix stays on the center display.
 
 In Beem-Net, open **Settings → Media & Streaming → Cluster** to see the cluster status and the renderer’s reason if it refused or stopped the video. Beem-Net shows the last stop reason after returning to navigation and clears it when you choose a source or video resumes.
 
@@ -14,7 +21,7 @@ Chromium decodes the live page. Beem-Net fits the picture inside a 320 × 180 pr
 
 Beem-Net 1.2.8 requests a 60 fps video layer. Chromium signals a new picture through `requestVideoFrameCallback` so a 30 fps source normally sends 30 distinct pictures per second. The preview has its own timer independent of the 100 ms UI visibility check. Only one capture can be in progress. The frontend skips work while the renderer socket is backed up and respects the renderer’s `fps_cap` until it is cleared. The center browser view keeps its existing 30 fps target.
 
-Run `node test/cluster_video_benchmark.js` on Linux with FFmpeg and Chromium installed. The test uses local generated 30 and 60 fps clips in an intercepted watch page, sends the center picture and cluster preview over IPC, and counts consecutive pixel changes at a simulated renderer socket. It checks pause and navigation release on both routes. Set `MGU_BROWSER_BINARY` and `MGU_BROWSER_BACKEND` to benchmark a specific engine and backend directory.
+Run `node test/cluster_video_benchmark.js` on Linux with FFmpeg and Chromium installed. The test uses local generated 30 and 60 fps clips in an intercepted watch page, sends the center picture and cluster preview over IPC, and counts consecutive pixel changes at a simulated renderer socket. It checks pause and navigation release on the iDrive 7 hosted and upper panel layouts and the iDrive 8 map slot. Set `MGU_BROWSER_BINARY` and `MGU_BROWSER_BACKEND` to benchmark a specific engine and backend directory.
 
 The renderer frame identifier is a sequence number. It carries no presentation timestamp. The producer measures capture age in monotonic milliseconds and discards captures over 500 ms old. For decoder-to-display age on a bench, record the decoded frame time and the renderer presentation time against a common monotonic clock. Compare each placement separately and record skipped sequence numbers and gauge frame gaps. Socket writes alone cannot measure display latency.
 
@@ -38,7 +45,7 @@ In the theme case the layer is marked as hosted map content. In standalone mode 
 
 Beem-Net reads speed from Vehicle2.statusCarSpeed2 and Park from VehicleInformation.statusGearboxDrive or DataPowerTrain2. Readings must indicate Park and speed at or below 0.05 km/h for three seconds. Speed expires after 2.5 seconds. Gear is notify-only and is invalidated when its provider disconnects. Missing or conflicting signals disable the picture. The map hold is independent of eligibility. The center-screen passenger setting does not grant cluster permission. Faster-ida's linked interface exposes no trusted stationary dyno or workshop-mode signal for Drive.
 
-[Map-side contract](https://github.com/waliworld/Faster-ida/blob/41ee4ff52deec4d54ec119853f59435bc51640e0/docs/beem-net-media.md) · [Single-owner control socket](https://github.com/waliworld/Faster-ida/blob/41ee4ff52deec4d54ec119853f59435bc51640e0/native/waze-on-cluster/src/control.cpp)
+[Map-side contract](https://github.com/waliworld/Faster-ida/blob/05655f0ecb07ad97f2ed490051e0930aa8af4dd9/docs/beem-net-media.md) · [Renderer protocol](https://github.com/waliworld/Faster-ida/blob/05655f0ecb07ad97f2ed490051e0930aa8af4dd9/native/cluster-render/PROTOCOL.md)
 
 ## PIN-protected gear simulation
 

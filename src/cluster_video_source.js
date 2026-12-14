@@ -7,7 +7,9 @@ const ATLAS_BYTES=WIDTH*HEIGHT*3/2;
 function youtubeVideoURL(value){
     try{
         const url=new URL(value);
-        return url.origin==='https://www.youtube.com'&&url.pathname==='/watch'&&url.searchParams.has('v');
+        // Tablet mode may redirect the same watch page to the mobile origin.
+        return (url.origin==='https://www.youtube.com'||url.origin==='https://m.youtube.com')&&
+            url.pathname==='/watch'&&!!url.searchParams.get('v');
     }catch(error){return false;}
 }
 

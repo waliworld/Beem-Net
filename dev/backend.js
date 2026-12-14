@@ -16,13 +16,16 @@ function status(){fs.writeFileSync(path.join(base,'service-state.json'),JSON.str
 function stop(reason){allowed=false;browser.stop(reason);phase='idle';status();}
 const {RemoteControl}=require('./remote_control');
 const remote=new RemoteControl({browser,port:Number(process.env.MGU_REMOTE_PORT)||undefined});
-remote.on('remote',value=>{if(owner)owner.json({event:'remote',value});});
+remote.on('remote',value=>{
+    if(owner)owner.json({event:'remote',value});
+    if(value.event==='display'){frameSender.reset();browser.setPhoneDisplay(value.phoneDisplay);}
+});
 const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>gate.check().allowed,generation:()=>generation});
 browser.on('frame',frame=>{if(frameSender.send(frame)){frames++;if(frames===1||frames%20===0)status();}});
-for(const event of ['started','blocked','fault','version','navigation','navigationState','loading','input','tabs','tabSelected','media','dialog','files','fileChooser','permission','privacy','find','findOpen','auth','viewport'])browser.on(event,value=>{
+for(const event of ['started','blocked','fault','version','navigation','location','navigationState','loading','input','tabs','tabSelected','media','dialog','files','fileChooser','permission','privacy','find','findOpen','auth','viewport'])browser.on(event,value=>{
     if(['navigation','tabSelected','blocked'].includes(event))frameSender.reset();
     if(event==='started')phase='running';if(event==='blocked')phase='idle';
-    if(event==='navigation')lastURL=value;
+    if(event==='navigation'||event==='location')lastURL=value;
     if(event==='fault')phase='fault';
     if(owner)owner.json({event,value:event==='fault'?String(value&&value.message||value):value});status();
 });
@@ -52,7 +55,7 @@ const server=net.createServer(socket=>{
                 case 'forward':result=await browser.forward();break;
                 case 'reload':result=await browser.reload();break;
                 case 'stopLoading':result=await browser.stopLoading();break;
-                case 'resize':result=await browser.resize(m.width,m.height,m.zoom);break;
+                case 'resize':result=await browser.resize(m.width,m.height,m.zoom,m.capture);break;
                 case 'newTab':result=await browser.newTab(m.url);break;
                 case 'selectTab':result=await browser.selectTab(m.tabId);break;
                 case 'closeTab':result=await browser.closeTab(m.tabId);break;
@@ -63,6 +66,7 @@ const server=net.createServer(socket=>{
                 case 'pageLeave':result=await browser.leavePage();break;
                 case 'mediaAction':result=await browser.mediaAction(m.action);break;
                 case 'mediaCapabilities':result=await browser.mediaCapabilities();break;
+                case 'clusterVideoFrame':return ch.clusterReply(m,await browser.clusterVideoFrame());
                 case 'audioTest':result=await browser.audioTest();break;
                 case 'audioStatus':result=browser.audioStatus();break;
                 case 'audioRoute':result=await browser.audioRoute(m.enabled);break;
@@ -102,6 +106,7 @@ const server=net.createServer(socket=>{
                 case 'network':result={https:true,laptop:true};break;
                 case 'remoteStart':result=await remote.start();break;
                 case 'remoteStop':result=remote.stop('user');break;
+                case 'remoteDisplayReturn':remote.setPhoneDisplay(false);result=remote.status();break;
                 case 'remoteStatus':result=remote.status();break;
                 case 'contentBlocking':result=await browser.setContentBlocking(m.enabled===true);break;
                 case 'stop':browser.stop('Browser geschlossen');break;

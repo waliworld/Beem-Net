@@ -84,7 +84,7 @@ class BrowserSession extends EventEmitter {
         this.child=child;this.stoppingTabs=false;this.restoringTabs=true;
         const pipe=this.pipe=new CdpPipe(child.stdio[3],child.stdio[4]);
         child.on('error',e=>{this.emit('fault',e);this.stop('Browser konnte nicht starten');});
-        child.stderr.on('data',data=>{this.audio.observe(data.toString('utf8').slice(0,4000));this.emit('diagnostic',data.toString('utf8').slice(0,1000));});
+        child.stderr.on('data',data=>{const text=data.toString('utf8',0,16000).slice(0,4000);this.audio.observe(text);this.emit('diagnostic',text.slice(0,1000));});
         child.once('exit',(code,signal)=>{if(this.child===child){this.stop('Browser beendet ('+(signal||code)+')');}});
         pipe.on('closed',()=>{if(this.pipe===pipe)this.stop('Browser-Verbindung beendet');});
         pipe.on('event',event=>{if(epoch===this.epoch)this.event(event);});
@@ -226,14 +226,17 @@ class BrowserSession extends EventEmitter {
             this.frameTimer=setTimeout(()=>{this.frameTimer=null;this.pumpFrames();},this.frameInterval);
             return;
         }
-        const wait=this.frameInterval-(monotonic()-this.lastDecodeStart);
+        const current=monotonic(),wait=this.lastDecodeStart+this.frameInterval-current;
         if(wait>1){this.frameTimer=setTimeout(()=>{this.frameTimer=null;this.pumpFrames();},wait);return;}
         const p=this.pendingFrame;this.pendingFrame=null;
         for(const ack of this.heldFrameAcks.splice(0))ack();
         p.ack();
         if(p.epoch!==this.epoch||p.view!==this.pageGeneration||!this.gate.check().allowed)return;
-        this.decoding=true;this.lastDecodeStart=monotonic();
-        const epoch=p.epoch,view=p.view,started=this.lastDecodeStart;
+        this.decoding=true;
+        // Keep short timer jitter from accumulating into a lost frame. Never
+        // catch up a whole interval after a pause or a stalled renderer.
+        this.lastDecodeStart=current+(wait<0&&wait>=-this.frameInterval/4?wait:0);
+        const epoch=p.epoch,view=p.view,started=current;
         Promise.resolve().then(()=>{
             const previous=this.lastScreencast;
             const same=previous&&previous.epoch===epoch&&previous.view===view&&previous.data===p.params.data;
@@ -255,7 +258,14 @@ class BrowserSession extends EventEmitter {
                 return frame;
             });
         }).then(frame=>{
-            if(frame&&!this.phoneDisplay&&epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed){this.lastFrame=monotonic();this.emit('frame',frame);}
+            if(!frame||this.phoneDisplay||epoch!==this.epoch||view!==this.pageGeneration||!this.gate.check().allowed)return;
+            // A control reply can fill the socket during JPEG decode. Retry
+            // from lastScreencast without a second decode or Chromium ACK.
+            if(this.options.frameReady&&!this.options.frameReady()){
+                if(!this.pendingFrame)this.pendingFrame={params:p.params,ack:()=>{},epoch,view};
+                return;
+            }
+            this.lastFrame=monotonic();this.emit('frame',frame);
         }).catch(e=>{if(epoch===this.epoch)this.emit('fault',e);}).then(()=>{this.decoding=false;this.pumpFrames();});
     }
     tap(x,y,options) {

@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
@@ -71,6 +72,7 @@ static struct {
 } alsa;
 static volatile sig_atomic_t stopping;
 static snd_pcm_t *pcm;
+static int streaming;
 static int input_fd = -1;
 static unsigned char queue[QUEUE_BYTES];
 static size_t queued;
@@ -146,6 +148,7 @@ static void discard_input(void) {
 }
 static void close_pcm(void) {
     alarm(0);
+    streaming = 0;
     if (pcm) { alsa.close(pcm); pcm = NULL; }
     discard_input();
 }
@@ -208,8 +211,22 @@ static void consume_tick(int64_t now) {
         audio_active = 0;
         report("ACTIVITY 0");
     }
-    if (queued < 4) return;
     const size_t available = (queued < CHUNK ? queued : CHUNK) / 4U * 4U;
+    if (streaming) {
+        /* Keep the player clock running before a test tone or movie starts.
+         * Never let a busy JS loop change Chromium's PCM consumption rate. */
+        if (available) memcpy(chunk, queue, available);
+        if (available < CHUNK) memset(chunk + available, 0, CHUNK - available);
+        ssize_t sent = send(3, chunk, CHUNK, MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (sent == CHUNK) written_bytes += available;
+        else if (sent < 0 && (errno == EAGAIN || errno == EINTR)) dropped_bytes += available;
+        else { ++errors; close_pcm(); report("ERROR stream-write"); return; }
+        memmove(queue, queue + available, queued - available);
+        queued -= available;
+        queued_at += (int64_t)available * 1000000000LL / 192000LL;
+        return;
+    }
+    if (!available) return;
     if (!pcm) {
         /* Keep the producer clock at real time while disconnected, without
          * sending samples to output. open_pcm discards this bounded remainder. */
@@ -250,10 +267,11 @@ static int device_name(const char *value) {
 int main(int argc, char **argv) {
     const char *fifo = NULL, *device = NULL, *lock = NULL;
     gid_t gid = (gid_t)-1;
-    int fixture = 0;
+    int fixture = 0, stream = 0;
     if (!getuid() || !geteuid()) { report("ERROR unprivileged-required"); return 2; }
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--fixture")) { fixture = 1; continue; }
+        if (!strcmp(argv[i], "--stream")) { stream = 1; continue; }
         if (i + 1 == argc) { report("ERROR arguments"); return 2; }
         const char *key = argv[i++], *value = argv[i];
         if (!strcmp(key, "--fifo") && !fifo) fifo = value;
@@ -266,9 +284,11 @@ int main(int argc, char **argv) {
             gid = (gid_t)number;
         } else { report("ERROR arguments"); return 2; }
     }
-    if (!fifo || fifo[0] != '/' || strlen(fifo) >= PATH_MAX || !device || !device_name(device) ||
-        (fixture ? (!getenv("MGU_EMULATOR_MODE") || strcmp(getenv("MGU_EMULATOR_MODE"), "1") || lock || gid != (gid_t)-1)
-                 : (!lock || strcmp(lock, LOCK) || strcmp(device, DEVICE) || gid == (gid_t)-1 || getegid() != gid))) {
+    if (!fifo || fifo[0] != '/' || strlen(fifo) >= PATH_MAX ||
+        (stream ? (fixture || device || lock || gid != (gid_t)-1)
+                : (!device || !device_name(device) ||
+                   (fixture ? (!getenv("MGU_EMULATOR_MODE") || strcmp(getenv("MGU_EMULATOR_MODE"), "1") || lock || gid != (gid_t)-1)
+                            : (!lock || strcmp(lock, LOCK) || strcmp(device, DEVICE) || gid == (gid_t)-1 || getegid() != gid))))) {
         report("ERROR arguments"); return 2;
     }
     if (!fixture) {
@@ -286,7 +306,10 @@ int main(int argc, char **argv) {
         syscall(SYS_fcntl, input_fd, F_SETPIPE_SZ, 4096) < 0 || syscall(SYS_fcntl, input_fd, F_GETPIPE_SZ, 0) > 4096) {
         report("ERROR fifo-open"); return 2;
     }
-    if (load_alsa()) { report("ERROR alsa-load"); close(input_fd); return 2; }
+    if (stream) {
+        int limit = 4096;
+        if (setsockopt(3, SOL_SOCKET, SO_SNDBUF, &limit, sizeof(limit))) { report("ERROR stream-open"); close(input_fd); return 2; }
+    } else if (load_alsa()) { report("ERROR alsa-load"); close(input_fd); return 2; }
     struct sigaction action;
     memset(&action, 0, sizeof(action)); sigemptyset(&action.sa_mask); action.sa_handler = stop_signal;
     sigaction(SIGTERM, &action, NULL); sigaction(SIGINT, &action, NULL); sigaction(SIGHUP, &action, NULL);
@@ -318,7 +341,10 @@ int main(int argc, char **argv) {
                 line[used++] = c; continue;
             }
             line[used] = '\0'; used = 0;
-            if (!strcmp(line, "1")) { if (!open_pcm(device, lock, gid, fixture)) { tick = now_ns() + TICK_NS; report("OPEN"); } }
+            if (!strcmp(line, "1")) {
+                if (stream) { discard_input(); streaming = 1; }
+                if (stream || !open_pcm(device, lock, gid, fixture)) { tick = now_ns() + TICK_NS; report("OPEN"); }
+            }
             else if (!strcmp(line, "0")) { close_pcm(); report_stats(); report("CLOSED"); }
             else if (!strcmp(line, "q")) stopping = 1;
             else { report("ERROR control"); stopping = 1; }

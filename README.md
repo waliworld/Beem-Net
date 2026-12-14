@@ -8,6 +8,14 @@ app supports touch, the iDrive controller and a phone remote.
 
 > **Beta 4, experimental.** Unofficial and unaffiliated with BMW or Google.
 
+**New in 1.2.19** · One Store update covers both head units. Widescreen videos send fewer unchanged pixels to
+the display. Beem-Net corrects short frame timing delays and retries the last picture if the connection fills
+during decoding. The center display still targets 30 fps. Actual playback depends on the site and hardware.
+
+iDrive 8 can try BMW DynamicMediaPlayer for live audio. Use **Settings → Media & Streaming → Test tone** while
+parked. The app checks whether a player reads the stream. Listen for the tone to verify speaker output.
+The iDrive 7 audio path continues to use SmartX.
+
 **New in 1.2.18** · Beem-Net requests Android tablet pages by default, including on Netflix.
 Fast picture mode starts at a 960-pixel layout at 100% zoom. Sites choose which layout and assets they serve.
 If a site asks you to install an app or a player stops working, choose **Settings → Website mode → Desktop**,
@@ -36,8 +44,8 @@ Chromium loaded the demo from a local server and received simulated touches for 
 
 | Head unit | Tried on a car |
 |---|---|
-| **iDrive 8** | not yet: the open question is whether the engine runs there at all |
-| **iDrive 7** | Beta 2 ran on the owner's car: pages, and YouTube with picture and sound through the car's speakers, but slow and with timeout messages. Beta 3 is the answer to that and has not been on a car yet |
+| **iDrive 8** | Simulated display, mock media player and map slot tested with real Chromium. Physical vehicle testing is pending. |
+| **iDrive 7** | The owner reported working YouTube audio and Netflix playback on earlier builds, with occasional video stutter. This build still needs a vehicle test. |
 
 New in 1.2.1: the app retries a failed picture stream restart and skips intermediate pictures when the renderer is
 busy. Websites see Chromium's video format support. Quick access confirms a pin or unpin once it has been saved.
@@ -108,19 +116,20 @@ setting. **Close movie** returns to browsing.
 This preview needs head-unit-compatible `ffmpeg` and `ffprobe` in `/var/opt/mgu-browser/native-codecs/`. The
 head-unit administrator supplies these as executable, root-owned regular files in a root-owned directory, with
 group and other write access disabled. The software decoder was tested with FFmpeg 7.1. It delivers I420 video
-up to 960 × 540 at 30 fps to the renderer's shared-memory video layer and stereo PCM to the existing SmartX
-bridge. Vehicle playback performance and speaker output on iDrive 7 still need a test on the head unit.
+up to 960 × 540 at 30 fps to the renderer's shared-memory video layer and stereo PCM to the selected vehicle
+audio bridge. Vehicle playback performance and speaker output still need a test on the head unit.
 
-### Cluster video preview for iDrive 7
+### Cluster video preview with MGU Maps
 
-Open **Settings → Media & Streaming → Cluster** to select **Waze / Navigation**, **Video in the theme’s map window**,
-or **Video in the standalone map slot**. For video, park the vehicle and play an unprotected YouTube watch video
-in fullscreen. The center head unit continues playback when you choose navigation for the cluster.
+While parked, enable the phone map in MGU Maps, choose the layout and select **Beem-Net Video**. In Beem-Net
+choose **Settings → Media & Streaming → Cluster → Video in the Maps on Cluster layout**. Play an unprotected
+YouTube watch video in fullscreen. Mobile and desktop watch pages are supported. Selecting **Waze / Navigation**
+returns the cluster to navigation while playback continues on the center display.
 
-This preview uses the single-owner handoff shipped in Faster-ida's Maps on Cluster service 1.16.10. It waits
-for the map service to release its outputs before sending video. Selecting Waze gives its outputs back.
-Leaving Park or losing foreground also returns the cluster source to navigation. Protected streams use
-Chromium on the center screen. The source switch still needs a physical iDrive 7 test.
+Beem-Net waits for the map service to release its outputs before sending video. The iDrive 7 renderer supports
+style windows and the upper panel. The iDrive 8 renderer uses the advertised center map slot. Leaving Park
+or losing foreground returns the cluster to navigation. Protected streams such as Netflix stay on the center
+screen. The handoff requires compatible Maps and renderer services and still needs vehicle testing.
 
 [Media interface and bench clip](docs/cluster-media-handoff.md)
 

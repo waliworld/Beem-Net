@@ -180,3 +180,19 @@ test('A single blocked write keeps a second picture out of the default send queu
     queued=0;
     assert(sender.send(frame(768,288,22)));
 });
+
+test('Wide video borders include chroma bleed, subtitle and edge changes on any row',()=>{
+    const width=768,height=250;
+    const writer={frameProtocol:2,frameRects:true,pending:()=>0,
+        sendParts(type,parts){this.last=parts;}};
+    const sender=FrameDelta.sender({owner:()=>writer,allowed:()=>true,generation:()=>1});
+    const baseline=frame(width,height),next=frame(width,height);
+    for(let row=0;row<height;row++)next.rgba.fill(31,(row*width+159)*4,(row*width+609)*4);
+    assert(sender.send(baseline));assert(sender.send(next));
+    assert(writer.last[1].length<=width*height*4*0.60);
+    const again=frame(width,height);
+    again.rgba[(139*width+8)*4]=85;
+    again.rgba[(48*width+width-2)*4]=66;
+    assert(sender.send(again));
+    assert.deepEqual(writer.last[1],again.rgba);
+});

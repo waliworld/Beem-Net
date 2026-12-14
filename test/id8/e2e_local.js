@@ -34,14 +34,22 @@ const PAGES = {
     disp._place();
     await hu.ui.open('MAIN');
     let shot = 0;
+    const pageArea = () => {
+        const area = (disp.pageTargets || []).find((t) => t.key === 'page-controller');
+        assert.ok(area && area.w > 0 && area.h > 0, 'active browser page has a controller target');
+        return area;
+    };
     const snap = (name) => {
         if (!process.env.SHOTS || !process.env.SURFACE) return;
         fs.mkdirSync(process.env.SHOTS, { recursive: true });
         const cv = require(process.env.SURFACE).surfaceCanvas(disp.last.frame.words(), disp.place, disp.gpu.screen, kitDir);
-        // (the app hands the page's picture to the renderer on its own path, not in the frame's drawing commands:
-        // it is put where the app shows it - under its bar and tabs, its 1600 logical px wide)
+        // Browser pixels travel separately from drawing commands. Use the
+        // actual page rectangle so a toolbar change cannot shift the preview.
         const m = frameInfo(), k = disp.place;
-        if (m && name.indexOf('page') >= 0) cv.drawImage(m.data, m.w, m.h, Math.round(k.x + k.ox), Math.round(k.y + k.oy + 100 * k.scale), Math.round((disp.browserWidth || 1600) * k.scale), Math.round(420 * k.scale));
+        if (m && name.indexOf('page') >= 0) {
+            const area = pageArea();
+            cv.drawImage(m.data, m.w, m.h, Math.round(k.x + k.ox + area.x * k.scale), Math.round(k.y + k.oy + area.y * k.scale), Math.round(area.w * k.scale), Math.round(area.h * k.scale));
+        }
         fs.writeFileSync(path.join(process.env.SHOTS, String(++shot).padStart(2, '0') + '-' + name + '.png'), cv.png());
     };
     // the page's picture: the app uploads each frame as a picture (record.setImage) and draws it in its page area
@@ -65,9 +73,8 @@ const PAGES = {
     snap('page');
     // the picture is the page: the demo's blue header is in it, and it is not one flat colour
     assert.ok(near(px(f1, f1.w / 2, 20), [0x1c, 0x6b, 0xd6]), 'the page\'s blue header at the top of the picture: ' + px(f1, f1.w / 2, 20));
-    assert.ok(near(px(f1, f1.w / 2, f1.h - 6), [0x0b, 0x12, 0x20], 60) || true);
-    // where the app draws it: the "page" target the app registers (logical px of its 1600 x 520 layout)
-    const area = (() => { const t = (disp.pageTargets || []).find((q) => q.key === 'page'); return t || { x: 0, y: 100, w: disp.browserWidth || 1600, h: 420 }; })();
+    assert.ok(near(px(f1, f1.w / 2, f1.h - 6), [0x0b, 0x12, 0x20], 60), 'dark page body below the header');
+    const area = pageArea();
     // a scroll (a finger dragged up) moves the page: the header leaves the top of the picture
     const v0 = f1.ver;
     disp._touch(1, 900, 400); disp._touch(2, 900, 330); disp._touch(2, 900, 240); disp._touch(3, 900, 240);
@@ -83,8 +90,7 @@ const PAGES = {
     let hit = null;
     for (let y = 60; y < f2.h - 4 && !hit; y += 4) for (let x = 20; x < f2.w / 2; x += 8) if (near(px(f2, x, y), [0xf2, 0xa3, 0x3a], 24)) { hit = [x + 30, y + 14]; break; }
     assert.ok(hit, 'the orange link is in the picture');
-    const shown = { w: Math.min(area.w, area.h * f2.w / f2.h), h: Math.min(area.h, area.w * f2.h / f2.w) };
-    const at = [area.x + (area.w - shown.w) / 2 + hit[0] * shown.w / f2.w, area.y + (area.h - shown.h) / 2 + hit[1] * shown.h / f2.h];
+    const at = [area.x + hit[0] * area.w / f2.w, area.y + hit[1] * area.h / f2.h];
     await tap(at[0], at[1]);
     if (process.env.DEBUG_TAP) { await tick(5000); snap('page-after-tap'); console.log('viewport', JSON.stringify(disp.debugViewport && disp.debugViewport())); }
     await until(() => near(px(frameInfo(), frameInfo().w / 2, 20), [0x1e, 0x9e, 0x57]), 15000, 'the second page after the tap at ' + at.map(Math.round) + ' (page area ' + JSON.stringify(area) + ', picture ' + f2.w + 'x' + f2.h + ', link at ' + hit + ')');

@@ -2,7 +2,7 @@
   "id": "mgu_browser",
   "title": "Beem-Net",
   "description": "Browser mit Startseite, Verlauf, Lesezeichen und iDrive-Steuerung",
-  "version": "1.2.18",
+  "version": "1.2.19",
   "vendor": "custom",
   "loggingId": "OA9B",
   "maxDiskUsage": 268435456,
@@ -20,6 +20,11 @@
       "_optional": "Parked browser picture",
       "statusGearboxDrive": "s",
       "DataPowerTrain2": "s"
+    },
+    "de.bmw.infotainment.entertainment.dynamicmediaplayer.DynamicMediaPlayer": {
+      "_optional": "iDrive 8 vehicle speaker output",
+      "_instances": "DynamicMediaPlayerTempMedia",
+      "_methods": ["getAudioFocus", "heartBeat", "createPlaylist", "setCurrentItemPositionAndTime", "releaseAudioFocus"]
     },
     "org.genivi.am.commandinterface.CommandControl": {
       "_optional": "Vehicle speaker output",

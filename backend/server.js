@@ -19,7 +19,11 @@ const now=()=>{const t=process.hrtime();return t[0]*1000+t[1]/1e6;};
 const gate={onBlock:null,check(){return {allowed:allowed&&now()-updated>=0&&now()-updated<1500};}};
 const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>gate.check().allowed,generation:()=>generation});
 const audioGid=Number(process.env.MGU_BROWSER_AUDIO_GID);
-const vehicleAudio=Number.isInteger(audioGid)&&audioGid>0&&audioGid<=65535?{binary:'/var/opt/mgu-browser/current/audio-bridge',gid:audioGid}:null;
+// Same firmware marker as BeeMTube2. Choose once, independently of a
+// renderer reconnect or a late change in screen size.
+const dynamic=fs.existsSync('/usr/lib/oap-mainapp21');
+const vehicleAudio=dynamic||Number.isInteger(audioGid)&&audioGid>0&&audioGid<=65535?
+    {binary:'/var/opt/mgu-browser/current/audio-bridge',dynamic,gid:audioGid}:null;
 const browser=new Browser({gate,frameReady:()=>frameSender.canSend(),mediaDisabled:false,
     cdmConfig:'/var/opt/mgu-browser/cdm.json',cdmBundledDirectory:path.join(__dirname,'..','WidevineCdm'),
     cdmPackageRoot:'/var/opt/beem-net-widevine',
@@ -38,7 +42,12 @@ remote.on('remote',value=>{
 });
 browser.on('frame',frame=>frameSender.send(frame));
 ['started','blocked','fault','version','navigation','location','navigationState','loading','input','tabs','tabSelected','media','dialog','files','fileChooser','permission','privacy','find','findOpen','auth','viewport'].forEach(event=>browser.on(event,value=>{if(['navigation','tabSelected','blocked'].includes(event))frameSender.reset();if(owner)owner.json({event,value:event==='fault'?String(value&&value.message||value):value});}));
-browser.on('performance',value=>fs.writeFileSync('/var/opt/mgu-browser/data/render-performance.json',JSON.stringify(value)));
+let writingPerformance=false;
+browser.on('performance',value=>{
+    if(writingPerformance)return;
+    writingPerformance=true;
+    fs.writeFile('/var/opt/mgu-browser/data/render-performance.json',JSON.stringify(value),()=>{writingPerformance=false;});
+});
 browser.on('started',()=>{phase='running';status();[3000,12000,25000].forEach(ms=>setTimeout(()=>{if(browser.child)browser.pageInfo().then(r=>fs.writeFileSync('/var/opt/mgu-browser/data/page-diagnostic.json',r.result.value)).catch(()=>{});},ms));});
 browser.on('fault',e=>{phase='fault';status();console.error(e.message);});
 browser.on('diagnostic',text=>{
@@ -121,7 +130,7 @@ const server=net.createServer(socket=>{
                     if(!movie.active)result=await browser.clusterVideoFrame();
                     return channel.clusterReply(message,result);
                 case 'audioTest':result=await browser.audioTest();break;
-                case 'audioStatus':result=browser.audioStatus();break;
+                case 'audioStatus':result=movie.active&&movie.options.audio?movie.options.audio.status():browser.audioStatus();break;
                 case 'audioRoute':result=await browser.audioRoute(message.enabled);break;
                 case 'privacyStatus':result=await browser.privacyStatus();break;
                 case 'privacyConfigure':result=await browser.privacyConfigure(message.prefs);break;

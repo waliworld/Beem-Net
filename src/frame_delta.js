@@ -45,6 +45,25 @@ function narrow(frame,previous,band){
     const margin=Math.floor(frame.width/64)*8;
     const stride=frame.width*4,bytes=margin*4,end=band.y+band.rows;
     const current=frame.rgba,old=previous.rgba;
+    // Try the actual 16:9 picture bounds first on wide displays. Round out
+    // to JPEG blocks. Verify both borders in one comparison per row boundary
+    // (right edge of one row and left edge of the next are contiguous).
+    function both(pixels){
+        const size=pixels*4,top=band.y*stride,bottom=end*stride;
+        const same=(start,stop)=>current.compare(old,start,stop,start,stop)===0;
+        if(!same(top,top+size)||!same(bottom-size,bottom))return false;
+        const middle=(band.y+Math.floor(band.rows/2))*stride;
+        if(!same(middle-size,middle+size))return false;
+        for(let row=top+stride;row<bottom;row+=stride){
+            if(row!==middle&&!same(row-size,row+size))return false;
+        }
+        return true;
+    }
+    // JPEG chroma interpolation can also touch a pixel outside the block.
+    // Leave one aligned group of four pixels on either side.
+    const wide=Math.floor((frame.width-frame.height*16/9)/32)*16-4;
+    if(wide>margin&&both(wide))return {x:wide,y:band.y,w:frame.width-2*wide,rows:band.rows};
+    if(both(margin))return {x:margin,y:band.y,w:frame.width-2*margin,rows:band.rows};
     const unchanged=column=>{
         function matches(row){
             const start=row*stride+column;

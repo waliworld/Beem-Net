@@ -74,8 +74,14 @@ function mapsPlacement(status,targets,host){
 function unchanged(a,b,fields){
     return a===b||!!(a&&b&&fields.every(field=>a[field]===b[field]));
 }
-const placementFields=['target','hosted','x','y','w','h'];
-const hostFields=['into','shown','x','y','w','h','src_x','src_y','src_w','src_h'];
+const placementFields=['target','hosted','x','y','w','h','host_token'];
+const hostFields=['into','shown','x','y','w','h','src_x','src_y','src_w','src_h','host_token'];
+// Newer MGU Styles placements have a renderer-issued grant. Legacy hosts
+// omit it, so leave the field off the wire for their layers and moves.
+function hostToken(event){
+    const token=event&&event.host_token;
+    return Number.isInteger(token)&&token>0&&token<=0xffffffff?token:undefined;
+}
 
 class ClusterVideo {
     constructor(options){
@@ -152,7 +158,14 @@ class ClusterVideo {
                         const match=/^(panel|hud|map):(\d{2,4})x(\d{2,4})$/.exec(entry);
                         if(match)targets[match[1]]={w:Number(match[2]),h:Number(match[3])};
                     }
-                    if(event.backend!=='id7'||(!targets.panel&&!targets.hud&&!targets.map)){
+                    // RAMSES 27 offers the center map slot, not an ID7 panel.
+                    // Use its advertised dimensions and never infer a target
+                    // from the head-unit resolution or a widget's full canvas.
+                    if(event.backend==='id8'){
+                        delete targets.panel;
+                        delete targets.hud;
+                    }
+                    if((event.backend!=='id7'&&event.backend!=='id8')||(!targets.panel&&!targets.hud&&!targets.map)){
                         this.fail('renderer-unsupported');return;
                     }
                     this.targets=targets;
@@ -179,10 +192,12 @@ class ClusterVideo {
                     }else this.applyMapPlacement();
                 }else if(event.ev==='host'&&event.target==='map'&&!(this.options.standalone&&this.options.standalone())){
                     const next=videoPlacement(event,this.targets);
+                    const token=hostToken(event);
+                    if(next&&token!==undefined)next.host_token=token;
                     const previous=this.placement;
                     if(previous&&next&&previous.target===next.target){
-                        if(previous.x===next.x&&previous.y===next.y&&previous.w===next.w&&previous.h===next.h)continue;
-                        if(this.layer)socket.write(jsonMessage({op:'set',ref:REF,x:next.x,y:next.y,w:next.w,h:next.h}));
+                        if(previous.x===next.x&&previous.y===next.y&&previous.w===next.w&&previous.h===next.h&&previous.host_token===token)continue;
+                        if(this.layer)socket.write(jsonMessage({op:'set',ref:REF,x:next.x,y:next.y,w:next.w,h:next.h,host_token:token}));
                     }else{
                         if(next||!this.hold)this.drop(socket);
                     }
@@ -199,6 +214,7 @@ class ClusterVideo {
         const hold=this.hold;
         if(!hold||!hold.status||hold.status.map_held!==0)return;
         const next=mapsPlacement(hold.status,this.targets,this.host);
+        if(next&&next.hosted&&hostToken(this.host)!==undefined)next.host_token=hostToken(this.host);
         if(unchanged(next,this.placement,placementFields))return;
         if(hold.sentAt!==null){this.stop('layout-changed');return;}
         this.placement=next;

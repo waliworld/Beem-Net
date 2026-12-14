@@ -37,6 +37,21 @@ test('Cluster capture selects a clear fullscreen YouTube video and uses the rend
     assert.equal(vm.runInNewContext(captureScript,foreign),null);
 });
 
+test('Tablet redirects can send clear watch videos without broadening capture to other pages',()=>{
+    const page=videoContext();
+    page.location.href='https://m.youtube.com/watch?v=fixture';
+    assert.equal(Buffer.from(vm.runInNewContext(captureScript,page),'base64').length,ATLAS_BYTES);
+    page.video.mediaKeys={};
+    assert.equal(vm.runInNewContext(captureScript,page),null);
+    page.video.mediaKeys=null;
+    for(const url of ['https://m.youtube.com/watch?v=','https://m.youtube.com/shorts/foo',
+        'https://m.youtube.com.example/watch?v=foo','http://m.youtube.com/watch?v=foo',
+        'https://m.youtube.com:444/watch?v=foo','https://www.netflix.com/watch?v=foo']){
+        page.location.href=url;
+        assert.equal(vm.runInNewContext(captureScript,page),null,url);
+    }
+});
+
 test('The cluster capture reuses its canvas and YUV buffer and replaces a tainted canvas',()=>{
     const page=videoContext();
     let canvases=0,atlases=0,clears=0,tainted=false;
@@ -94,6 +109,8 @@ test('Cluster preview follows map host placement and discards frames after a hid
     host({x:310,y:44,w:320,h:180});
     await until(()=>messages.some(m=>m.op==='set'));
     assert.deepEqual(messages.find(m=>m.op==='set'),{op:'set',ref:1,x:310,y:44,w:320,h:180});
+    host({x:310,y:44,w:320,h:180,host_token:425});
+    await until(()=>messages.some(m=>m.op==='set'&&m.host_token===425));
     hold=true;
     await until(()=>finishCapture);
     host({shown:0});
@@ -270,7 +287,8 @@ test('Maps layout hands over only after applied geometry and an acknowledged hol
     await wait(()=>video.hold&&video.hold.status);
     assert.equal(captures,1,'probe a source once while waiting for maps geometry');
     assert.equal(services.holds.length,0);
-    services.host({x:480,y:320,w:640,h:400});
+    services.host({x:480,y:320,w:640,h:400,host_token:90});
+    services.host({x:480,y:320,w:640,h:400,host_token:91});
     services.mapStatus({map_window:{x:520,y:330,w:500,h:360}});
     await wait(()=>services.holds.includes(1));
     assert.equal(services.frameCount(),0);
@@ -278,6 +296,7 @@ test('Maps layout hands over only after applied geometry and an acknowledged hol
     await wait(()=>services.frameCount()>0);
     const first=services.messages.find(message=>message.op==='layer');
     assert.deepEqual([first.target,first.hosted,first.x,first.y,first.w,first.h],['panel','map',520,347,500,281]);
+    assert.equal(first.host_token,91);
     assert.equal(first.exclusive,0);
     services.host({shown:0,x:480,y:320,w:640,h:400});
     await wait(()=>services.holds.includes(0));
@@ -290,4 +309,36 @@ test('Maps layout hands over only after applied geometry and an acknowledged hol
     await wait(()=>failure==='disabled');
     assert.equal(services.frameCount(),stoppedAt);
     assert.equal(services.holds.filter(n=>n===1).length,1,'disabling Maps leaves navigation ownership alone');
+});
+
+test('iDrive 8 follows the actual Maps slot and drops the layer before returning navigation',{timeout:5000},async t=>{
+    const services=await clusterServices(null,{cluster:1,target:'map',map_window:{x:0,y:0,w:874,h:749}},
+        {ev:'hello',backend:'id8',targets:'map:874x749,hud:353x203,guide:702x213,widget:2240x896,popup:2240x896'});
+    let allowed=true,reason='';
+    const video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,
+        followMaps:()=>true,allowed:()=>allowed,capture:()=>Buffer.alloc(ATLAS_BYTES),
+        failed:code=>{reason=code;allowed=false;}});
+    const wait=async ready=>{
+        for(let attempt=0;attempt<160;attempt++){
+            if(ready())return;
+            assert.equal(reason,'');
+            await new Promise(resolve=>setTimeout(resolve,10));
+        }
+        assert.fail('Timed out waiting for iDrive 8 renderer');
+    };
+    const timer=setInterval(()=>video.update(),10);
+    t.after(()=>{clearInterval(timer);video.stop();return services.close();});
+    services.setAck(false);
+    await wait(()=>services.holds.includes(1));
+    assert.equal(services.frameCount(),0);
+    assert.deepEqual(Object.keys(video.targets),['map']);
+    services.acknowledgeHold();
+    await wait(()=>services.frameCount()>0);
+    const layer=services.messages.find(m=>m.op==='layer');
+    assert.deepEqual([layer.target,layer.hosted,layer.x,layer.y,layer.w,layer.h],['map','',0,128,874,492]);
+    assert(!('host_token' in layer));
+    allowed=false;video.update();
+    await wait(()=>services.holds.includes(0));
+    assert.deepEqual(services.messages.slice(-2).map(m=>m.op),['drop','status']);
+    assert.equal(reason,'');
 });

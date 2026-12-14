@@ -11,13 +11,13 @@ const Channel=require(backend+'/ipc_protocol'),FrameDelta=require(backend+'/fram
 const ClusterVideo=require('../src/cluster_video'),servicesFixture=require('./fixtures/cluster_services');
 const {ATLAS_BYTES}=require('../src/cluster_video_source');
 
-async function run(rate,standalone){
+async function run(rate,standalone,id8=false){
     const root=fs.mkdtempSync(path.join(os.tmpdir(),'cluster-pacing-'));
-    const movie=path.join(root,'fixture.mp4'),address='https://www.youtube.com/watch?v=beem-fixture';
+    const movie=path.join(root,'fixture.mp4'),address='https://'+(standalone?'m':'www')+'.youtube.com/watch?v=beem-fixture';
     const socketPath=path.join(root,'browser.sock');
     const gate={check:()=>({allowed:true})};
     let owner,generation=0,client,video,timer,selected=true,received=0,changes=0,previous,center=0,failed=false;
-    const mapStatus=standalone
+    const mapStatus=id8?{cluster:1,target:'map',map_window:{x:0,y:0,w:874,h:749}}:standalone
         ?{cluster:1,target:'panel',upper_panel:1,cluster_layout:0,map_window:{x:228,y:0,w:1464,h:646}}
         :{cluster:1,target:'panel',hosted:1,map_window:{x:100,y:80,w:640,h:400}};
     const services=await servicesFixture(pixels=>{
@@ -25,15 +25,16 @@ async function run(rate,standalone){
         received++;
         if(!previous||!previous.equals(pixels))changes++;
         previous=pixels;
-    },mapStatus);
+    },mapStatus,id8?{ev:'hello',backend:'id8',targets:'map:874x749,hud:353x203,guide:702x213,widget:2240x896'}:null);
     const sender=FrameDelta.sender({owner:()=>owner,generation:()=>generation,allowed:()=>true});
     const browser=new Browser({binary:process.env.MGU_BROWSER_BINARY||'/usr/bin/chromium',
-        profileRoot:path.join(root,'profiles'),gate,viewport:{width:768,height:250},frameReady:()=>sender.canSend()});
+        profileRoot:path.join(root,'profiles'),gate,viewport:{width:768,height:id8?204:250},frameReady:()=>sender.canSend()});
     browser.on('frame',frame=>sender.send(frame));
     const server=net.createServer(socket=>{
         const channel=owner=new Channel(socket);
+        socket.on('drain',()=>browser.frontendDrained());
         channel.on('json',async message=>{
-            if(message.op==='state'){generation=message.generation;channel.frameProtocol=message.frames;return;}
+            if(message.op==='state'){generation=message.generation;channel.frameProtocol=message.frames;channel.frameRects=message.frameRects;return;}
             if(message.op==='keyframe'){sender.reset();return;}
             assert.equal(message.op,'clusterVideoFrame');
             try{channel.clusterReply(message,await browser.clusterVideoFrame());}
@@ -79,13 +80,13 @@ async function run(rate,standalone){
         const start=performance.now();
         await delay(4000);
         const seconds=(performance.now()-start)/1000;
-        console.log({rate,standalone,codec:browser.performance.codec,received,changes,
+        console.log({rate,standalone,id8,codec:browser.performance.codec,received,changes,
             distinctFps:+(changes/seconds).toFixed(2),centerFps:+(center/seconds).toFixed(2)});
         assert(changes>0&&center>0&&!failed);
         const layer=services.messages.find(message=>message.op==='layer');
-        assert.equal(layer.target,'panel');
+        assert.equal(layer.target,id8?'map':'panel');
         assert.equal(layer.hosted,standalone?'':'map');
-        assert(layer.y+layer.h<=646);
+        assert(layer.y+layer.h<=(id8?749:646));
         await browser.mediaAction('pause');
         await until(()=>services.holds.includes(0));
         assert(services.messages.some(m=>m.op==='drop'));
@@ -97,4 +98,4 @@ async function run(rate,standalone){
         fs.rmSync(root,{recursive:true,force:true});
     }
 }
-(async()=>{await run(30,false);await run(60,true);})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await run(30,false);await run(60,true);await run(30,true,true);})().catch(e=>{console.error(e);process.exitCode=1;});

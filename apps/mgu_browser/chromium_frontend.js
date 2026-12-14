@@ -62,7 +62,7 @@ mgu.run({async start(ctx){
         'capture-error':'Das Videobild konnte nicht übernommen werden.',
         playing:'Video wird im Kombiinstrument angezeigt.',
         disabled:'Karten im Kombiinstrument zuerst in Maps on Cluster einschalten.',
-        busy:'Maps on Cluster schließen, dann Video erneut wählen.',
+        busy:'In Maps zuerst Beem-Net Video wählen.',
         'no-window':'Maps on Cluster meldet kein aktives Kartenfenster.',
         unsupported:'Maps on Cluster und seine Dienste im MGU Store aktualisieren.',
         unavailable:'Die Verbindung zu Maps on Cluster ist nicht verfügbar.'
@@ -118,7 +118,8 @@ mgu.run({async start(ctx){
             clusterSource='maps';note(clusterReasonText(reason));
         }
     });
-    const vehicleAudio=new VehicleAudio({signals:ctx.signals,visible:()=>gate.check().allowed,
+    const audioOptions={signals:ctx.signals,visible:()=>gate.check().allowed,
+        reading:async()=>{const status=await browser.request('audioStatus');return status.route==='mgu-dynamic'&&status.routeAvailable;},
         requestFocus:async()=>{
             const wanted=()=>audioWanted&&!closing&&ui.isVisible('MAIN');
             if(!wanted())throw new Error('audio-not-visible');
@@ -137,7 +138,8 @@ mgu.run({async start(ctx){
             if(state.connected){audioNote='';audioRetries=0;clearTimeout(audioRetryTimer);audioRetryTimer=null;}
             if(mediaCaps&&mediaCaps.audio)mediaCaps.audio.vehicle=state;
         }
-    });
+    };
+    let vehicleAudio=new VehicleAudio(audioOptions);
     function syncVehicleAudio(wanted){
         audioWanted=!!wanted;
         if(!audioWanted){
@@ -149,7 +151,11 @@ mgu.run({async start(ctx){
         const work=(async()=>{
             const status=await browser.request('audioStatus');
             if(audioSync!==work||!audioWanted||!gate.check().allowed)throw new Error('audio-not-visible');
-            if(status.route==='mgu-smartx'){
+            if(status.route==='mgu-dynamic'&&!vehicleAudio.dynamic){
+                const DynamicAudio=require('./id8_vehicle_audio');
+                vehicleAudio=new DynamicAudio(audioOptions);
+            }
+            if(status.route==='mgu-smartx'||status.route==='mgu-dynamic'){
                 if(status.bridgeReady!==true){await vehicleAudio.release();throw new Error('audio-output-unavailable');}
                 await vehicleAudio.acquire();
             }else if(status.route==='none')throw new Error('audio-output-unavailable');
@@ -157,6 +163,8 @@ mgu.run({async start(ctx){
         audioSync=work;return work;
     }
     const audioError=error=>({
+        'audio-playlist-refused':'iDrive 8 hat die Wiedergabeliste abgelehnt.',
+        'audio-stream-unread':'iDrive 8 hat den Live-Audiostream nicht geöffnet.',
         'audio-source-busy':'Audioquelle konnte nicht übernommen werden.',
         'audio-takeover-refused':'Audioquelle konnte nicht übernommen werden.',
         'audio-takeover-timeout':'Audioquelle wurde nicht rechtzeitig freigegeben.',
@@ -170,6 +178,12 @@ mgu.run({async start(ctx){
         'audio-sdk-unavailable':'Fahrzeug-Audio wird von dieser Laufzeit nicht unterstützt.'
     })[error.message]||'Fahrzeug-Audio konnte nicht verbunden werden.';
     function audioLabel(audio){
+        if(audio&&audio.route==='mgu-dynamic'){
+            if(vehicleAudioStatus.connected)return 'iDrive 8 empfängt Audio. Lautsprecher prüfen.';
+            if(vehicleAudioStatus.reason==='connecting')return 'Fahrzeug-Audio wird verbunden ...';
+            if(vehicleAudioStatus.reason!=='idle')return audioError({message:vehicleAudioStatus.reason});
+            return audio.bridgeReady?'Fahrzeug-Audio bereit; startet bei Wiedergabe':'Fahrzeug-Audioausgabe nicht bereit.';
+        }
         if(audio&&audio.route==='mgu-smartx'){
             if(vehicleAudioStatus.connected)return 'Fahrzeug-Audiokanal verbunden';
             if(vehicleAudioStatus.reason==='connecting')return 'Fahrzeug-Audio wird verbunden ...';
@@ -197,7 +211,7 @@ mgu.run({async start(ctx){
             if(e.message==='audio-not-visible')return;
             if(audioNote!==e.message){audioNote=e.message;note(audioError(e));log.warn('vehicle audio: '+e.message);}
             if(!wanted||!audioWanted||audioRetryTimer)return;
-            if(e.message==='audio-route-interrupted'||e.message==='audio-sdk-unavailable'){audioRetries=3;return;}
+            if(['audio-route-interrupted','audio-sdk-unavailable','audio-playlist-refused','audio-stream-unread'].includes(e.message)){audioRetries=3;return;}
             if(++audioRetries>=3)return;
             // Audio-only players may emit no further state changes after play.
             // Retry transient route failures while the same audio is wanted.
@@ -223,7 +237,7 @@ mgu.run({async start(ctx){
             const {hasAudio}=await browser.request('moviePrepare',{downloadId:item.id,token:surface.token});check();
             if(hasAudio){
                 movieAudioToken=surface.token;audioWanted=true;
-                try{await vehicleAudio.acquire();}catch(error){throw new Error(audioError(error));}
+                try{await syncVehicleAudio(true);}catch(error){throw new Error(audioError(error));}
                 check();
             }
             await browser.request('moviePlay',{token:surface.token});check();
@@ -1088,7 +1102,7 @@ mgu.run({async start(ctx){
         c.text(clusterVideo.lastStop?'Letzter Stopp des Kombi-Videos':'Status des Kombi-Videos',934,181,18,C.accent);
         c.text(fit(c,ascii(clusterReasonText(status.reason)),20,602),934,214,20,clusterVideo.lastStop?C.warning:C.text,{literal:true});
         if(status.detail)c.text(fit(c,status.detail,18,602),934,246,18,C.muted,{literal:true});
-        c.text('Karten im Kombiinstrument in Maps on Cluster einschalten.',934,306,20,C.muted);
+        c.text('In Maps zuerst Beem-Net Video wählen.',934,306,20,C.muted);
         c.text('YouTube im Vollbild starten.',934,341,20,C.muted);
         c.text('Video nur im Stand und in P.',934,376,20,C.muted);
         button(c,1288,bottom-52,246,42,'Zurueck',()=>{panel='streaming';if(ctx.display)ctx.display.focusKey='tgt:cluster-video-toggle';},'source-back');

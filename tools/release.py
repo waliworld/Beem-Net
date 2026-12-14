@@ -40,7 +40,7 @@ ENGINE = ('v0.10.0/mgu-browser-engine%400.1.0.tgz', '0b6a73c964354214262d01f2d9b
 # there is compared with the repository's and replaced where it differs; the release prints which.
 RUNTIME_OURS = {'runtime/': 'runtime/', 'backend/': 'src/'}
 # Beem-Net's own version line for the app and the runtime (upstream's are 0.x under the same ids)
-VERSION = '1.2.18'
+VERSION = '1.2.19'
 HMI = ['ID7', 'ID8']
 REQUIRES_APP = {'mgu-browser': VERSION, 'mgu-browser-engine': '0.1.0', 'mgu-uplink': '0.7.3', 'mgu-render': '0.6.33', 'mgu-deploy': '0.7.17'}
 
@@ -181,7 +181,7 @@ def main():
     changed['build-provenance.json'] = provenance
     changed['backend/server.js'] = (ROOT / 'backend/server.js').read_bytes()
     added_modules = {'backend/' + name: (ROOT / 'src' / name).read_bytes()
-                     for name in ('native_movie.js', 'movie_surface.js', 'cluster_video_source.js', 'remove_profile.js', 'remote_language.js')}
+                     for name in ('native_movie.js', 'movie_surface.js', 'cluster_video_source.js', 'remove_profile.js', 'remote_language.js', 'id8_audio_stream.js')}
     added_modules.update({'WidevineCdm/' + name: data for name, data in widevine_files.items()})
     runtime_file = out / ('mgu-browser@' + VERSION + '.tgz')
     runtime = repack(fetch(RUNTIME, cache), runtime_file, ours('Beem-Net service', VERSION), changed, added_modules)
@@ -206,8 +206,8 @@ def main():
     (out / 'beem_net.png').write_bytes(icon)
     components = [
         entry({'id': spec['id'], 'kind': 'app', 'version': spec['version'], 'title': 'Beem-Net', 'requires': REQUIRES_APP}, app, base,
-              {'description': 'An internet browser for iDrive 7 and iDrive 8: a real Chromium on the head unit, its picture in the app, touch on the page. '
-                              'Experimental. On iDrive 8: picture and touch; sound and smooth video are not there yet.',
+              {'description': 'Chromium browser for iDrive 7 and iDrive 8 with touch, rotary and phone controls. '
+                              'Experimental iDrive 8 audio and parked MGU Maps video preview. Vehicle testing is still needed.',
                'icon': 'beem_net.png', 'iconSha256': sha(icon)}),
         entry(runtime, runtime_file, base, {'description': 'The service behind Beem-Net: it runs the browser engine, out of sight, as its own unprivileged user.'}),
         entry(engine, out / 'mgu-browser-engine@0.1.0.tgz', base, {'description': 'The Chromium engine Beem-Net shows pages with (about 170 MB).'}),

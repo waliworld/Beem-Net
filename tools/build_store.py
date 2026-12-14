@@ -100,6 +100,21 @@ def kit_checkout(checkout, destination):
         shutil.copyfile(source, target)
 
 
+def add_player_descriptor(kit):
+    """Keep the kit's native call queue and prefer Store-generated interfaces."""
+    signals = kit / 'runtime' / 'signals.js'
+    source = signals.read_text(encoding='utf8')
+    marker = "    throw new Error('no SOME/IP config for '"
+    if source.count(marker) != 1:
+        raise RuntimeError('Unexpected SDK signal configuration loader')
+    fallback = """    if (iface === 'de.bmw.infotainment.entertainment.dynamicmediaplayer.DynamicMediaPlayer') {
+        const cfg = require('../id8_vehicle_audio').unitDescriptor(fs);
+        if (cfg) return cfg;
+    }
+"""
+    signals.write_text(source.replace(marker, fallback + marker), encoding='utf8')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', required=True)
@@ -145,6 +160,7 @@ def main():
             extract_kit(archive, work)
             archive.unlink()
         patch_shutdown(work / 'kit')
+        add_player_descriptor(work / 'kit')
         fonts = ROOT / 'assets' / 'ui-fonts'
         if fonts.is_dir():
             for name in ('label.json', 'bold.json', 'light.json', 'LICENSE.txt', 'COPYRIGHT.txt'):
