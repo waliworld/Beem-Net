@@ -1,6 +1,8 @@
 # Beem-Net media input for Faster-ida
 
-The source selector defaults to **Waze / Navigation**. For the handoff with MGU Maps (Maps on Cluster 1.7.23 and Phone map service 1.16.18), follow these steps while stopped in Park.
+The source selector defaults to **Waze / Navigation**. The [MGU Maps installation guide](https://github.com/waliworld/Faster-ida/blob/05655f0ecb07ad97f2ed490051e0930aa8af4dd9/docs/mgu-maps-install.md) covers iDrive 7. The current [Phone map service 1.16.25 manifest](https://github.com/waliworld/Faster-ida/blob/05655f0ecb07ad97f2ed490051e0930aa8af4dd9/store-packages/waze-on-cluster/component.json) lists only `ID7`. An iDrive 8 renderer alone cannot acknowledge a map hold.
+
+With a compatible MGU Maps installation, follow these steps while stopped in Park.
 
 1. In MGU Maps, enable **Phone map**, set the size and position, and wait for the map to appear. Leave the style's map window open if using MGU Styles.
 2. Select **Beem-Net Video** in Maps. This releases the control connection. The map remains visible until Beem-Net has a picture.

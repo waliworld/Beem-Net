@@ -121,6 +121,11 @@ audio bridge. Vehicle playback performance and speaker output still need a test 
 
 ### Cluster video preview with MGU Maps
 
+**Current compatibility** · The [Phone map service 1.16.25 package](https://github.com/waliworld/Faster-ida/blob/05655f0ecb07ad97f2ed490051e0930aa8af4dd9/store-packages/waze-on-cluster/component.json)
+lists iDrive 7 only. Beem-Net recognizes the iDrive 8 renderer, but the handoff on iDrive 8 needs a compatible
+Phone map service. Only the simulated handoff has been verified on that layout. This dependency applies to the
+cluster preview. Center-screen browsing and playback run independently.
+
 While parked, enable the phone map in MGU Maps, choose the layout and select **Beem-Net Video**. In Beem-Net
 choose **Settings → Media & Streaming → Cluster → Video in the Maps on Cluster layout**. Play an unprotected
 YouTube watch video in fullscreen. Mobile and desktop watch pages are supported. Selecting **Waze / Navigation**
@@ -177,11 +182,19 @@ sha256 on the way.
 
 `tools/build_store.py` refuses to run as root.
 
-**End to end** (the real engine): unpack the engine package to `/var/opt/mgu-browser-engine/versions/0.1.0/` (its
-Chromium is linked to that path), start `dev/backend.js` as an unprivileged user as upstream's
-[development notes](docs/DEVELOPMENT.md) describe, then
-`node test/id8/e2e_local.js <stage of build_store.py --keep-stage> <the backend's socket>`. It checks that a page
-arrives as a picture, that a finger scrolls it and that a tap on a link opens the next page.
+For an **end-to-end browser test**, unpack the engine package to `/var/opt/mgu-browser-engine/versions/0.1.0/`.
+Chromium is linked to that path. Follow the [development notes](docs/DEVELOPMENT.md) to start `dev/backend.js`
+as an unprivileged user. Give each run a fresh temporary `MGU_BROWSER_DATA` directory so a saved tab cannot
+restore the second page from a previous run. Then run
+`node test/id8/e2e_local.js <stage of build_store.py --keep-stage> <the backend's socket>`.
+The test checks page display, scrolling and opening a link by touch.
+
+To check iDrive 8 audio on Linux, point `MGU_TEST_CHROMIUM` at the sandboxed Chromium launcher and
+`MGU_AUDIO_BRIDGE` at the compiled helper, then run `node test/id8/chromium_audio_smoke.js`. It sends a
+one-second 440 Hz test tone through the native bridge and checks the samples received by a mock BMW player.
+BeeMTube2's [vehicle-tested player sequence](https://github.com/waliworld/iDrive8-RideTube/blob/b43844f8324436eea47ed6a106a9b29d56acb05e/native/jap-ridetube-d/README.md#sound-on-idrive-8-050-soundjs)
+uses a local file. Beem-Net supplies a live WAV stream over a private loopback connection. Compatibility with
+the actual BMW player remains unconfirmed.
 
 ## Credits and licence
 
