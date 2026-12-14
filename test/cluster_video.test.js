@@ -5,7 +5,7 @@ const fs=require('fs'),net=require('net'),os=require('os'),path=require('path'),
 const {once}=require('events');
 const ClusterVideo=require('../src/cluster_video');
 const clusterServices=require('./fixtures/cluster_services');
-const {WIDTH,HEIGHT,ATLAS_BYTES,captureScript,captureCall}=require('../src/cluster_video_source');
+const {WIDTH,HEIGHT,ATLAS_BYTES,captureScript,captureCall,pinnedCall}=require('../src/cluster_video_source');
 
 function videoContext(changes){
     const document={};
@@ -35,6 +35,36 @@ test('Cluster capture selects a clear fullscreen YouTube video and uses the rend
     assert.equal(vm.runInNewContext(captureScript,page),null);
     const foreign=videoContext();foreign.location.href='https://www.youtube.com.evil.example/watch?v=fixture';
     assert.equal(vm.runInNewContext(captureScript,foreign),null);
+});
+
+test('Only the captured fullscreen element can continue inline on the same YouTube watch page',()=>{
+    const page=vm.createContext(videoContext());
+    const watch=page.location.href;
+    page.document.fullscreenElement=null;
+    assert.equal(vm.runInContext(captureScript,page),null);
+    assert.equal(vm.runInContext(pinnedCall,page),null);
+    page.document.fullscreenElement=page.video;
+    const first=vm.runInContext(captureCall,page);
+    assert(first);
+    page.document.fullscreenElement=null;
+    assert.equal(vm.runInContext(pinnedCall,page),first);
+    page.location.href=watch+'&t=20s';
+    assert.equal(vm.runInContext(pinnedCall,page),first);
+    for(const url of ['https://www.youtube.com/watch?v=other','https://example.org/watch?v=fixture']){
+        page.location.href=url;
+        assert.equal(vm.runInContext(pinnedCall,page),null);
+    }
+    page.location.href=watch;
+    for(const [key,value] of Object.entries({paused:true,ended:true,mediaKeys:{},srcObject:{},isConnected:false})){
+        const previous=page.video[key];page.video[key]=value;
+        assert.equal(vm.runInContext(pinnedCall,page),null);
+        page.video[key]=previous;
+    }
+    page.document.hidden=true;
+    page.video.getVideoPlaybackQuality=()=>({totalVideoFrames:7});
+    assert.equal(vm.runInContext(pinnedCall,page),first);
+    assert.equal(vm.runInContext(pinnedCall,page),'waiting');
+    assert.equal(vm.runInContext(captureCall,page),null,'A new capture still requires fullscreen');
 });
 
 test('Tablet redirects can send clear watch videos without broadening capture to other pages',()=>{

@@ -10,6 +10,7 @@ class BrowserClient extends EventEmitter {
         if(!options.foregroundOnly)this.setForeground(true);
     }
     resetConnection(){
+        this.clusterOnly=null;
         this.cancelController();this.channel=null;this.preferences=null;this.child=null;this.surface=null;
         this.viewport=null;this.controllerFullscreen=undefined;this.scrollRest=0;
         this.pending.forEach(p=>{clearTimeout(p.timer);p.reject(new Error('Browser-Dienst getrennt'));});this.pending.clear();
@@ -49,10 +50,15 @@ class BrowserClient extends EventEmitter {
             if(!this.closed&&this.active)this.retry=setTimeout(()=>this.connect(),2000);
         });
     }
+    setClusterOnly(tabId){
+        if((this.clusterOnly||null)===tabId)return;
+        this.clusterOnly=tabId;this.surface=null;this.cancelController();this.generation++;
+        this.state();
+    }
     state(){
-        const allowed=this.gate.check().allowed;
+        const allowed=this.gate.check().allowed||!!this.clusterOnly;
         if(allowed!==this.lastAllowed){this.cancelController();this.generation++;this.lastAllowed=allowed;if(!allowed){this.child=null;this.emit('blocked','Browser nicht im Vordergrund');}}
-        if(this.channel)this.channel.json({op:'state',allowed,generation:this.generation,frames:2,frameRects:true});
+        if(this.channel)this.channel.json({op:'state',allowed,generation:this.generation,frames:2,frameRects:true,clusterOnly:this.clusterOnly||undefined});
     }
     receive(m){
         if(m.id){const p=this.pending.get(m.id);if(p){clearTimeout(p.timer);this.pending.delete(m.id);m.error?p.reject(new Error(m.error)):p.resolve(m.result||{});}return;}
@@ -172,7 +178,8 @@ class BrowserClient extends EventEmitter {
     }
     request(op,args){
         if(!this.channel)return Promise.reject(new Error(require('./browser_service_status').explain()||'Browser-Dienst noch nicht bereit'));
-        if(op!=='stop'&&!this.gate.check().allowed)return Promise.reject(new Error(this.gate.check().reason||'Browser nicht freigegeben'));
+        const backgroundFrame=this.clusterOnly&&op==='clusterVideoFrame'&&args&&args.sourceTab===this.clusterOnly;
+        if(op!=='stop'&&!backgroundFrame&&(this.clusterOnly||!this.gate.check().allowed))return Promise.reject(new Error(this.gate.check().reason||'Browser nicht freigegeben'));
         // The regular heartbeat maintains the backend lease. Sending a state
         // packet before every wheel or cluster frame doubles the request count.
         const continuous=op==='scroll'||op==='clusterVideoFrame'||op==='pageFocus'||op==='mediaFocus';
@@ -182,14 +189,16 @@ class BrowserClient extends EventEmitter {
     }
     start(url,options){this.cancelController();return this.request('start',{url,options});}navigate(url){this.cancelController();return this.request('navigate',{url});}tap(x,y,options){this.cancelController();return this.request('tap',{x,y,options});}
     hover(x,y,modifiers){return this.request('hover',{x,y,modifiers});}drag(points,options){this.cancelController();return this.request('drag',{points,options});}
-    text(text,options){return this.request('text',{text,options});}fillStructured(value){return this.request('fillStructured',{value});}key(key,modifiers){return this.request('key',{key,modifiers});}back(){this.cancelController();return this.request('back');}
-    forward(){this.cancelController();return this.request('forward');}reload(){this.cancelController();return this.request('reload');}stopLoading(){return this.request('stopLoading');}resize(width,height,zoom,capture){return this.request('resize',{width,height,zoom,capture});}
+    text(text,options){return this.request('text',{text,options});}fillStructured(value){return this.request('fillStructured',{value});}key(key,modifiers){return this.request('key',{key,modifiers});}back(preserve){this.cancelController();return this.request('back',{preserve});}
+    forward(preserve){this.cancelController();return this.request('forward',{preserve});}reload(){this.cancelController();return this.request('reload');}stopLoading(){return this.request('stopLoading');}resize(width,height,zoom,capture){return this.request('resize',{width,height,zoom,capture});}
     newTab(url){this.cancelController();return this.request('newTab',{url:url||''});}selectTab(tabId){this.cancelController();return this.request('selectTab',{tabId});}closeTab(tabId){this.cancelController();return this.request('closeTab',{tabId});}
     clearTab(){this.cancelController();return this.request('clearTab');}
     selectVisible(){return this.controller('pageSelect',null,'page');}
     focusPage(delta){return this.controller('pageFocus',delta,'page');}pressPage(){return this.controller('pagePress',null,'page');}leavePage(){this.cancelController();return this.request('pageLeave');}
     focusMedia(delta){return this.controller('mediaFocus',delta,'media');}pressMedia(){return this.controller('mediaPress',null,'media');}
-    clusterVideoFrame(){return this.request('clusterVideoFrame',{binary:true}).then(result=>result.atlas);}
+    clusterVideoFrame(sourceTab){
+        return this.request('clusterVideoFrame',{binary:true,sourceTab}).then(result=>result.waiting?'waiting':result.atlas);
+    }
     mediaAction(action){if(action==='fullscreen'||action==='exit')this.cancelController();return this.request('mediaAction',{action});}
     setLocale(locale,tablet){return this.request('locale',tablet===undefined?{locale}:{locale,tablet});}
     syncPreferences(locale,blockAds,tablet){

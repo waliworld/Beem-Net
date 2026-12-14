@@ -299,7 +299,14 @@ module.exports={
         if(previous&&this.clearAuth)this.clearAuth(previous.session);
         if(previous&&this.cancelPermissionRequests)this.cancelPermissionRequests(previous.session);
         if(previous)previous.mediaActive=!!(this.mediaActivityState&&(this.mediaActivityState.playing||this.mediaActivityState.audible));
-        if(this.session){await send('Page.stopScreencast',{},this.session).catch(()=>{});check();await send('Emulation.setFocusEmulationEnabled',{enabled:false},this.session).catch(()=>{});check();}
+        if(this.session){
+            await send('Page.stopScreencast',{},this.session).catch(()=>{});check();
+            // A pinned player is still on screen in the cluster. Chromium
+            // must keep presenting it when the center switches tabs.
+            if(!previous||!this.hasClusterSource||!this.hasClusterSource(previous.id))
+                await send('Emulation.setFocusEmulationEnabled',{enabled:false},this.session).catch(()=>{});
+            check();
+        }
         clearTimeout(this.navigationTimer);clearTimeout(this.inputTimer);
         if(this.releasePendingFrames)this.releasePendingFrames();
         this.pageGeneration++;this.lastInput=null;this.lastFrame=0;this.lastScreencast=null;

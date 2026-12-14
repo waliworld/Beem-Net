@@ -19,7 +19,8 @@ let lastNetworkProbe=0;
 function status(){fs.writeFileSync('/var/opt/mgu-browser/data/service-state.json',JSON.stringify({uid:process.getuid(),connected:!!owner,allowed,generation,phase,pid:process.pid}));}
 const now=()=>{const t=process.hrtime();return t[0]*1000+t[1]/1e6;};
 const gate={onBlock:null,check(){return {allowed:allowed&&now()-updated>=0&&now()-updated<1500};}};
-const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>gate.check().allowed,generation:()=>generation});
+let clusterOnly=null;
+const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>!clusterOnly&&gate.check().allowed,generation:()=>generation});
 const audioGid=Number(process.env.MGU_BROWSER_AUDIO_GID);
 // Same firmware marker as BeeMTube2. Choose once, independently of a
 // renderer reconnect or a late change in screen size.
@@ -31,6 +32,7 @@ const browser=new Browser({gate,frameReady:()=>frameSender.canSend(),mediaDisabl
     cdmStoreRoot:'/var/opt/beem-net-cdm',cdmPackageRoot:'/var/opt/beem-net-widevine',
     binary:'/var/opt/mgu-browser/current/browser-launch',profileRoot:'/var/opt/mgu-browser/work/profiles',fileRoot:'/var/opt/mgu-browser/data/files',profileStore,viewport:{width:1280,height:384},vehicleAudio,env:{FONTCONFIG_FILE:ENGINE+'/fonts.conf',CHROME_DEVEL_SANDBOX:ENGINE+'/chrome-sandbox'}});
 function stop(reason){
+    clusterOnly=null;
     allowed=false;remote.stop('closed');frameSender.reset();movie.stop();browser.stop(reason);phase='idle';status();
 }
 const {RemoteControl}=require('./remote_control');
@@ -108,6 +110,15 @@ const server=net.createServer(socket=>{
         if(message.op==='keyframe'){frameSender.reset();return;}
         if(message.op==='state'){if(message.frames===2){channel.frameProtocol=2;channel.frameRects=message.frameRects===true;}
             if(typeof message.allowed!=='boolean'||!Number.isInteger(message.generation)||message.generation<0||message.generation>0xffffffff)return socket.destroy();
+            // A background lease can only continue a video which has already
+            // supplied a real frame. It cannot launch or control a browser.
+            const source=message.clusterOnly||null;
+            if(source&&(!allowed||!message.allowed||!browser.hasClusterSource(source)))return socket.destroy();
+            if(source!==clusterOnly){
+                clusterOnly=source;frameSender.reset();
+                if(source)remote.stop('hidden');
+                else browser.frontendDrained();
+            }
             const changed=allowed!==(message.allowed===true)||generation!==(Number(message.generation)>>>0);
             const next=message.allowed===true;generation=Number(message.generation)>>>0;updated=now();
             if(allowed&&!next)stop('Browser nicht im Vordergrund');
@@ -117,6 +128,8 @@ const server=net.createServer(socket=>{
             return;
         }
         if(!Number.isInteger(message.id))return socket.destroy();
+        if(clusterOnly&&message.op!=='stop'&&!(message.op==='clusterVideoFrame'&&message.sourceTab===clusterOnly))
+            return channel.json({id:message.id,error:'Browser nicht im Vordergrund'});
         requests++;
         try{
             let result;
@@ -150,8 +163,8 @@ const server=net.createServer(socket=>{
                 case 'permissionAnswer':result=await browser.permissionAnswer(message.permissionId,message.setting);break;
                 case 'findText':result=await browser.findText(message.query,message.options);break;
                 case 'clearFind':result=browser.clearFind();break;
-                case 'back':result=await browser.back();break;
-                case 'forward':result=await browser.forward();break;
+                case 'back':result=await browser.back(message.preserve===true);break;
+                case 'forward':result=await browser.forward(message.preserve===true);break;
                 case 'reload':result=await browser.reload();break;
                 case 'stopLoading':result=await browser.stopLoading();break;
                 case 'resize':result=await browser.resize(message.width,message.height,message.zoom,message.capture);break;
@@ -168,8 +181,9 @@ const server=net.createServer(socket=>{
                 case 'mediaPress':result=await browser.pressMediaControl();break;
                 case 'mediaCapabilities':result=await browser.mediaCapabilities();break;
                 case 'clusterVideoFrame':
-                    if(!movie.active)result=await browser.clusterVideoFrame();
+                    if(!movie.active)result=await browser.clusterVideoFrame(message.sourceTab);
                     return channel.clusterReply(message,result);
+                case 'releaseClusterSource':browser.releaseClusterSource();break;
                 case 'audioTest':result=await browser.audioTest();break;
                 case 'audioStatus':result=movie.active&&movie.options.audio?movie.options.audio.status():browser.audioStatus();break;
                 case 'audioRoute':result=await browser.audioRoute(message.enabled,message.preferPath);break;

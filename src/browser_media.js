@@ -2,7 +2,7 @@
 const DRM=require('./browser_drm');
 const playbackIssue=require('./browser_playback');
 const Viewport=require('./browser_viewport');
-const {captureScript,captureCall,youtubeVideoURL,ATLAS_BYTES}=require('./cluster_video_source');
+const {captureScript,captureCall,pinnedCall,youtubeVideoURL,ATLAS_BYTES}=require('./cluster_video_source');
 // Fixed expressions only: no page-provided scripts, selectors or input values.
 // Search open shadow roots and same-origin frames with a fixed work budget.
 const playerLocate=`
@@ -271,30 +271,56 @@ module.exports={
         const result=JSON.parse(r.result.value);result.drm=DRM.status(this.drm,result.drm);
         return Object.assign(result,{mediaEnabled:!this.options.mediaDisabled,audio:typeof this.audioStatus==='function'?this.audioStatus():{configured:false}});
     },
-    async clusterVideoFrame(){
+    releaseClusterSource(){
+        const world=this.clusterCaptureWorld;
+        this.clusterCaptureWorld=null;
+        if(!world||world.pipe!==this.pipe||!this.tabs.includes(world.tab))return;
+        // Drop the element reference and its conversion buffers even on a
+        // long-lived watch page. This context is the private capture world.
+        if(world.installed)world.pipe.send('Runtime.evaluate',{contextId:world.id,
+            expression:'delete globalThis.__beemClusterCapture'},world.session,700).catch(()=>{});
+        if(world.session!==this.session){
+            world.pipe.send('Emulation.setFocusEmulationEnabled',{enabled:false},world.session).catch(()=>{});
+        }
+    },
+    hasClusterSource(tabId){
+        const world=this.clusterCaptureWorld;
+        return !!(tabId&&world&&world.confirmed&&world.tab.id===tabId&&world.pipe===this.pipe&&
+            world.tab.session===world.session&&this.tabs.includes(world.tab)&&youtubeVideoURL(world.tab.url));
+    },
+    async clusterVideoFrame(sourceTab){
         this.requireAllowed();
-        const tab=this.tabs.find(item=>item.id===this.activeTab);
-        if(this.options.mediaDisabled||!tab||!youtubeVideoURL(tab.url))return {};
-        const context=this.mediaContext(true);
+        const pinned=!!sourceTab;
+        if(this.options.mediaDisabled||pinned&&!this.hasClusterSource(sourceTab))return {};
+        const tab=this.tabs.find(item=>item.id===(sourceTab||this.activeTab));
+        if(!tab||!youtubeVideoURL(tab.url))return {};
+        const pipe=this.pipe,session=tab.session;
         let world=this.clusterCaptureWorld;
-        if(!world||world.session!==context.session||world.view!==context.view){
+        if(!pinned&&(!world||world.tab!==tab||world.pipe!==pipe||world.session!==session||world.view!==this.pageGeneration)){
+            const context=this.mediaContext(true);
             const frameId=tab.mainFrame||this.mainFrame;
             if(!frameId)return {};
             const result=await context.send('Page.createIsolatedWorld',{frameId,worldName:'beem-net-cluster-capture'},700);
             if(!Number.isInteger(result.executionContextId))return {};
-            world=this.clusterCaptureWorld={session:context.session,view:context.view,id:result.executionContextId,installed:false};
+            world=this.clusterCaptureWorld={tab,pipe,session,view:context.view,id:result.executionContextId,installed:false};
         }
+        const valid=()=>this.clusterCaptureWorld===world&&this.pipe===pipe&&tab.session===session&&
+            this.tabs.includes(tab)&&this.gate.check().allowed&&(pinned||this.session===session&&world.view===this.pageGeneration);
         let reply;
         try{
-            reply=await context.send('Runtime.evaluate',{contextId:world.id,expression:world.installed?captureCall:captureScript,awaitPromise:true,returnByValue:true},700);
+            const expression=pinned?pinnedCall:world.installed?captureCall:captureScript;
+            reply=await pipe.send('Runtime.evaluate',{contextId:world.id,expression,awaitPromise:true,returnByValue:true},session,700);
         }catch(error){
-            if(this.clusterCaptureWorld===world)this.clusterCaptureWorld=null;
-            if(!context.valid()||/Cannot find context|Execution context was destroyed/.test(error.message))return {};
+            if(!valid())return {};
+            if(/Cannot find context|Execution context was destroyed/.test(error.message)){this.clusterCaptureWorld=null;return {};}
             throw error;
         }
+        if(!valid())return {};
         world.installed=!reply.exceptionDetails;
         const atlas=reply.result&&reply.result.value;
-        if(!context.valid()||reply.exceptionDetails||typeof atlas!=='string'||atlas.length!==ATLAS_BYTES*4/3)return {};
+        if(pinned&&!reply.exceptionDetails&&atlas==='waiting')return {waiting:true};
+        if(reply.exceptionDetails||typeof atlas!=='string'||atlas.length!==ATLAS_BYTES*4/3)return {};
+        world.confirmed=true;
         return {atlas};
     },
     async inspectMedia(){

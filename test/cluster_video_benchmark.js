@@ -26,7 +26,8 @@ async function run(rate,standalone,id8=false){
         if(!previous||!previous.equals(pixels))changes++;
         previous=pixels;
     },mapStatus,id8?{ev:'hello',backend:'id8',targets:'map:874x749,hud:353x203,guide:702x213,widget:2240x896'}:null);
-    const sender=FrameDelta.sender({owner:()=>owner,generation:()=>generation,allowed:()=>true});
+    let sourceTab,hidden=false,visible=true;
+    const sender=FrameDelta.sender({owner:()=>owner,generation:()=>generation,allowed:()=>!hidden});
     const browser=new Browser({binary:process.env.MGU_BROWSER_BINARY||'/usr/bin/chromium',
         profileRoot:path.join(root,'profiles'),gate,viewport:{width:768,height:id8?204:250},frameReady:()=>sender.canSend()});
     browser.on('frame',frame=>sender.send(frame));
@@ -34,10 +35,18 @@ async function run(rate,standalone,id8=false){
         const channel=owner=new Channel(socket);
         socket.on('drain',()=>browser.frontendDrained());
         channel.on('json',async message=>{
-            if(message.op==='state'){generation=message.generation;channel.frameProtocol=message.frames;channel.frameRects=message.frameRects;return;}
+            if(message.op==='state'){
+                generation=message.generation;channel.frameProtocol=message.frames;channel.frameRects=message.frameRects;
+                if(message.clusterOnly)assert(browser.hasClusterSource(message.clusterOnly));
+                if(hidden!==!!message.clusterOnly){
+                    hidden=!!message.clusterOnly;sender.reset();
+                    if(!hidden)browser.frontendDrained();
+                }
+                return;
+            }
             if(message.op==='keyframe'){sender.reset();return;}
             assert.equal(message.op,'clusterVideoFrame');
-            try{channel.clusterReply(message,await browser.clusterVideoFrame());}
+            try{channel.clusterReply(message,await browser.clusterVideoFrame(message.sourceTab));}
             catch(error){channel.json({id:message.id,error:error.message});}
         });
         channel.json({event:'ready'});
@@ -59,7 +68,7 @@ async function run(rate,standalone,id8=false){
             }else original(event);
         };
         server.listen(socketPath);await once(server,'listening');
-        client=new Client({socketPath,gate:{check:gate.check}});
+        client=new Client({socketPath,gate:{check:()=>({allowed:visible})}});
         client.on('frame',()=>center++);
         await once(client,'ready');
         await browser.start('');
@@ -70,11 +79,12 @@ async function run(rate,standalone,id8=false){
         await browser.mediaAction('fullscreen');
         video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,followMaps:()=>true,
             allowed:()=>selected,failed:()=>{failed=true;selected=false;},
-            capture:()=>client.clusterVideoFrame()});
+            capture:()=>client.clusterVideoFrame(sourceTab)});
         timer=setInterval(()=>video.update(),100);
         await until(()=>video.targets);
         if(!standalone)services.host();
         await until(()=>changes>=5);
+        sourceTab=browser.activeTab;
         await delay(400);
         received=changes=center=0;
         const start=performance.now();
@@ -96,11 +106,35 @@ async function run(rate,standalone,id8=false){
         assert.equal(layer.target,id8?'map':'panel');
         assert.equal(layer.hosted,standalone?'':'map');
         assert(layer.y+layer.h<=(id8?749:646));
+        await browser.mediaAction('exit');
+        const inline=changes;
+        await until(()=>changes>=inline+5);
+        client.setClusterOnly(sourceTab);
+        visible=false;client.state();
+        await until(()=>hidden);
+        const background=changes,shown=center;
+        await assert.rejects(client.request('back'),'A hidden browser cannot accept input');
+        await assert.rejects(client.clusterVideoFrame('wrong-tab'),'Background capture cannot change source');
+        const hiddenEnd=performance.now()+(Number(process.env.MGU_CLUSTER_BACKGROUND_SECONDS)||1.2)*1000;
+        do{
+            const before=changes;
+            await delay(1200);
+            assert(changes>before+5&&!failed&&!services.holds.includes(0),'Background pictures must continue');
+        }while(performance.now()<hiddenEnd);
+        console.log('Changed background pictures:',changes-background);
+        assert(changes>background+5&&center===shown,'Hidden center must stop receiving pixels while the cluster advances');
+        visible=true;client.setClusterOnly(null);
+        await until(()=>!hidden&&center>shown);
+        await browser.newTab('');
+        const other=changes;
+        await delay(1500);
+        assert(changes>other+5,'The original video must keep advancing behind another page');
+        assert(!services.holds.includes(0),'Fullscreen exit, hiding and tab switches must keep the same Maps handoff');
+        await browser.selectTab(sourceTab);
         await browser.mediaAction('pause');
         await until(()=>services.holds.includes(0));
         assert(services.messages.some(m=>m.op==='drop'));
         selected=false;
-        await browser.mediaAction('exit');
         await browser.send('Runtime.evaluate',{expression:`document.body.innerHTML=
             '<div id="movie_player" class="ytp-error"><div class="ytp-error-content">Simulated player error</div></div>'`});
         await until(async()=>{
@@ -116,6 +150,6 @@ async function run(rate,standalone,id8=false){
     }
 }
 (async()=>{
-    if(Number(process.env.MGU_CLUSTER_SOAK_SECONDS)>0)return run(30,true);
+    if(Number(process.env.MGU_CLUSTER_SOAK_SECONDS)>0||Number(process.env.MGU_CLUSTER_BACKGROUND_SECONDS)>0)return run(30,true);
     await run(30,false);await run(60,true);await run(30,true,true);
 })().catch(e=>{console.error(e);process.exitCode=1;});

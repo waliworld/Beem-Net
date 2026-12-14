@@ -28,6 +28,7 @@ class FakeBrowser extends EventEmitter{
     async setLocale(locale){this.locale=locale;}
     async navigate(url){this.url=url;if(this.tabs[0])this.tabs.find(t=>t.active).url=url;this.emit('navigation',url);}
     async request(op,args){
+        if(op==='releaseClusterSource')return {};
         if(op==='files')return this.filesState||{downloads:[],chooser:null};
         if(op==='dialogReply'){this.lastDialogReply=args;this.emit('dialog',null);return {handled:true};}
         if(op==='permissionStatus')return {available:true,origin:'https://q.com',permissions:[{name:'camera',state:'prompt'}]};
@@ -62,8 +63,8 @@ class FakeBrowser extends EventEmitter{
     async stop(){this.child=null;this.calls.push('stop');this.emit('blocked','Browser geschlossen');}destroy(){}
 }
 const display={_place(){},_drawChrome(){},_claimTabs(){},_touch(){},_repaint(){},pageTargets:[],focusKey:null};
-let hmiFocused=true,focusRequest=null;
-const ui={onClick(){},onVisible(){},onFocus(){},isVisible(){return !closed;},hasFocus(){return hmiFocused;},async open(name){assert.equal(name,'MAIN');vehicleCalls.push('focus-main');if(focusRequest)await focusRequest();},image(name,cv){frame=cv;display.pageTargets=cv.targets;},async close(){closed=true;}};
+let hmiFocused=true,focusRequest=null,visibilityChanged;
+const ui={onClick(){},onVisible(fn){visibilityChanged=fn;},onFocus(){},isVisible(){return !closed;},hasFocus(){return hmiFocused;},async open(name){assert.equal(name,'MAIN');vehicleCalls.push('focus-main');if(focusRequest)await focusRequest();},image(name,cv){frame=cv;display.pageTargets=cv.targets;},async close(){closed=true;}};
 const vehicleCalls=[],vehicleConnections=[],vehicleDisconnected=[],vehicleSource={sourceID:287,name:'CarLifeMedia',availability:{availability:'A_UNAVAILABLE',availabilityReason:0}};
 const signals={proxy:async iface=>iface,onAvailable:async(proxy,fn)=>fn(true),call:async(proxy,method,args)=>{
     vehicleCalls.push(method);
@@ -152,6 +153,26 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     await press('quick-cluster');
     assert.deepEqual(browser.calls.filter(call=>call.startsWith('video-')).slice(-2),['video-fullscreen','video-play']);
     assert(clusterVideo.options.followMaps()&&connections>0,'One press starts the fullscreen Maps layout');
+    const originalPage=browser.url;
+    browser.tabs[0].url=watch;
+    browser.clusterVideoFrame=async source=>{browser.lastSource=source;return Buffer.alloc(86400);};
+    browser.setClusterOnly=tab=>{browser.clusterOnly=tab;};
+    await clusterVideo.options.capture();clusterVideo.layer=true;
+    browser.emit('media',{fullscreen:false,hasMedia:true,paused:false,playing:true});tick();
+    assert(clusterVideo.options.allowed(),'Inline playback retains the source');
+    await press('home');
+    assert.equal(browser.tabs.length,2,'Home preserves the video in its own tab');
+    assert.equal(browser.tabs[0].url,watch);
+    await clusterVideo.options.capture();
+    assert.equal(browser.lastSource,'test-1','Another tab cannot redirect cluster capture');
+    await press('close');
+    assert(closed&&browser.child&&browser.clusterOnly==='test-1','Closing the window keeps established cluster playback');
+    assert(clusterVideo.options.allowed());
+    closed=false;visibilityChanged();tick();
+    assert(!browser.clusterOnly&&browser.child,'Reopening uses the same running browser');
+    await press('tab-close-test-2');
+    browser.emit('frame',{width:1280,height:380,rgba:Buffer.alloc(1280*380*4)});tick();
+    browser.url=originalPage;browser.tabs[0].url=originalPage;
     await press('quick-cluster');assert(!clusterVideo.options.allowed(),'One press returns the cluster to navigation');
     browser.mediaAction=beforeWatch;clusterVideo.connect=connect;
     browser.emit('media',{fullscreen:true,playing:true,currentTime:126.9,duration:720});
@@ -165,6 +186,7 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     let reloads=0;browser.reload=async()=>{reloads++;};
     await press('retry-playback');assert.equal(reloads,1,'Never carry progress into another watch video');
     await browser.navigate('https://q.com/');
+    browser.emit('navigationState',{url:'https://q.com/',title:'Q',canBack:true,canForward:true});
     browser.emit('media',{fullscreen:false,playing:false});tick();
     await press('back');await press('forward');assert(browser.calls.includes('back')&&browser.calls.includes('forward'));
     await press('tab-new');assert.equal(browser.tabs.length,2);await press('tab-test-1');assert.equal(browser.url,'https://q.com/');await press('tab-close-test-2');assert.equal(browser.tabs.length,1);

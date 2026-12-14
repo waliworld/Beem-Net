@@ -10,7 +10,11 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.24** · Tap **Play on cluster** beside the tabs on a YouTube watch page
+**New in 1.2.25** · Once the video appears on the cluster, you can leave fullscreen,
+go Home, switch tabs, or close the Beem-Net window while parked. Reopen Beem-Net and tap
+**Back to maps** to end cluster playback. Closing the original video tab also ends the feed.
+
+**1.2.24** · Tap **Play on cluster** beside the tabs on a YouTube watch page
 after selecting **Beem-Net Video** in MGU Maps. Tap **Back to maps** to switch back.
 If the player reports an error or stalls, **Retry video** requests the last known
 YouTube position. Other sites offer **Reload page**. Neither action runs automatically.
@@ -171,13 +175,18 @@ cluster preview. Center-screen browsing and playback run independently.
 
 While parked, enable the phone map in MGU Maps, choose the layout and select **Beem-Net Video**.
 Open an unprotected YouTube video in Beem-Net and tap **Play on cluster** beside the tabs.
-Beem-Net opens fullscreen and uses the Maps layout. In fullscreen, tap the video to reveal
-**Back to maps**. It returns the cluster to navigation while playback continues on the center display.
+Beem-Net opens fullscreen and uses the Maps layout. Wait until the picture appears on the
+cluster. Then you can leave fullscreen, switch apps or close the Beem-Net window. Beem-Net
+keeps the video tab and browser service running while the cluster uses them. The center display
+stops receiving frames and the phone remote disconnects when the window is hidden.
+
+Reopen Beem-Net and tap **Back to maps** to return the cluster to navigation. In fullscreen,
+tap the video to reveal the button. Close the window after returning to maps to shut down playback.
 Other placements and connection details remain under **Settings → Media & Streaming → Cluster**.
 
 Beem-Net waits for the map service to release its outputs before sending video. The iDrive 7 renderer supports
-style windows and the upper panel. The iDrive 8 renderer uses the advertised center map slot. Leaving Park
-or losing foreground returns the cluster to navigation. Protected streams such as Netflix stay on the center
+style windows and the upper panel. The iDrive 8 renderer uses the advertised center map slot. Leaving Park,
+losing vehicle signals or closing the source tab returns the cluster to navigation. Protected streams such as Netflix stay on the center
 screen. The handoff requires compatible Maps and renderer services and still needs vehicle testing.
 
 [Media interface and bench clip](docs/cluster-media-handoff.md)

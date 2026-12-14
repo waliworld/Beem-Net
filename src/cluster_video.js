@@ -278,6 +278,9 @@ class ClusterVideo {
             if(socket!==this.socket)return;
             if(!this.options.allowed()){this.stop();return;}
             if(placement!==this.placement)return;
+            // A hidden tab has no presentation callbacks. Skip unchanged
+            // frames without refreshing the 500 ms renderer watchdog.
+            if(atlas==='waiting')return;
             const pixels=Buffer.isBuffer(atlas)?atlas:typeof atlas==='string'&&atlas.length===ATLAS_BYTES*4/3?Buffer.from(atlas,'base64'):null;
             if(!pixels||pixels.length!==ATLAS_BYTES||nowMs()-now>500){
                 if(this.hold&&this.hold.sentAt!==null)this.stop('frame-lost');

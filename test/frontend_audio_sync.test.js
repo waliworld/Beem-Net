@@ -87,7 +87,7 @@ test('PCM activity overrides the HTML guess and a transient failure retries with
     const end=frontend.indexOf('    shutdown.register(',start);
     const calls=[];
     const context=vm.createContext({
-        Date,setTimeout,clearTimeout,gate:{check:()=>({allowed:true})},
+        Date,setTimeout,clearTimeout,background:false,gate:{check:()=>({allowed:true})},
         syncVehicleAudio:async wanted=>{
             calls.push(wanted);
             if(wanted&&calls.filter(value=>value).length===1)throw Error('audio-source-busy');
@@ -105,4 +105,11 @@ test('PCM activity overrides the HTML guess and a transient failure retries with
     assert.deepEqual(calls,[false,true]);
     t.mock.timers.tick(2000);
     assert.deepEqual(calls,[false,true,true]);
+    context.background=true;
+    context.module.exports({audible:false,pcmActive:false});
+    context.module.exports({audible:true,pcmActive:true});
+    assert.deepEqual(calls,[false,true,true],'Background playback neither releases nor reacquires the existing route on page snapshots');
+    context.background=false;
+    context.module.exports({audible:false,pcmActive:false});
+    assert.deepEqual(calls,[false,true,true,false]);
 });

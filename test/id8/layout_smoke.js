@@ -413,6 +413,38 @@ function checkMovieRenderer() {
     assert(!displayedPicture(), 'Reopening cannot reuse an old picture or Park state');
     assert.deepStrictEqual(errors, [], 'Hide and reopen logged no errors');
     console.log('ok   hidden browser releases controller and vehicle watches, picture and IPC, then wakes on reopen');
+    // An established cluster layer retains only its parked playback lease.
+    await press('admin-back');await press('settings-done');
+    const live=sources.slice(watchCount);
+    const speedNow=live.find(s=>s.statusCarSpeed2),gearNow=live.find(s=>s.DataPowerTrain2);
+    const zero=()=>speedNow.statusCarSpeed2({speedVehicleCentreOfGravity:0});
+    gearNow.DataPowerTrain2({statusGearSelectionDrive:3});
+    for(let i=0;i<3;i++){zero();await sleep(1020);}
+    zero();
+    const Cluster=require(path.join(stage,'source','javascript','cluster_video'));
+    let feed;
+    Cluster.prototype.connect=function(){feed=this;};
+    const watchURL='https://www.youtube.com/watch?v=parked';
+    browser.emit('tabs',[{id:'watch',url:watchURL,title:'Video',active:true}]);
+    browser.emit('navigation',watchURL);
+    browser.emit('frame',{width:32,height:16,rgba:Buffer.alloc(32*16*4)});
+    browser.emit('media',{hasMedia:true,playerMode:true,fullscreen:true,playing:true,paused:false});
+    browser.clusterVideoFrame=async()=>Buffer.alloc(86400);
+    await draw();await press('quick-cluster');
+    assert(feed);await feed.options.capture();feed.layer=true;
+    browser.emit('media',{hasMedia:true,playerMode:true,fullscreen:false,playing:true,paused:false});
+    assert(feed.options.allowed(),'Exiting fullscreen retains the pinned video');
+    hu.ui.isVisible=()=>false;visibilityChanged('MAIN',false);
+    await sleep(150);
+    assert(browser.active&&browser.clusterOnly==='watch'&&feed.options.allowed());
+    assert(!browser.gate.check().allowed,'Background play never grants center input');
+    assert(!stoppedSources.has(speedNow)&&!stoppedSources.has(gearNow));
+    gearNow.DataPowerTrain2({statusGearSelectionDrive:5});
+    assert(!feed.options.allowed(),'A shift out of Park immediately stops background capture');
+    await sleep(180);
+    assert(!browser.active&&!browser.clusterOnly&&stoppedSources.has(speedNow)&&stoppedSources.has(gearNow));
+    assert.deepStrictEqual(errors, [], 'Background shutdown logged no errors');
+    console.log('ok   parked cluster survives center hide and disconnects on Drive');
     Client.prototype.connect = connect;
     browser.destroy();
     console.log('ok   iDrive 7 defaults to Park-only and remembers or revokes passenger acknowledgement');

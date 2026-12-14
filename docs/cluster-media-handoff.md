@@ -6,8 +6,17 @@ With a compatible MGU Maps installation, follow these steps while stopped in Par
 
 1. In MGU Maps, enable **Phone map**, set the size and position, and wait for the map to appear. Leave the style's map window open if using MGU Styles.
 2. Select **Beem-Net Video** in Maps. This releases the control connection. The map remains visible until Beem-Net has a picture.
-3. Open an unprotected YouTube watch video in Beem-Net and tap **Play on cluster** beside the tabs or in fullscreen. This uses the Maps layout by default and respects a manually selected placement. Keep Beem-Net in front.
-4. Tap the fullscreen picture to reveal **Back to maps**. This leaves playback on the center display. Pausing the video also releases the map window until you resume.
+3. Open an unprotected YouTube watch video in Beem-Net and tap **Play on cluster** beside the tabs or in fullscreen. This uses the Maps layout by default and respects a manually selected placement.
+4. Wait for the picture on the cluster. You can then exit fullscreen, open another tab, switch apps or close the Beem-Net window. Home, typing a new address and moving through browser history from the playing tab open another tab. Keep the original tab open. Following a link that replaces the video in that tab ends the feed.
+5. Reopen Beem-Net and select **Back to maps** to release the cluster. In fullscreen, tap the video to reveal the button. Close the browser after that to end the session.
+
+### Background playback
+
+Only a video already playing on the cluster can continue with the window closed. Beem-Net keeps the original browser process, video tab, active audio connection and Park signal subscriptions. It releases center controls and disconnects the phone remote. The background connection accepts frame requests for the selected tab and shutdown only. A new video, a replaced player, protected media or a different tab cannot supply substitute pixels.
+
+Background playback requires confirmed Park and fresh vehicle signals. An admin test ends on hiding the window. If playback stops or the original source stops supplying pictures for two seconds in the background, the browser connection closes. A system shutdown or termination of the app also ends playback.
+
+Run `MGU_CLUSTER_BACKGROUND_SECONDS=375 node test/cluster_video_benchmark.js` to test hidden playback, center frame suppression, tab switching and release on pause with a generated video and simulated services.
 
 ### Playback interruptions
 
@@ -43,11 +52,12 @@ The native map service admits one owner at a time. Maps on Cluster normally clos
 |---|---|
 | First eligible picture | Read the active layout with `map_held: 0`. Send `hold-map` with `on: 1` after another eligible frame is available. Wait for `map_held: 1` before publishing a picture. |
 | Playing | Renew once per second on that same connection while fresh frames arrive. Fit within the advertised theme window or standalone map slot. |
-| Pause, ended, hidden page, or source changed to Waze | Drop the layer. Use the next renderer status reply as a barrier after the drop, then send hold-map with on equal to 0 and close the control connection. If the renderer stops answering, close its connection after 500 ms. |
-| Resume | An eligible fullscreen source reacquires a fresh hold before the next picture. The browser's ordinary play, pause, seek, mute, and exit controls apply. |
+| Leave fullscreen or hide the window during established playback | Keep the same video element, map hold and renderer placement while the vehicle remains parked. |
+| Pause, end, or change source to Waze | Drop the layer. Use the next renderer status reply as a barrier after the drop, then send hold-map with on equal to 0 and close the control connection. If the renderer stops answering, close its connection after 500 ms. |
+| Resume while Beem-Net is open | The selected video reacquires a fresh hold before sending more pictures. |
 | Owner disconnect, missing hold support, or lost acknowledgement | Stop the preview. The map service releases its hold on owner disconnect and expires an unrenewed hold after three seconds. |
 | Applied style window changes while video is active | Drop the layer and release the hold. Read the new window before sending more video. |
-| Leave Park or lose foreground | Clear cluster video selection and release its renderer layer and map hold. Returning to Park requires selecting video again. |
+| Leave Park or lose valid vehicle signals | Clear cluster video selection and release its renderer layer and map hold. Returning to Park requires selecting video again. |
 
 In the theme case the layer is marked as hosted map content. In standalone mode the producer uses the advertised map target. The video layer is nonexclusive and does not contend for a slot held by BMW. Actual visibility of gauges and warning layers must be checked with the chosen style and vehicle.
 

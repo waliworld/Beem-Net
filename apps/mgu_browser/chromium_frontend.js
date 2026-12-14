@@ -22,9 +22,9 @@ mgu.run({async start(ctx){
     const {ui,log}=ctx,store=new BrowserState(ctx.dataDir,{deferHistory:true}),gate=new Gate();
     const emulator=process.env.MGU_EMULATOR_MODE==='1';
     const admin=new DisplayAdmin();
-    let park=null;
+    let park=null,background=false,clusterPin=null;
     function parkedState(){
-        const state=emulator?{allowed:true,centerAllowed:true}:park?park.check(gate.check().allowed):{allowed:false,centerAllowed:false};
+        const state=emulator?{allowed:true,centerAllowed:true}:park?park.check(gate.check().allowed||background):{allowed:false,centerAllowed:false};
         if(admin.until){
             const testing=admin.cluster;
             admin.sync(state);
@@ -132,20 +132,45 @@ mgu.run({async start(ctx){
         }
     });
     const nativePrompt=()=>chrome.modal()&&panel!=='remote';
+    const onSource=()=>!!clusterPin&&activeTab===clusterPin.tab;
+    // The page snapshot can lose sight of an inline video after scrolling.
+    // The capture itself always checks the pinned element's own pause state.
+    const sourcePaused=()=>onSource()&&media.hasMedia&&media.paused===true&&!media.playing;
+    const canContinue=()=>!!(clusterPin&&clusterSource!=='maps'&&!closing&&!movie&&!phoneDisplay&&
+        !admin.cluster&&parkedState().allowed&&!sourcePaused()&&
+        (background||clusterVideo.layer)&&process.uptime()-clusterPin.last<2);
+    async function captureCluster(){
+        const pin=clusterPin,tab=activeTab,id=watchVideo(),socket=clusterVideo.socket;
+        const atlas=await browser.clusterVideoFrame(pin?pin.tab:undefined);
+        if(socket!==clusterVideo.socket||clusterPin!==pin)return;
+        if(atlas&&atlas!=='waiting'){
+            if(!pin){
+                if(!tab||!id||tab!==activeTab||id!==watchVideo()||!media.fullscreen||media.paused)return;
+                clusterPin={tab,id};
+            }
+            clusterPin.last=process.uptime();
+        }
+        return atlas;
+    }
     const clusterVideo=new ClusterVideo({
         followMaps:()=>clusterSource==='follow',
         standalone:()=>clusterSource==='slot',
-        allowed:()=>clusterSource!=='maps'&&!phoneDisplay&&!closing&&!movie&&!panel&&!nativePrompt()&&gate.check().allowed&&clusterAllowed()&&
-            media.fullscreen&&!media.paused&&youtubeVideoURL(currentURL),
-        capture:()=>browser.clusterVideoFrame(),
+        allowed:()=>clusterSource!=='maps'&&!phoneDisplay&&!closing&&!movie&&(background||gate.check().allowed)&&clusterAllowed()&&
+            (clusterPin?!sourcePaused():!background&&!panel&&!nativePrompt()&&media.fullscreen&&!media.paused&&!!watchVideo()),
+        capture:captureCluster,
         failed:reason=>{
-            clusterSource='maps';note(clusterReasonText(reason));
+            releasePin();clusterSource='maps';note(clusterReasonText(reason));
         }
     });
-    function returnToMaps(){clusterSource='maps';clusterVideo.stop();}
+    function releasePin(){
+        if(!clusterPin)return;
+        clusterPin=null;
+        if(!background&&browser.child)browser.request('releaseClusterSource').catch(()=>{});
+    }
+    function returnToMaps(reason){releasePin();clusterSource='maps';clusterVideo.stop(reason);}
     async function quickCluster(){
         if(clusterStarting)return;
-        if(clusterSource!=='maps'&&(media.fullscreen||playbackIssues[media.issue])){returnToMaps();showMedia();return;}
+        if(clusterPin||clusterSource!=='maps'&&(media.fullscreen||playbackIssues[media.issue])){returnToMaps();showMedia();return;}
         const tab=activeTab,id=watchVideo();
         const valid=()=>id&&tab===activeTab&&watchVideo()===id&&!panel&&!keyboard&&!nativePrompt()&&
             !landing&&!phoneDisplay&&!movie&&!closing&&pictureAllowed()&&clusterAllowed();
@@ -166,7 +191,7 @@ mgu.run({async start(ctx){
         if(retrying||!playbackIssues[media.issue]||!pictureAllowed()||panel||nativePrompt())return;
         retrying=true;
         try{
-            clusterVideo.stop();
+            if(onSource()){releasePin();clusterVideo.stop();}
             if(watchVideo()&&resumeAtSecond>0){
                 const url=new URL(currentURL);
                 url.searchParams.delete('start');
@@ -179,7 +204,7 @@ mgu.run({async start(ctx){
         if(admin.cluster)returnToMaps();
         admin.lock();
     }
-    const audioOptions={signals:ctx.signals,visible:()=>gate.check().allowed,
+    const audioOptions={signals:ctx.signals,visible:()=>background||gate.check().allowed,
         reading:async()=>{const status=await browser.request('audioStatus');return status.route==='mgu-dynamic'&&status.routeAvailable;},
         requestFocus:async()=>{
             const wanted=()=>audioWanted&&!closing&&ui.isVisible('MAIN');
@@ -260,7 +285,8 @@ mgu.run({async start(ctx){
         return audio&&audio.routeAvailable?'Audio-Ausgang erkannt; Fahrzeugton unbestätigt':'Kein Audio-Ausgang erkannt';
     }
     const syncAudio=()=>{
-        if(movie||movieClosing||audioBusy==='file')return;
+        // Retain an existing route without taking HMI focus from another app.
+        if(background||movie||movieClosing||audioBusy==='file')return;
         clearTimeout(audioUnknownTimer);audioUnknownTimer=null;
         const now=Date.now();
         const measured=typeof media.pcmActive==='boolean',audible=measured?media.pcmActive:media.audible===true;
@@ -288,7 +314,7 @@ mgu.run({async start(ctx){
         closing=true;
         lockAdmin();
         store.flushHistory();
-        clusterVideo.stop();
+        returnToMaps();
         const stop=()=>Promise.all([browser.stop('Browser beendet'),park&&park.close(),controllerInput&&controllerInput.close()]);
         return closeMovie('',false).then(()=>syncVehicleAudio(false)).then(stop,stop);
     });
@@ -337,6 +363,7 @@ mgu.run({async start(ctx){
     }
     async function navigate(value,launchOptions){
         const url=inputURL(value);if(!url){note('Bitte eine gueltige Webadresse eingeben');return;}
+        if(onSource()&&browser.child){await browser.newTab(url);return;}
         if(starting)return;starting=true;loading=true;landing=false;keyboard=null;panel=null;reading=false;webMode=false;currentURL=url;activity();
         try{await syncPreferences(locale.language);await(browser.child?browser.navigate(url):startBrowser(url,launchOptions));}
         catch(e){loading=false;note(e.message);if(!frame)landing=true;log.warn(e.message);}
@@ -387,12 +414,14 @@ mgu.run({async start(ctx){
     async function home(){
         activity();reading=false;panel=null;keyboard=null;
         if(store.data.homepage)return navigate(store.data.homepage);
+        if(onSource()){await browser.newTab('');return;}
         listTab='quick';listOffset=0;
         landing=true;webMode=false;currentURL='';title='';frame=null;if(browser.child)await browser.clearTab();loading=false;
     }
     async function closeApp(){
+        if(canContinue()){await ui.close('MAIN');visible();return;}
         closing=true;pendingLaunch=false;keyboard=null;draft='';vaultSetup='';wifiPassword='';panel=null;frame=null;landing=true;loading=false;
-        clusterVideo.stop();await closeMovie('',false);await syncVehicleAudio(false).catch(()=>{});await browser.stop('Browser geschlossen');
+        returnToMaps();await closeMovie('',false);await syncVehicleAudio(false).catch(()=>{});await browser.stop('Browser geschlossen');
         gate.setVisible(false);wasVisible=false;suspend();await ui.close('MAIN');
     }
     function launch(){
@@ -447,18 +476,32 @@ mgu.run({async start(ctx){
         // mistaken for the previous upload. Drop the full RGBA and patch.
         setImage(id,1,1,Buffer.alloc(4));nativeBridge.markDirty(id,null);
     }
-    function suspend(){
+    function releaseCenter(){
         lockAdmin();
-        clearInterval(visibilityTimer);visibilityTimer=null;
-        serviceReady=false;lastWebDraw=null;frame=null;
-        if(browser.setForeground)browser.setForeground(false);
-        if(park){park.close().catch(()=>{});park=null;}
+        lastWebDraw=null;frame=null;page=null;finger=null;
         if(controllerInput){Promise.resolve(controllerInput.close()).catch(()=>{});controllerInput=null;}
         remoteRevision++;remoteQR='';remoteState=null;
         releaseImage(IMAGE);releaseImage(QR_IMAGE);
     }
+    function suspend(){
+        background=false;releaseCenter();
+        clearInterval(visibilityTimer);visibilityTimer=null;
+        serviceReady=false;
+        if(browser.setForeground)browser.setForeground(false);
+        if(park){park.close().catch(()=>{});park=null;}
+    }
     const visible=()=>{
         const v=ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'));
+        // Only a live, parked feed may retain its existing service connection.
+        // The center input gate stays closed and vehicle signals stay live.
+        if(!v&&wasVisible&&canContinue()){
+            background=true;browser.setClusterOnly(clusterPin.tab);
+            releaseCenter();
+        }
+        if(!v&&background&&!canContinue()){
+            returnToMaps(parkedState().allowed?'app-hidden':'park-required');
+            suspend();syncVehicleAudio(false).catch(()=>{});
+        }
         if(v&&!wasVisible){
             closing=false;
             if(!emulator&&!park)park=watchParkSignals(ctx.signals,new ParkGate(),log);
@@ -467,15 +510,18 @@ mgu.run({async start(ctx){
             if(browser.setForeground)browser.setForeground(true);
         }
         gate.setVisible(v);if(controllerInput)controllerInput.sync();
+        if(v&&background){
+            background=false;browser.setClusterOnly(null);syncAudio();
+        }
         const picture=pictureAllowed();
-        if(clusterSource!=='maps'&&(!v||!clusterAllowed())){
-            clusterSource='maps';clusterVideo.stop(v?'park-required':'app-hidden');
+        if(clusterSource!=='maps'&&(!v&&!background||!clusterAllowed())){
+            returnToMaps(v?'park-required':'app-hidden');
         }
         clusterVideo.update();
         if(movie&&(!picture||!nativeBridge.movieSupported(ctx.display)))closeMovie();
         if(!picture&&hadPicturePermission){page=null;finger=null;browser.cancelController();}
         hadPicturePermission=picture;
-        if(!v&&wasVisible){suspend();syncVehicleAudio(false).catch(()=>{});}
+        if(!v&&wasVisible&&!background){suspend();syncVehicleAudio(false).catch(()=>{});}
         if(v&&!wasVisible){
             resumeAt=hadForeground?Date.now()+600:0;hadForeground=true;
             pendingLaunch=true;
@@ -484,7 +530,7 @@ mgu.run({async start(ctx){
     };
     browser.on('ready',()=>{serviceReady=true;resized='';if(!browser.child){pendingLaunch=true;if(!frame)landing=true;}launch();});
     browser.on('frame',f=>{
-        if(phoneDisplay)return;
+        if(phoneDisplay||background)return;
         frame=f;setImage(IMAGE,f.width,f.height,f.rgba);nativeBridge.markDirty(IMAGE,f.dirty,f.patch);
         // An idle GPU loop otherwise polls for a picture every 16 ms.
         const display=ctx.display;
@@ -508,10 +554,17 @@ mgu.run({async start(ctx){
         if(ctx.display)ctx.display.focusKey=active?'tgt:remote-display-return':null;
         if(renderLoop&&renderLoop.kick)renderLoop.kick();
     }
-    browser.on('tabs',value=>{tabs=value;activeTab=(tabs.find(t=>t.active)||{}).id||'';});
+    browser.on('tabs',value=>{
+        tabs=value;activeTab=(tabs.find(t=>t.active)||{}).id||'';
+        if(clusterPin){
+            const source=tabs.find(t=>t.id===clusterPin.tab);
+            if(!source||!youtubeVideoURL(source.url)||new URL(source.url).searchParams.get('v')!==clusterPin.id)returnToMaps();
+        }
+    });
     browser.on('tabSelected',t=>{
         resumeAtSecond=0;
-        clusterVideo.stop();resetVideoPressure();resetResize();
+        if(!clusterPin)clusterVideo.stop();
+        resetVideoPressure();resetResize();
         currentURL=t.url;title=t.title;landing=!t.url&&!t.popup;frame=null;page=null;finger=null;
         canBack=false;canForward=false;editable=false;loading=!!t.loading;resized='';
         keyboard=null;draft='';panel=null;reading=false;webMode=landing?false:'scroll';activity();
@@ -523,7 +576,7 @@ mgu.run({async start(ctx){
         if(reason==='Browser-Dienst getrennt')serviceReady=false;
         lastWebDraw=null;releaseImage(IMAGE);
         setPhoneDisplay(false);
-        clusterVideo.stop();resetVideoPressure();resetResize();
+        returnToMaps();resetVideoPressure();resetResize();
         frame=null;media={fullscreen:false,playing:false,audible:false};editable=false;password=false;inputType='';keyboard=null;draft='';findBar=false;webMode=false;loading=false;resized='';
         if(reason==='Native movie')return;
         if(movie)closeMovie(reason);else if(!movieClosing)syncVehicleAudio(false).catch(()=>{});
@@ -556,7 +609,9 @@ mgu.run({async start(ctx){
     browser.on('findOpen',()=>openFind());
     browser.on('navigation',url=>{
         resumeAtSecond=0;
-        clusterVideo.stop();resetVideoPressure();failedSize='';resizeRetry=resizeFailures=0;currentURL=url;landing=false;store.visit(url,'');
+        if(onSource())returnToMaps();
+        else if(!clusterPin)clusterVideo.stop();
+        resetVideoPressure();failedSize='';resizeRetry=resizeFailures=0;currentURL=url;landing=false;store.visit(url,'');
         if(!keyboard&&!panel&&!nativePrompt()&&!findBar){
             webMode='scroll';editable=false;
             if(ctx.display)ctx.display.focusKey=null;
@@ -576,7 +631,7 @@ mgu.run({async start(ctx){
     });
     let diagnostic='';browser.on('diagnostic',s=>{if(s!==diagnostic){diagnostic=s;log.warn(s.slice(0,400));}});
     for(const id of ['BTN_OPEN','BTN_BACK','BTN_STOP'])ctx.hideButton(id);
-    ui.onClick('BTN_OPEN',()=>safe(home));ui.onClick('BTN_BACK',()=>safe(()=>media.fullscreen?browser.mediaAction('exit'):browser.child?browser.back():home()));ui.onClick('BTN_STOP',()=>safe(closeApp));
+    ui.onClick('BTN_OPEN',()=>safe(home));ui.onClick('BTN_BACK',()=>safe(()=>media.fullscreen?browser.mediaAction('exit'):browser.child?browser.back(onSource()):home()));ui.onClick('BTN_STOP',()=>safe(closeApp));
     const webActions={
         toolbar:()=>{browser.cancelController();safe(()=>browser.leavePage());webMode=false;reading=false;if(ctx.display)ctx.display.focusKey=activeTab?'tgt:tab-'+activeTab:'tgt:urlbar';activity();},
         keyboard:()=>webMode==='select'?scrollMode():selectMode(),
@@ -864,8 +919,8 @@ mgu.run({async start(ctx){
     function toolbar(c){
         const R=W-1600;       // (how much wider than the original layout)
         c.fillRect(0,0,W,BAR,C.bar);c.fillRect(0,BAR-1,W,1,C.line);
-        tool(c,8,'back',()=>browser.back(),'back',!!browser.child&&canBack);
-        tool(c,64,'forward',()=>browser.forward(),'forward',!!browser.child&&canForward);
+        tool(c,8,'back',()=>browser.back(onSource()),'back',!!browser.child&&canBack);
+        tool(c,64,'forward',()=>browser.forward(onSource()),'forward',!!browser.child&&canForward);
         tool(c,120,'home',home,'home',true);
         tool(c,176,loading?'stop':'reload',()=>loading?browser.stopLoading():browser.child?browser.reload():home(),'reload',true);
         const editing=keyboard==='url'||keyboard==='homepage',label=editing?draft:currentURL;
@@ -887,7 +942,7 @@ mgu.run({async start(ctx){
         tool(c,1536+R,'close',closeApp,'close',true);
     }
     function videoShortcut(c,x,y){
-        const active=clusterSource!=='maps'&&(media.fullscreen||playbackIssues[media.issue]);
+        const active=clusterPin||clusterSource!=='maps'&&(media.fullscreen||playbackIssues[media.issue]);
         const label=clusterStarting?'Verbinde …':active?'Zurück zur Karte':'Video ins Kombi';
         button(c,x,y,226,46,label,quickCluster,'quick-cluster',{primary:true,enabled:!clusterStarting});
     }
@@ -1225,10 +1280,10 @@ mgu.run({async start(ctx){
         if(clusterVideo.lastStop)return clusterVideo.lastStop;
         if(clusterSource==='maps')return {reason:'navigation'};
         if(!clusterAllowed())return {reason:'park-required'};
-        if(!youtubeVideoURL(currentURL)||!media.fullscreen)return {reason:'fullscreen-required'};
-        if(media.paused)return {reason:'paused'};
+        if(!clusterPin&&(!youtubeVideoURL(currentURL)||!media.fullscreen))return {reason:'fullscreen-required'};
+        if(clusterPin?sourcePaused():media.paused)return {reason:'paused'};
         const status=clusterVideo.status();
-        return panel&&status.reason==='playing'?{reason:'settings-open'}:status;
+        return !clusterPin&&panel&&status.reason==='playing'?{reason:'settings-open'}:status;
     }
     function drawStreaming(c,bottom){
         c.text('Medien & Streaming',64,114,34,C.text);
@@ -1292,8 +1347,9 @@ mgu.run({async start(ctx){
         ];
         choices.forEach(([source,label],index)=>button(c,64,176+index*66,820,58,label,()=>{
             if(source!=='maps'&&!clusterAllowed())return;
+            if(source==='maps')releasePin();
             clusterVideo.reset();clusterSource=source;back();
-            if(source!=='maps'&&sourceBack!=='admin')note('YouTube im Vollbild starten.');
+            if(source!=='maps'&&!clusterPin&&sourceBack!=='admin')note('YouTube im Vollbild starten.');
         },'source-'+source,{enabled:source==='maps'||clusterAllowed(),primary:source===clusterSource}));
         const status=clusterStatus();
         c.text(clusterVideo.lastStop?'Letzter Stopp des Kombi-Videos':'Status des Kombi-Videos',934,181,18,C.accent);
@@ -1357,7 +1413,8 @@ mgu.run({async start(ctx){
         const hidden=showPicture&&!nativePrompt()&&!findBar&&!panel&&!keyboard&&(media.fullscreen||(!landing&&webMode&&frame&&(reading||(store.data.autoHide&&now-lastAction>6500))));
         const videoPage=showPicture&&frame&&!landing&&!panel&&!keyboard&&!movie&&!findBar&&!nativePrompt()&&!phoneDisplay;
         const issue=videoPage&&playbackIssues[media.issue];
-        const shortcut=videoPage&&watchVideo()&&clusterAllowed()&&(!issue||clusterSource!=='maps')&&
+        const pinnedShortcut=clusterPin&&showPicture&&!panel&&!keyboard&&!nativePrompt()&&!movie&&!phoneDisplay;
+        const shortcut=(pinnedShortcut||videoPage&&watchVideo())&&clusterAllowed()&&(!issue||clusterSource!=='maps')&&
             (!hidden||media.fullscreen&&(now<mediaUntil||media.paused));
         // Skip rebuilding toolbar glyphs, tab targets and display lists on idle
         // ticks. Repaint on every changed picture, layout, hint or focus. Keep

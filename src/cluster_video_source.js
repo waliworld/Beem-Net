@@ -36,14 +36,17 @@ function videoAtlas(pixels,width,height,atlas){
 }
 
 const captureCall='globalThis.__beemClusterCapture()';
+const pinnedCall='globalThis.__beemClusterCapture(true)';
 const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemClusterCapture=(()=>{
     const width=${WIDTH},height=${HEIGHT},pack=${videoAtlas.toString()};
-    let ctx=null,atlas=null;
-    const eligible=waiting=>{
+    let ctx=null,atlas=null,source=null,watch='',lastHiddenFrame=-1;
+    const eligible=(waiting,pinned)=>{
         if(!(${youtubeVideoURL.toString()})(location.href))return null;
         const fullscreen=document.fullscreenElement;
-        if(!fullscreen)return null;
-        const video=fullscreen instanceof HTMLVideoElement?fullscreen:
+        // Only an already captured element can follow the user out of
+        // fullscreen. Never search the rest of the page for a replacement.
+        if(pinned?(!source||new URL(location.href).searchParams.get('v')!==watch):!fullscreen)return null;
+        const video=pinned?source:fullscreen instanceof HTMLVideoElement?fullscreen:
             fullscreen.querySelector('video.html5-main-video')||fullscreen.querySelector('video');
         if(!(video instanceof HTMLVideoElement)||video.ownerDocument!==document||!video.isConnected||
             video.paused||video.ended||video.error||video.mediaKeys||video.srcObject||
@@ -67,6 +70,10 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
             ctx.drawImage(video,(width-w)/2,(height-h)/2,w,h);
             const pixels=ctx.getImageData(0,0,width,height).data;
             pack(pixels,width,height,atlas);
+            if(source!==video){
+                source=video;
+                watch=new URL(location.href).searchParams.get('v');
+            }
             if(atlas.toBase64)return atlas.toBase64();
             let bytes='';
             for(let i=0;i<atlas.length;i+=8192)bytes+=String.fromCharCode.apply(null,atlas.subarray(i,i+8192));
@@ -79,27 +86,50 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
     }
     // Follow actual video presentation. A 24/30 fps clip should not be
     // converted to YUV and sent over both sockets 60 times a second.
-    return ()=>{
+    return pinned=>{
         // A short rebuffer can temporarily leave only metadata. Give Chromium
         // one presentation callback inside the renderer's 500 ms deadline.
         // Never read or repeat the previous picture while waiting.
-        const video=eligible(true);
+        if(!pinned)source=null;
+        const video=eligible(true,pinned);
         if(!video)return null;
+        // Chromium can suspend presentation callbacks in a background tab.
+        // Poll only the bound video while the renderer is requesting frames.
+        if(pinned&&document.hidden){
+            if(video.seeking||video.readyState<2)return 'waiting';
+            const frame=video.getVideoPlaybackQuality?video.getVideoPlaybackQuality().totalVideoFrames:video.currentTime;
+            if(frame===lastHiddenFrame)return 'waiting';
+            lastHiddenFrame=frame;
+            return capture(video);
+        }
+        lastHiddenFrame=-1;
         if(!video.requestVideoFrameCallback)return capture(video);
         return new Promise(resolve=>{
+            // A tab switch can suspend both this pending callback and its
+            // timer. Finish the handoff on visibilitychange before that.
+            const switched=()=>{
+                if(!document.hidden)return;
+                video.cancelVideoFrameCallback(id);
+                finish(eligible(false,pinned)===video?capture(video):null);
+            };
+            const finish=result=>{
+                clearTimeout(timer);
+                if(pinned)document.removeEventListener('visibilitychange',switched);
+                resolve(result);
+            };
             // During a segment change Chromium may signal a final old frame
             // while seeking. Wait for fresh pixels within the same deadline.
             const present=()=>{
-                if((video.seeking||video.readyState<2)&&eligible(true)===video){
+                if((video.seeking||video.readyState<2)&&eligible(true,pinned)===video){
                     id=video.requestVideoFrameCallback(present);return;
                 }
-                clearTimeout(timer);
-                resolve(eligible()===video?capture(video):null);
+                finish(eligible(false,pinned)===video?capture(video):null);
             };
             let id=video.requestVideoFrameCallback(present);
-            const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve(null);},420);
+            const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);finish(null);},420);
+            if(pinned)document.addEventListener('visibilitychange',switched);
         });
     };
 })()))()`;
 
-module.exports={WIDTH,HEIGHT,FPS,ATLAS_BYTES,captureScript,captureCall,youtubeVideoURL};
+module.exports={WIDTH,HEIGHT,FPS,ATLAS_BYTES,captureScript,captureCall,pinnedCall,youtubeVideoURL};
