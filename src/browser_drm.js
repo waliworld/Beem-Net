@@ -55,6 +55,7 @@ function prepare(profile,options){
         if(options.cdmConfig)selected=configuration(options.cdmConfig);
         else if(options.cdmDirectory)selected=validate(options.cdmDirectory,process.getuid());
         if(!selected&&options.cdmBundledDirectory)selected=bundledModule(options.cdmBundledDirectory);
+        if(!selected&&options.cdmStoreRoot)selected=installedPackage(options.cdmStoreRoot);
         if(!selected&&options.cdmPackageRoot)selected=installedPackage(options.cdmPackageRoot);
         if(selected)reason='configured';
     }catch(e){reason='configuration-rejected';}

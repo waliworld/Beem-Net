@@ -7,6 +7,7 @@ function launch(options){
     let uid=0,spawnOptions;
     const child=new EventEmitter();child.stdio=[null,null,null,new EventEmitter()];child.kill=signal=>calls.push(signal);
     const process=new EventEmitter();Object.assign(process,{pid:424242,env:{},getuid:()=>uid,setgroups:g=>calls.push(['groups',g]),setgid:g=>calls.push(['gid',g]),setuid:u=>{uid=u;calls.push(['uid',u]);},exit:code=>exits.push(code)});
+    if(options.activated)Object.assign(process.env,{LISTEN_PID:String(process.pid),LISTEN_FDS:'1'});
     const services={
         './setup':{prepare(){if(options.setupError)throw options.setupError;return {ready:!options.wait,serviceUid:3911,appUid:12397,engineRoot:'/trusted/engine'};}},
         './startup_status':{open(version){assert.equal(version,'0.13.3');return {write:(state,extra)=>records.push({state,...extra}),close:()=>calls.push('status-close')};}},
@@ -23,14 +24,22 @@ test('The launcher waits for the dedicated post-listen ready signal and preserve
     assert.deepEqual(f.records.map(r=>r.state),['preparing','starting']);
     assert.deepEqual(Array.from(f.spawnOptions.stdio),['inherit','inherit','inherit','pipe']);
     assert.equal(f.spawnOptions.env.MGU_BROWSER_STATUS_FD,'3');
-    assert(f.calls.includes('legacy-cleanup'));assert(f.calls.includes('remote-firewall'));
-    assert(f.spawned.some(s=>/remote_firewall\.js$/.test(s.args[0])&&s.args[1]==='watch'),'a root keeper re-applies the remote rules after mgu-uplink rebuilds its table');
+    assert(f.calls.includes('legacy-cleanup'));assert(!f.calls.includes('remote-firewall'));
+    assert.equal(f.spawned.length,1,'no permanent firewall watcher');
     assert.equal(f.timers.length,0,'an elapsed timer cannot claim socket readiness');
     f.child.stdio[3].emit('data',Buffer.from('MGU_BROWSER_BACKEND_'));
     assert.equal(f.records.at(-1).state,'starting');
     f.child.stdio[3].emit('data',Buffer.from('READY\n'));
     assert.equal(f.records.at(-1).state,'running');
     f.child.emit('exit',125,null);assert.equal(f.records.at(-1).state,'backend_exited');assert.equal(f.records.at(-1).code,125);assert.equal(f.exits.at(-1),125);
+});
+test('Socket activation passes the listener separately and sleeps on a clean idle exit',()=>{
+    const f=launch({activated:true});
+    assert.deepEqual(Array.from(f.spawnOptions.stdio),['inherit','inherit','inherit','pipe',3]);
+    assert.equal(f.spawnOptions.env.MGU_BROWSER_LISTEN_FD,'4');
+    assert.equal(f.spawnOptions.env.LISTEN_PID,undefined);
+    f.child.emit('exit',0,null);
+    assert.deepEqual(f.exits,[0]);assert.equal(f.records.at(-1).state,'stopped');
 });
 test('Malformed, oversized or late ready messages do not claim a running backend',()=>{
     for(const message of ['MGU_BROWSER_BACKEND_READY\nextra','other\n','x'.repeat(65)]){

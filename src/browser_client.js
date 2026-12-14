@@ -4,21 +4,49 @@ const {ATLAS_BYTES}=require('./cluster_video_source');
 class BrowserClient extends EventEmitter {
     constructor(options){
         super();this.gate=options.gate;this.frameInFlight=options.frameInFlight;this.channel=null;this.child=null;this.pending=new Map();this.next=0;this.generation=1;this.lastAllowed=false;
-        this.socketPath=options.socketPath||(process.env.MGU_EMULATOR_MODE==='1'&&process.env.MGU_BROWSER_SOCKET)||'/var/opt/mgu-browser/data/backend.sock';
-        this.connect();this.timer=setInterval(()=>this.state(),300);
-        this.gate.onBlock=reason=>{this.cancelController();this.generation++;this.child=null;this.emit('blocked',reason);this.state();};
+        this.socketPath=options.socketPath||(process.env.MGU_EMULATOR_MODE==='1'&&process.env.MGU_BROWSER_SOCKET);
+        this.gate.onBlock=()=>this.state();
+        this.active=false;
+        if(!options.foregroundOnly)this.setForeground(true);
+    }
+    resetConnection(){
+        this.cancelController();this.channel=null;this.preferences=null;this.child=null;this.surface=null;
+        this.viewport=null;this.controllerFullscreen=undefined;this.scrollRest=0;
+        this.pending.forEach(p=>{clearTimeout(p.timer);p.reject(new Error('Browser-Dienst getrennt'));});this.pending.clear();
+    }
+    setForeground(active){
+        if(this.closed||this.active===active)return;
+        this.active=active;
+        if(active){
+            this.connect();this.timer=setInterval(()=>this.state(),300);
+            return;
+        }
+        clearInterval(this.timer);clearTimeout(this.retry);this.timer=this.retry=undefined;
+        const socket=this.socket;this.socket=null;this.lastAllowed=false;
+        this.generation++;this.resetConnection();
+        if(socket)socket.destroy();
     }
     connect(){
-        const socket=net.createConnection(this.socketPath);let connected=false;
-        socket.on('error',e=>{this.emit('diagnostic','Browser-Verbindung: '+e.code);});socket.on('connect',()=>{connected=true;this.cancelController();this.surface=null;this.channel=new Channel(socket,ATLAS_BYTES);this.channel.on('json',m=>this.receive(m));this.channel.on('frame',b=>this.frame(b));this.state();});
+        if(!this.active||this.closed||this.socket)return;
+        const listener='/run/mgu-browser-backend.sock';
+        const address=this.socketPath||(require('fs').existsSync(listener)?listener:'/var/opt/mgu-browser/data/backend.sock');
+        const socket=this.socket=net.createConnection(address);let connected=false;
+        socket.on('error',e=>{if(socket===this.socket)this.emit('diagnostic','Browser-Verbindung: '+e.code);});
+        socket.on('connect',()=>{
+            if(socket!==this.socket)return socket.destroy();
+            connected=true;this.cancelController();this.surface=null;this.channel=new Channel(socket,ATLAS_BYTES);
+            this.channel.on('json',m=>{if(socket===this.socket)this.receive(m);});
+            this.channel.on('frame',b=>{if(socket===this.socket)this.frame(b);});
+            this.state();
+        });
         socket.once('close',()=>{
-            this.cancelController();this.channel=null;this.preferences=null;this.child=null;this.surface=null;this.controllerFullscreen=undefined;this.scrollRest=0;
-            this.pending.forEach(p=>{clearTimeout(p.timer);p.reject(new Error('Browser-Dienst getrennt'));});this.pending.clear();
+            if(socket!==this.socket)return;
+            this.socket=null;this.resetConnection();
             // An established backend disappearing must clear its picture and
             // release the frontend's owned vehicle audio route immediately.
             // Initial connection retries and intentional shutdown stay quiet.
             if(connected&&!this.closed)this.emit('blocked','Browser-Dienst getrennt');
-            if(!this.closed)this.retry=setTimeout(()=>this.connect(),2000);
+            if(!this.closed&&this.active)this.retry=setTimeout(()=>this.connect(),2000);
         });
     }
     state(){
@@ -193,6 +221,6 @@ class BrowserClient extends EventEmitter {
     wifiStatus(){return this.request('wifiStatus');}wifiConnect(ssid,password){return this.request('wifiConnect',{ssid,password});}wifiReconnect(){return this.request('wifiReconnect');}
     wifiScan(){return this.request('wifiScan');}
     stop(reason){this.cancelController();this.child=null;this.emit('blocked',reason||'Browser geschlossen');return this.request('stop').catch(()=>{});}
-    destroy(){this.cancelController();this.closed=true;clearInterval(this.timer);clearTimeout(this.retry);if(this.channel)this.channel.socket.destroy();}
+    destroy(){this.setForeground(false);this.closed=true;}
 }
 module.exports=BrowserClient;

@@ -14,8 +14,10 @@ provisioning remain subject to Google's and the content provider's requirements.
 
 ## Install Widevine with the Store update
 
-The Beem-Net 1.2.7 Store release carries licensed Widevine within its required
-runtime package. Update Beem-Net from **Releases** and reopen it. On an HTTPS
+Starting with 1.2.21, the Store installs licensed Widevine automatically as
+the required **Beem-Net protected playback** component (`beem-net-cdm`).
+The component has its own version so routine app updates can reuse it.
+Update Beem-Net from **Releases** and reopen it. On an HTTPS
 page, open **Settings → Media & Streaming** to check whether Chromium loaded it.
 
 The release workflow reads the vendor files from the `mgu-browser@1.2.7.tgz`
@@ -29,7 +31,7 @@ python3 tools/release.py --kit /path/to/kit --widevine-dir /path/to/WidevineCdm 
   --out /path/to/licensed-release
 ```
 
-The output contains the catalog, app, runtime, and engine packages. The
+The output contains the catalog, app, runtime, playback and engine packages. The
 catalog uses relative artifact URLs for hosting those files together. Supply
 `--base https://your-catalog-host/path/` to write absolute artifact URLs.
 Publish the bundled build to a Store source covered by your distribution
@@ -37,20 +39,11 @@ agreement. On head units already using Beem-Net, distribute updates through
 the source that originally installed it. MGU Store tracks that source by app
 ID.
 
-An administrator with SSH access to an existing Beem-Net head unit can also
-transfer the bundled runtime over the network and install it with MGU Deploy.
-With engine 0.1.0 already installed, the runtime is the only package needed to
-add the bundled CDM. For example, run this on the head unit after copying the
-runtime to `/tmp`.
-
-```sh
-/var/opt/mgu-deploy/mgu-deploy.sh install --artifact /tmp/mgu-browser@1.2.7.tgz --yes
-```
-
 An administrator's explicit `cdm.json` selection takes priority. If there is
-no explicit selection, the backend prefers the bundled module and can also
-load the separately installed USB component. A build without `--widevine-dir`
-uses the standard public packaging.
+no explicit selection, the backend checks for the older in-service bundle,
+then the required Store component and finally the optional USB component.
+The server validates the selected version directory and module before use.
+Builds without `--widevine-dir` omit the licensed package.
 
 ## Install the separate USB component through MGU Store
 

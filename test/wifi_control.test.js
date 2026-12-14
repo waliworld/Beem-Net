@@ -15,10 +15,15 @@ test('WLAN broker authenticates the peer and exposes only fixed operations, no s
     const socket=process.platform==='win32'?'\\\\.\\pipe\\bmw-wifi-test-'+process.pid:path.join(directory,'socket');
     let accepted=false,received=null;
     const adapter={status:()=>({supported:true,ssid:'Test-Hotspot'}),connect:(ssid,password)=>{received={ssid,password};return {joining:true};},reconnect:()=>({joining:true}),scan:async()=>({networks:[{ssid:'Test-Hotspot',signal:-53,secure:true}]})};
-    const server=serve({adapter,socket,uid:1000,peerUid:()=>accepted?1000:999});await new Promise(r=>server.once('listening',r));
+    const rules=[];
+    const server=serve({adapter,socket,uid:1000,peerUid:()=>accepted?1000:999,remoteRules:(...args)=>rules.push(args)});await new Promise(r=>server.once('listening',r));
     const request=(data,denied)=>new Promise((resolve,reject)=>{const s=net.createConnection(socket);let out='';s.on('connect',()=>s.write(data));s.on('data',b=>out+=b);s.on('error',e=>{if(denied&&['EPIPE','ECONNRESET'].includes(e.code))resolve(out);else reject(e);});s.on('close',()=>resolve(out));});
     try{
+        assert.equal(await request('{"op":"remoteRules"}\n',true),'');assert.deepEqual(rules,[]);
         assert.equal(await request('{"op":"status"}\n',true),'');accepted=true;
+        await request('{"op":"remoteRules","command":"ignored"}\n');
+        await request('{"op":"remoteRules"}\n');
+        assert.deepEqual(rules,[[]],'only one fixed rules refresh per interval, no caller arguments');
         const response=await request(JSON.stringify({op:'connect',ssid:'Test-Hotspot',password:'test-password'})+'\n');assert.deepEqual(received,{ssid:'Test-Hotspot',password:'test-password'});assert(!response.includes('test-password'));
         assert.match(await request('{"op":"exec","command":"no"}\n'),/Unbekannter/);
         assert.equal(JSON.parse(await request('{"op":"scan"}\n')).result.networks[0].ssid,'Test-Hotspot','Broker must await asynchronous scans');

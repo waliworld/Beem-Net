@@ -12,11 +12,12 @@
       ],
       "description": "For a complete install choose Releases. For branch builds also add https://raw.githubusercontent.com/waliworld/Beem-Net/main/runtime.json",
       "requires": {
-        "mgu-browser": "1.2.20",
+        "mgu-browser": "1.2.21",
         "mgu-browser-engine": "0.1.0",
         "mgu-uplink": "0.7.3",
         "mgu-render": "0.6.33",
-        "mgu-deploy": "0.7.17"
+        "mgu-deploy": "0.7.17",
+        "beem-net-cdm": "1.0.0"
       },
       "uninstallable": true,
       "build": {

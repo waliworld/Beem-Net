@@ -125,10 +125,13 @@ function checkMovieRenderer() {
     const hu = headUnit(stage, { dataDir: dir, fresh: true, image: () => Promise.resolve(), log });
     const disp = hu.display;
     const sources = [];
+    let visibilityChanged;
+    const stoppedSources = new Set();
+    hu.ui.onVisible = fn => { visibilityChanged = fn; };
     hu.ctx.signals = {
         watch: async (iface, instance, handlers) => {
             sources.push(handlers);
-            return { available: true, shutdown: async () => {} };
+            return { available: true, shutdown: async () => { stoppedSources.add(handlers); } };
         },
     };
     let browser;
@@ -371,6 +374,21 @@ function checkMovieRenderer() {
     assert.equal(displayedPicture(), false, 'revoking acknowledgement hides the picture outside Park');
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'browser-state.json'),'utf8')).passengerVideo,false);
     assert.deepStrictEqual(errors, [], 'Park transitions logged no errors');
+    const shown = hu.ui.isVisible;
+    hu.ui.isVisible = () => false;
+    visibilityChanged('MAIN',false);
+    await sleep(30);
+    assert(!browser.active && !browser.socket && !browser.timer && !browser.retry && !browser.surface);
+    assert(stoppedSources.has(speed) && stoppedSources.has(gear));
+    assert([...stoppedSources].some(handlers => handlers.statusRotaryEncoderState));
+    const watchCount = sources.length;
+    hu.ui.isVisible = shown;
+    visibilityChanged('MAIN',true);
+    await draw();
+    assert(browser.active && browser.timer && sources.length >= watchCount + 3);
+    assert(!displayedPicture(), 'Reopening cannot reuse an old picture or Park state');
+    assert.deepStrictEqual(errors, [], 'Hide and reopen logged no errors');
+    console.log('ok   hidden browser releases controller and vehicle watches, picture and IPC, then wakes on reopen');
     Client.prototype.connect = connect;
     browser.destroy();
     console.log('ok   iDrive 7 defaults to Park-only and remembers or revokes passenger acknowledgement');

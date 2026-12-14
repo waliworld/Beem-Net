@@ -10,10 +10,12 @@ ROOT = Path(__file__).resolve().parents[1]
 def sources(catalog, root):
     rows = catalog['components']
     by_id = {row['id']: row for row in rows}
-    if catalog['schema'] != 2 or len(rows) != 3 or set(by_id) != {'mgu_browser', 'mgu-browser', 'mgu-browser-engine'}:
+    if catalog['schema'] != 2 or len(rows) != 4 or set(by_id) != {'mgu_browser', 'mgu-browser', 'mgu-browser-engine', 'beem-net-cdm'}:
         raise ValueError('Expected a complete Beem-Net release')
     app = by_id['mgu_browser']
-    tools = [by_id['mgu-browser'], by_id['mgu-browser-engine']]
+    tools = [by_id['mgu-browser'], by_id['mgu-browser-engine'], by_id['beem-net-cdm']]
+    if tools[0]['requires'].get('beem-net-cdm') != tools[2]['version']:
+        raise ValueError('Release service must install the matching playback component')
     folder = root / 'apps/mgu_browser'
     spec = json.loads((folder / 'app.json').read_text())
     if app['version'] != spec['version'] or app['id'] != spec['id'] or app['kind'] != 'app':

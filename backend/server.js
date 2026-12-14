@@ -6,6 +6,8 @@ const wifi=require('./wifi_control');
 const {SecureBrowserData}=require('./secure_browser_data');
 const profileStore=new SecureBrowserData('/var/opt/mgu-browser/data/protected');
 const SOCKET='/var/opt/mgu-browser/data/backend.sock';
+const activated=process.env.MGU_BROWSER_LISTEN_FD==='4';
+const LISTENER='/run/mgu-browser-backend.sock';
 const APP_UID=Number(process.env.MGU_BROWSER_APP_UID),SERVICE_UID=Number(process.env.MGU_BROWSER_UID);
 const ENGINE=process.env.MGU_BROWSER_ENGINE_ROOT;
 if(!Number.isInteger(APP_UID)||APP_UID<12203||SERVICE_UID!==process.getuid()||!ENGINE)throw new Error('Verified runtime identity required');
@@ -26,9 +28,11 @@ const vehicleAudio=dynamic||Number.isInteger(audioGid)&&audioGid>0&&audioGid<=65
     {binary:'/var/opt/mgu-browser/current/audio-bridge',dynamic,gid:audioGid}:null;
 const browser=new Browser({gate,frameReady:()=>frameSender.canSend(),mediaDisabled:false,
     cdmConfig:'/var/opt/mgu-browser/cdm.json',cdmBundledDirectory:path.join(__dirname,'..','WidevineCdm'),
-    cdmPackageRoot:'/var/opt/beem-net-widevine',
+    cdmStoreRoot:'/var/opt/beem-net-cdm',cdmPackageRoot:'/var/opt/beem-net-widevine',
     binary:'/var/opt/mgu-browser/current/browser-launch',profileRoot:'/var/opt/mgu-browser/work/profiles',fileRoot:'/var/opt/mgu-browser/data/files',profileStore,viewport:{width:1280,height:384},vehicleAudio,env:{FONTCONFIG_FILE:ENGINE+'/fonts.conf',CHROME_DEVEL_SANDBOX:ENGINE+'/chrome-sandbox'}});
-function stop(reason){allowed=false;movie.stop();browser.stop(reason);phase='idle';status();}
+function stop(reason){
+    allowed=false;remote.stop('closed');frameSender.reset();movie.stop();browser.stop(reason);phase='idle';status();
+}
 const {RemoteControl}=require('./remote_control');
 const remote=new RemoteControl({browser});
 const NativeMovie=require('./native_movie'),AudioBridge=require('./browser_audio_bridge');
@@ -57,26 +61,63 @@ browser.on('diagnostic',text=>{
         console.error(text.trim().slice(0,800));
     }
 });
+// Keep the old path usable across separate frontend and service upgrades.
+// Only systemd owns the real listener in /run. The backend still accepts
+// exactly one authenticated app UID, even on the group-accessible socket.
 try{fs.unlinkSync(SOCKET);}catch(e){if(e.code!=='ENOENT')throw e;}
+if(activated)fs.symlinkSync(LISTENER,SOCKET);
+let shuttingDown=false,idleTimer=null,requests=0;
+function scheduleIdle(delay){
+    if(!activated||owner||shuttingDown)return;
+    clearTimeout(idleTimer);
+    const timer=idleTimer=setTimeout(async()=>{
+        if(owner||shuttingDown)return;
+        if(requests||movie.active||browser.child)return scheduleIdle(1000);
+        await Promise.all([browser.closing,browser.storageChange,profileStore.operation]).catch(()=>{});
+        // Failed saves retain a recoverable profile in the private mount.
+        // Never unmount it just to reclaim RAM.
+        if(idleTimer!==timer||owner||shuttingDown||browser.recoveryProfile||browser.shutdownFault)return;
+        if(requests||movie.active||browser.child)return scheduleIdle(1000);
+        shuttingDown=true;server.close();remote.destroy();process.exit(0);
+    },delay);
+}
+let lastProbe=null;
+function probe(){
+    if(lastProbe)return lastProbe;
+    lastNetworkProbe=now();
+    lastProbe=networkProbe().then(result=>{
+        lastProbe=null;if(!allowed)return;
+        lastNetwork=result;
+        fs.writeFileSync('/var/opt/mgu-browser/data/network-status.json',JSON.stringify(result));
+        if(owner)owner.json({event:'network',value:result});
+    }).catch(()=>{lastProbe=null;});
+}
 const server=net.createServer(socket=>{
     let uid;try{uid=peer.peerUid(socket._handle.fd);}catch(e){socket.destroy();return;}
-    if(uid!==APP_UID||owner){socket.destroy();return;}
+    if(uid!==APP_UID||owner||shuttingDown){socket.destroy();return;}
+    clearTimeout(idleTimer);
     const channel=owner=new Channel(socket);channel.json({event:'ready'});
     if(lastNetwork)channel.json({event:'network',value:lastNetwork});
     status();
-    channel.on('closed',()=>{if(owner===channel){owner=null;stop('Browser-App getrennt');}});
+    channel.on('closed',()=>{if(owner===channel){owner=null;stop('Browser-App getrennt');scheduleIdle(5000);}});
     socket.on('drain',()=>{if(owner===channel)browser.frontendDrained();});
     channel.on('frame',()=>socket.destroy());
     channel.on('json',async message=>{
+        if(owner!==channel||shuttingDown)return;
         if(!message||typeof message!=='object')return socket.destroy();
         if(message.op==='keyframe'){frameSender.reset();return;}
         if(message.op==='state'){if(message.frames===2){channel.frameProtocol=2;channel.frameRects=message.frameRects===true;}
             if(typeof message.allowed!=='boolean'||!Number.isInteger(message.generation)||message.generation<0||message.generation>0xffffffff)return socket.destroy();
             const changed=allowed!==(message.allowed===true)||generation!==(Number(message.generation)>>>0);
             const next=message.allowed===true;generation=Number(message.generation)>>>0;updated=now();
-            if(allowed&&!next)stop('Browser nicht im Vordergrund');allowed=next;if(changed)status();return;
+            if(allowed&&!next)stop('Browser nicht im Vordergrund');
+            const entering=next&&!allowed;
+            allowed=next;if(changed)status();
+            if(entering&&(!lastNetwork||now()-lastNetworkProbe>15000))probe();
+            return;
         }
         if(!Number.isInteger(message.id))return socket.destroy();
+        requests++;
         try{
             let result;
             switch(message.op){
@@ -145,28 +186,35 @@ const server=net.createServer(socket=>{
                 case 'wifiConnect':result=await wifi({op:'connect',ssid:message.ssid,password:message.password});message.password=null;break;
                 case 'wifiReconnect':result=await wifi({op:'reconnect'});break;
                 case 'wifiScan':result=await wifi({op:'scan'});break;
-                case 'remoteStart':if(movie.active)throw new Error('Close the native movie first');result=await remote.start();break;
+                case 'remoteStart':
+                    browser.requireAllowed();
+                    if(movie.active)throw new Error('Close the native movie first');
+                    result=await remote.start();
+                    if(remote.token)wifi({op:'remoteRules'}).catch(()=>{});
+                    break;
                 case 'remoteStop':result=remote.stop('user');break;
                 case 'remoteDisplayReturn':remote.setPhoneDisplay(false);result=remote.status();break;
                 case 'remoteStatus':result=remote.status();break;
                 case 'contentBlocking':result=await browser.setContentBlocking(message.enabled===true);break;
-                case 'stop':movie.stop();browser.stop('Browser geschlossen');break;
+                case 'stop':stop('Browser geschlossen');break;
                 default:throw new Error('Unbekannter Browser-Befehl');
             }
             channel.json({id:message.id,result:result||{}});
         }catch(e){channel.json({id:message.id,error:e.message});}
+        finally{requests--;}
     });
 });
-server.listen(SOCKET,()=>{
-    fs.chmodSync(SOCKET,0o660);fs.chownSync(SOCKET,SERVICE_UID,APP_UID);status();
+server.listen(activated?{fd:4}:SOCKET,()=>{
+    if(!activated){fs.chmodSync(SOCKET,0o660);fs.chownSync(SOCKET,SERVICE_UID,APP_UID);}
+    status();scheduleIdle(30000);
     if(process.env.MGU_BROWSER_STATUS_FD==='3')fs.writeSync(3,'MGU_BROWSER_BACKEND_READY\n');
     console.log('Browser backend ready for the registered Browser frontend');
-    networkProbe().then(result=>{lastNetwork=result;fs.writeFileSync('/var/opt/mgu-browser/data/network-status.json',JSON.stringify(result));if(owner)owner.json({event:'network',value:result});});
 });
 setInterval(()=>{if(allowed&&!gate.check().allowed)stop('Browser-App antwortet nicht');else movie.watch();},100);
+setInterval(()=>{if(allowed&&remote.token)wifi({op:'remoteRules'}).catch(()=>{});},5000);
 setInterval(()=>{
+    if(!allowed)return;
     let state;try{state=JSON.parse(fs.readFileSync('/var/opt/mgu-browser/network-status.json','utf8'));}catch(e){return;}
-    if(state.connected&&(state.updated!==lastNetworkStamp||((!lastNetwork||!lastNetwork.https)&&now()-lastNetworkProbe>15000))){lastNetworkStamp=state.updated;lastNetworkProbe=now();networkProbe().then(result=>{lastNetwork=result;fs.writeFileSync('/var/opt/mgu-browser/data/network-status.json',JSON.stringify(result));if(owner)owner.json({event:'network',value:result});});}
+    if(state.connected&&(state.updated!==lastNetworkStamp||((!lastNetwork||!lastNetwork.https)&&now()-lastNetworkProbe>15000))){lastNetworkStamp=state.updated;probe();}
 },2000);
-let shuttingDown=false;
 for(const sig of ['SIGTERM','SIGINT'])process.on(sig,async()=>{if(shuttingDown)return;shuttingDown=true;remote.destroy();stop('Backend beendet');if(owner)owner.socket.destroy();server.close();const timeout=setTimeout(()=>process.exit(0),18000);timeout.unref();await Promise.all([browser.closing,movie.stop()]);process.exit(0);});

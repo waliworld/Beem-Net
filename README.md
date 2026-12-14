@@ -10,7 +10,23 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.20** · iDrive 8 now gives BMW's player a local path for live browser and movie sound.
+**New in 1.2.21** · Beem-Net starts its browser services on demand. Switching away closes the phone
+link and releases the browser's display buffers. Scan a fresh QR code to reconnect. On a normal exit,
+the backend allows five seconds for reopening and waits for playback, Chromium and the session save
+to finish. A failed save can keep the recovery session in memory. An installation check can also
+start the service briefly, with a 30-second idle timeout.
+
+The system keeps a listening socket so reopening the app can start the backend. BMW's app manager
+may retain the interface. Shared services such as the renderer and network uplink have their own
+lifetimes. The 384 MiB temporary browser filesystem grows as used and disappears on backend exit.
+The installed engine and saved files use disk space.
+
+The four Beem-Net packages total about 192 MB for a fresh install. Upgrading from 1.2.20 downloads
+about 20 MB if the engine is current. The Store now installs protected playback as a required,
+separately versioned component. With both Chromium and that component installed, the 1.2.21 app
+and service alone total about 2.5 MB. Other Store dependencies may need their own updates.
+
+**iDrive 8 audio** · Beem-Net gives BMW's player a local path for live browser and movie sound.
 If the player declines it or never reads it, Beem-Net tries a private loopback stream. The app remembers
 the working route until you exit. The same Store download still uses SmartX on iDrive 7.
 
@@ -152,21 +168,21 @@ The previous release is kept as [`beta2`](https://github.com/waliworld/Beem-Net/
 
 1. In MGU Store, add **`waliworld/Beem-Net`** and choose **Releases**. If you already selected **Branch → main**
    and see no packages, remove just that source and add the repository again on **Releases**. Keep the app installed.
-2. Install or update **Beem-Net**. The Store also installs the Beem-Net service, Chromium engine (about 170 MB),
+2. Install or update **Beem-Net**. The Store also installs the Beem-Net service, protected playback, Chromium engine (about 172 MB),
    internet uplink and renderer as needed.
 3. Restart the head unit, then open **Beem-Net**.
 
 **Direct install from main.** As an alternative for a new install, add this URL as the only Beem-Net source.
-It lists the same three packages and checksums as Releases.
+It lists the same four packages and checksums as Releases.
 
 ```
 https://raw.githubusercontent.com/waliworld/Beem-Net/main/catalog.json
 ```
 
 **Branch builds.** If you want to keep **Branch → main**, refresh the source to see the app. Also add the
-following HTTPS source once for the service and engine, then install Beem-Net. The Store builds the app
+following HTTPS source once for the service, protected playback and engine, then install Beem-Net. The Store builds the app
 on the head unit with the pinned public kit. The engine alone exceeds the Store's 64 MiB repository download
-limit, so the Store downloads both native packages separately. Keep both sources for updates.
+limit, so the Store downloads the native packages separately. Keep both sources for updates.
 
 ```
 https://raw.githubusercontent.com/waliworld/Beem-Net/main/runtime.json
@@ -182,7 +198,7 @@ If it does not open a page, a photo of what the screen says is what helps.
 - **The service** uses upstream's 0.16.1 package with updates from [src/](src/) and [runtime/](runtime/) and a
   rebuilt [audio bridge](native/audio_bridge.c). The release builder checks the bridge's ABI before packaging it.
 - **The engine** is upstream's published Chromium package, byte for byte.
-- Both carry `"mguHmi": ["ID7", "ID8"]`: upstream's say iDrive 7 only, which the installer refuses on iDrive 8.
+- **Protected playback** contains the licensed Widevine module. All four packages declare support for iDrive 7 and 8.
 
 [tools/release.py](tools/release.py) puts the release together and checks every upstream file against its
 sha256 on the way.

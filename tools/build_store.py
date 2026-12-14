@@ -116,6 +116,22 @@ def add_player_descriptor(kit):
     signals.write_text(source.replace(marker, fallback + marker), encoding='utf8')
 
 
+def copy_frontend_modules(target):
+    """Follow local CommonJS imports and the two imports added to the kit."""
+    pending = ['chromium_frontend', 'browser_shutdown', 'id8_vehicle_audio']
+    copied = set()
+    while pending:
+        name = pending.pop()
+        if name in copied:
+            continue
+        copied.add(name)
+        dest = target / (name + '.js')
+        if name != 'chromium_frontend':
+            shutil.copyfile(ROOT / 'src' / dest.name, dest)
+        source = dest.read_text(encoding='utf8')
+        pending.extend(re.findall(r"""\brequire\(\s*['"]\./([a-zA-Z0-9_]+)(?:\.js)?['"]\s*\)""", source))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', required=True)
@@ -172,10 +188,7 @@ def main():
             shutil.copyfile(source / name, target / name)
         if (source / 'icon.png').is_file():        # (the app's own icon: the kit uses it in place of a drawn glyph)
             shutil.copyfile(source / 'icon.png', target / 'icon.png')
-        excluded = {'native_reader.js', 'http_reader.js', 'html_page.js', 'html5_parser.js', 'native_movie.js'}
-        for module in (ROOT / 'src').glob('*.js'):
-            if module.name not in excluded:
-                shutil.copyfile(module, target / module.name)
+        copy_frontend_modules(target)
         tool = work / 'kit' / 'tools' / 'build.py'
         sys.path.insert(0, str(tool.parent))
         module_spec = importlib.util.spec_from_file_location('store_mgu_build', tool)

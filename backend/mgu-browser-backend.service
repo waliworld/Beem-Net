@@ -1,5 +1,6 @@
 [Unit]
-Description=Owner native browser backend (prototype)
+Description=Beem-Net browser backend
+Requires=mgu-browser-backend.socket
 RequiresMountsFor=/var/opt
 After=persistency-fs.target mgu-browser-wifi.service
 Wants=persistency-fs.target mgu-browser-wifi.service
@@ -7,7 +8,7 @@ Wants=persistency-fs.target mgu-browser-wifi.service
 [Service]
 Type=simple
 ExecStart=/usr/bin/node /var/opt/mgu-browser/current/runtime/launch.js
-Restart=always
+Restart=on-failure
 RestartSec=3
 StandardOutput=journal
 StandardError=journal
@@ -27,6 +28,3 @@ IOSchedulingPriority=0
 OOMScoreAdjust=0
 Environment=HOME=/var/opt/mgu-browser/data
 UMask=0077
-
-[Install]
-WantedBy=multi-user.target

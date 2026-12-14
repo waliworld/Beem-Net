@@ -2,6 +2,7 @@
 // Narrow root broker. No shell, arbitrary paths, command strings or credential replies.
 const fs=require('fs'),net=require('net');
 function serve(options){
+    let lastRules=-Infinity;
     const adapter=options.adapter,server=net.createServer(socket=>{
         try{if(options.peerUid(socket._handle.fd)!==options.uid){socket.destroy();return;}}catch(e){socket.destroy();return;}
         let buffer='',used=false;socket.setTimeout(3000,()=>socket.destroy());
@@ -13,6 +14,13 @@ function serve(options){
             try{
                 try{message=JSON.parse(buffer);}catch(e){throw new Error('Ungueltige WLAN-Anfrage');}buffer='';let result;
                 if(message.op==='status')result=await adapter.status();
+                else if(message.op==='remoteRules'&&options.remoteRules){
+                    // Only the fixed phone-control rules, at most once per
+                    // interval. The caller cannot supply addresses or commands.
+                    const time=process.uptime();
+                    if(time-lastRules>=4){lastRules=time;options.remoteRules();}
+                    result={};
+                }
                 else if(message.op==='connect'){socket.setTimeout(11000,()=>socket.destroy());result=await adapter.connect(message.ssid,message.password);}
                 else if(message.op==='reconnect'){socket.setTimeout(11000,()=>socket.destroy());result=await adapter.reconnect();}
                 else if(message.op==='scan'){socket.setTimeout(24000,()=>socket.destroy());result=await adapter.scan();}
@@ -33,7 +41,10 @@ if(require.main===module){
     const adapter=new Adapter('/var/opt/mgu-browser/network',{group:identity.appUid});
     const peer=require('/var/opt/mgu-browser/current/backend/peer_uid.node');
     const socket='/run/mgu-browser-wifi/control.sock';try{fs.unlinkSync(socket);}catch(e){if(e.code!=='ENOENT')throw e;}
-    const server=serve({adapter,socket,uid:identity.serviceUid,group:identity.serviceUid,peerUid:fd=>peer.peerUid(fd)});
+    // The backend always has the registered app's group. SmartX replaces
+    // its primary GID with mgu_alsa. Authenticate the service UID separately.
+    const server=serve({adapter,socket,uid:identity.serviceUid,group:identity.appUid,peerUid:fd=>peer.peerUid(fd),
+        remoteRules:()=>require('../runtime/remote_firewall').apply()});
     for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{adapter.close();server.close(()=>process.exit(0));});
     }
     launch();

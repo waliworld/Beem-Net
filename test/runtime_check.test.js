@@ -17,6 +17,17 @@ test('Runtime check waits from starting to exact current-version IPC readiness w
         assert.deepEqual(await waitReady(f.options),{ready:true});assert.equal(f.elapsed(),500);
     }finally{f.close();}
 });
+test('Runtime readiness only accepts a link to the protected systemd socket',()=>{
+    const f=readyFixture();try{
+        const lstat=f.io.lstatSync,listener='/run/mgu-browser-backend.sock';
+        let uid=0;
+        f.io.lstatSync=name=>name===SOCKET?{isSymbolicLink:()=>true}:name===listener?{isSocket:()=>true,uid,mode:0o660}:lstat(name);
+        f.io.readlinkSync=()=>listener;
+        assert.equal(inspect(f.options),'');
+        uid=3911;assert.equal(inspect(f.options),'backend-socket-identity-mismatch');
+        uid=0;f.io.readlinkSync=()=>'/tmp/other';assert.equal(inspect(f.options),'backend-socket-identity-mismatch');
+    }finally{f.close();}
+});
 test('Runtime check rejects an old running version until the bounded deadline',async()=>{
     const f=readyFixture();try{
         f.status({version:'0.13.2'});

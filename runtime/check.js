@@ -14,7 +14,12 @@ function inspect(options){
     if(!Number.isInteger(status.pid)||status.pid<2||!(options.alive||alive)(status.pid))return 'supervisor-not-running';
     try{
         const socket=io.lstatSync(SOCKET);
-        if(!socket.isSocket()||socket.uid!==options.identity.serviceUid||socket.gid!==options.identity.appUid||(socket.mode&0o777)!==0o660)return 'backend-socket-identity-mismatch';
+        if(socket.isSymbolicLink&&socket.isSymbolicLink()){
+            const name='/run/mgu-browser-backend.sock';
+            if(io.readlinkSync(SOCKET)!==name)return 'backend-socket-identity-mismatch';
+            const listener=io.lstatSync(name);
+            if(!listener.isSocket()||listener.uid!==0||(listener.mode&0o777)!==0o660)return 'backend-socket-identity-mismatch';
+        }else if(!socket.isSocket()||socket.uid!==options.identity.serviceUid||socket.gid!==options.identity.appUid||(socket.mode&0o777)!==0o660)return 'backend-socket-identity-mismatch';
     }catch(e){return 'backend-socket-unavailable';}
     return '';
 }
@@ -36,6 +41,9 @@ if(require.main===module){
         if(!identity.ready){console.log('Waiting for frontend registration');return;}
         const provenance=JSON.parse(rootFile(path.join(__dirname,'../build-provenance.json'),32768).text);
         if(typeof provenance.version!=='string'||!/^\d+\.\d+\.\d+$/.test(provenance.version))throw Error('Invalid runtime build version');
+        // A deferred Store check may run on the next boot with only the
+        // socket listening. Use the same recmgr guard as the install hook.
+        require('./activate').recover();
         await waitReady({identity,version:provenance.version});
         console.log('Current Browser backend reported authenticated IPC readiness');
     })().catch(e=>{console.error(e.message);process.exitCode=1;});

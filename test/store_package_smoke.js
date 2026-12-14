@@ -9,22 +9,25 @@ const store=path.resolve(storePath),frontend=path.resolve(frontendPath),runtime=
 const work=fs.mkdtempSync(path.join(os.tmpdir(),'mgu-package-smoke-'));
 try{
     const unit=path.join(store,'deploy/unit/mgu-deploy.js');
-    const source=fs.readFileSync(unit,'utf8'),entry='process.exit(main());';
+    const source=fs.readFileSync(unit,'utf8'),entry='process.exitCode = main();';
     assert.equal(source.split(entry).length,2,'Unexpected deploy entry point; review the Store API first');
+    process.env.MGU_DEPLOY_VAR_OPT=work;process.env.MGU_DEPLOY_FAKE_ROOT='1';
     const sandbox={require:Module.createRequire(unit),__dirname:path.dirname(unit),process,Buffer,console,module:{exports:{}}};
     vm.runInNewContext(source.replace(entry,'module.exports = {validateArtifact};'),sandbox,{filename:unit});
     const validate=sandbox.module.exports.validateArtifact;
     const app=validate(frontend,work),tool=validate(runtime,work);
     assert.equal(app.id,'mgu_browser');assert.equal(tool.id,'mgu-browser');
-    assert.equal(app.version,tool.version);assert.deepEqual(Array.from(app.hmi),['ID7']);
+    assert.equal(app.version,tool.version);assert.deepEqual(Array.from(app.hmi),['ID7','ID8']);
     assert(!fs.existsSync(path.join(app.pkgDir,'node_modules/oap-sdk')),'Published app must omit the proprietary SDK');
     const sourceRoot=path.resolve(__dirname,'..');
-    const legacy=new Set(['native_reader.js','http_reader.js','html_page.js','html5_parser.js','park_gate.js','vehicle_signals.js']);
+    const legacy=new Set(['native_reader.js','http_reader.js','html_page.js','html5_parser.js']);
     for(const name of fs.readdirSync(path.join(sourceRoot,'src')).filter(n=>n.endsWith('.js')&&!legacy.has(n))){
         const source=fs.readFileSync(path.join(sourceRoot,'src',name));
-        assert(source.equals(fs.readFileSync(path.join(tool.dir,'files/backend',name))),'Stale or missing runtime module '+name);
-        assert(source.equals(fs.readFileSync(path.join(app.pkgDir,'javascript',name))),'Stale or missing frontend module '+name);
+        const copies=[path.join(tool.dir,'files/backend',name),path.join(app.pkgDir,'javascript',name)].filter(file=>fs.existsSync(file));
+        assert(copies.length>0,'Missing module '+name);
+        for(const file of copies)assert(source.equals(fs.readFileSync(file)),'Stale module '+file);
     }
+    assert(!fs.existsSync(path.join(app.pkgDir,'javascript/browser_session.js')),'Frontend must omit the backend session');
     assert(fs.readFileSync(path.join(sourceRoot,'apps/mgu_browser/chromium_frontend.js')).equals(fs.readFileSync(path.join(app.pkgDir,'javascript/chromium_frontend.js'))),'Stale frontend UI');
     const kitRuntime=fs.readFileSync(path.join(app.pkgDir,'javascript/kit/mgu.js'),'utf8');
     assert(kitRuntime.includes("require('../browser_shutdown').run(() => process.exit(0))"),'Frontend kit must use the bounded asynchronous shutdown hook');
@@ -35,7 +38,7 @@ try{
     }
     assert(fs.readFileSync(path.join(sourceRoot,'backend/server.js')).equals(fs.readFileSync(path.join(tool.dir,'files/backend/server.js'))),'Stale backend entry point');
     assert(fs.readFileSync(path.join(sourceRoot,'release/runtime_check.sh')).equals(fs.readFileSync(path.join(tool.dir,'files/check.sh'))),'Stale installed runtime check');
-    for(const entry of [['backend','mgu-browser-backend.service'],['network','mgu-browser-wifi.service']])assert(fs.readFileSync(path.join(sourceRoot,entry[0],entry[1])).equals(fs.readFileSync(path.join(tool.dir,'units',entry[1]))),'Stale packaged service unit '+entry[1]);
+    for(const entry of [['backend','mgu-browser-backend.service'],['backend','mgu-browser-backend.socket'],['network','mgu-browser-wifi.service']])assert(fs.readFileSync(path.join(sourceRoot,entry[0],entry[1])).equals(fs.readFileSync(path.join(tool.dir,'units',entry[1]))),'Stale packaged service unit '+entry[1]);
     const provenance=JSON.parse(fs.readFileSync(path.join(tool.dir,'files/build-provenance.json'),'utf8'));
     assert.equal(provenance.version,tool.version);assert.equal(provenance.engineComponent,'0.1.0');
     for(const name of Object.keys(provenance.nativeSources))assert.equal(provenance.nativeSources[name],require('crypto').createHash('sha256').update(fs.readFileSync(path.join(sourceRoot,'native',name))).digest('hex'),'Native source provenance differs');

@@ -44,7 +44,7 @@ def run(args, **kwargs):
     return subprocess.check_output([str(a) for a in args], text=True, **kwargs).strip()
 
 
-def tool(stage, metadata, output):
+def tool(stage, metadata, output, compresslevel=3):
     rows = []
     for file in sorted((stage / 'files').rglob('*')):
         if file.is_file():
@@ -53,7 +53,7 @@ def tool(stage, metadata, output):
     (stage / 'component.json').write_text(json.dumps(metadata, indent=2) + '\n')
     # Tar needs only regular entries; intermediate directories are created on extraction.
     artifact = output / (metadata['id'] + '@' + metadata['version'] + '.tgz')
-    with artifact.open('wb') as raw, gzip.GzipFile(fileobj=raw, filename='', mode='wb', mtime=0, compresslevel=3) as gz, tarfile.open(fileobj=gz, mode='w') as archive:
+    with artifact.open('wb') as raw, gzip.GzipFile(fileobj=raw, filename='', mode='wb', mtime=0, compresslevel=compresslevel) as gz, tarfile.open(fileobj=gz, mode='w') as archive:
         for file in sorted(stage.rglob('*')):
             if file.is_dir():
                 continue

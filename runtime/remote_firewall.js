@@ -2,7 +2,7 @@
 // Root-only: allow the phone remote control (TCP 39123) of the browser
 // backend (UID 3911) from private/link-local addresses on the WLAN interfaces.
 // Only rules tagged "mgu-browser-remote" are touched; they are replaced in one
-// atomic nft batch on every service start. Missing chains are skipped, and a
+// atomic nft batch when phone control needs them. Missing chains are skipped, and a
 // failure never blocks browsing (the remote then just cannot be reached).
 const cp=require('child_process'),fs=require('fs'),os=require('os'),path=require('path');
 const TAG='mgu-browser-remote',PORT=39123,UID=3911;
@@ -10,7 +10,7 @@ const CHAINS=[['ip','filter','highprioinput'],['ip','filter','highpriooutput'],[
 const PRIVATE4=['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','169.254.0.0/16'];
 // wlan_bridge: the BMW access point. wlan0/wlan1: the two Wi-Fi station
 // backends of mgu-uplink (the phone's hotspot). mgu-uplink rebuilds its table
-// on every reconnect, so `watch` re-applies these rules when they go missing.
+// on every reconnect, so an active remote checks for missing rules.
 const INTERFACES=['wlan_bridge','wlan0','wlan1'];
 function uplinkInterface(io){
     try{const lease=JSON.parse((io||fs).readFileSync('/run/mgu-uplink/lease.json','utf8'));
@@ -62,10 +62,4 @@ function apply(io){
     }finally{try{fs.unlinkSync(file);}catch(e){}try{fs.rmdirSync(dir);}catch(e){}}
     return {applied:commands.length};
 }
-// Root keeper started by the launcher before it drops privileges.
-function watch(){
-    const tick=()=>{try{const r=apply();if(r.applied)console.log('Remote control firewall re-applied: '+JSON.stringify(r));}catch(e){console.error('Remote control firewall: '+e.message);}};
-    tick();setInterval(tick,5000);
-}
-module.exports={apply,plan,rules,interfaces,uplinkInterface,watch,TAG,PORT};
-if(require.main===module&&process.argv[2]==='watch'){if(process.getuid()!==0)throw Error('root required');watch();}
+module.exports={apply,plan,rules,interfaces,uplinkInterface,TAG,PORT};

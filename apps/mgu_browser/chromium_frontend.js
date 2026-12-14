@@ -19,8 +19,8 @@ const displayURL=value=>String(value||'').replace(/^https:\/\//,'').split(/[?#]/
 mgu.run({async start(ctx){
     const {ui,log}=ctx,store=new BrowserState(ctx.dataDir,{deferHistory:true}),gate=new Gate();
     const emulator=process.env.MGU_EMULATOR_MODE==='1';
-    const park=emulator?null:watchParkSignals(ctx.signals,new ParkGate(),log);
-    const parkedState=()=>emulator?{allowed:true,centerAllowed:true}:park.check(gate.check().allowed);
+    let park=null;
+    const parkedState=()=>emulator?{allowed:true,centerAllowed:true}:park?park.check(gate.check().allowed):{allowed:false,centerAllowed:false};
     const isParked=()=>parkedState().allowed;
     const pictureAllowed=()=>gate.check().allowed&&(parkedState().centerAllowed||store.data.passengerVideo);
     installLayout(ctx.display);
@@ -74,7 +74,7 @@ mgu.run({async start(ctx){
     let remoteState=null,remoteBusy=false,remoteQR='',remotePoll=0,remoteStatusWork=null,remoteRevision=0,phoneDisplay=false;
     let privacyState=null,privacyBusy=false,logins=[],loginOffset=0,privacyConfirmation=null,vaultSetup='',storageIssue='';
     const videoActions=['back','toggle','forward','mute','exit'];
-    const browser=new Browser({gate,frameInFlight:nativeBridge.frameInFlight});
+    const browser=new Browser({gate,frameInFlight:nativeBridge.frameInFlight,foregroundOnly:true});
     const syncPreferences=language=>browser.syncPreferences(language,store.data.blockAds===true,store.data.tablet);
     const locale=new BrowserLocale(ctx.app,language=>{if(serviceReady&&gate.check().allowed)safe(()=>syncPreferences(language));});
     const ascii=s=>locale.text(s);
@@ -227,7 +227,7 @@ mgu.run({async start(ctx){
         closing=true;
         store.flushHistory();
         clusterVideo.stop();
-        const stop=()=>Promise.all([browser.stop('Browser beendet'),park&&park.close(),controllerInput.close()]);
+        const stop=()=>Promise.all([browser.stop('Browser beendet'),park&&park.close(),controllerInput&&controllerInput.close()]);
         return closeMovie('',false).then(()=>syncVehicleAudio(false)).then(stop,stop);
     });
     async function openMovie(item){
@@ -330,7 +330,8 @@ mgu.run({async start(ctx){
     }
     async function closeApp(){
         closing=true;pendingLaunch=false;keyboard=null;draft='';vaultSetup='';wifiPassword='';panel=null;frame=null;landing=true;loading=false;
-        clusterVideo.stop();await closeMovie('',false);await syncVehicleAudio(false).catch(()=>{});await browser.stop('Browser geschlossen');await ui.close('MAIN');
+        clusterVideo.stop();await closeMovie('',false);await syncVehicleAudio(false).catch(()=>{});await browser.stop('Browser geschlossen');
+        gate.setVisible(false);wasVisible=false;suspend();await ui.close('MAIN');
     }
     function launch(){
         if(!pendingLaunch||!serviceReady||!gate.check().allowed||closing||movie||movieClosing||Date.now()<resumeAt)return;
@@ -378,10 +379,31 @@ mgu.run({async start(ctx){
             }finally{if(resizeWork===work)resizeWork=null;}
         });
     }
-    let renderLoop,lastWebDraw;
+    let renderLoop,lastWebDraw,visibilityTimer,controllerInput;
+    function releaseImage(id){
+        // Keep the renderer's version counter so a new picture cannot be
+        // mistaken for the previous upload. Drop the full RGBA and patch.
+        setImage(id,1,1,Buffer.alloc(4));nativeBridge.markDirty(id,null);
+    }
+    function suspend(){
+        clearInterval(visibilityTimer);visibilityTimer=null;
+        serviceReady=false;lastWebDraw=null;frame=null;
+        if(browser.setForeground)browser.setForeground(false);
+        if(park){park.close().catch(()=>{});park=null;}
+        if(controllerInput){Promise.resolve(controllerInput.close()).catch(()=>{});controllerInput=null;}
+        remoteRevision++;remoteQR='';remoteState=null;
+        releaseImage(IMAGE);releaseImage(QR_IMAGE);
+    }
     const visible=()=>{
         const v=ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'));
-        gate.setVisible(v);controllerInput.sync();
+        if(v&&!wasVisible){
+            closing=false;
+            if(!emulator&&!park)park=watchParkSignals(ctx.signals,new ParkGate(),log);
+            if(!controllerInput)controllerInput=controller.connect(ctx,nativeBridge,()=>gate.check().allowed&&!closing,emulator);
+            if(!visibilityTimer)visibilityTimer=setInterval(visible,100);
+            if(browser.setForeground)browser.setForeground(true);
+        }
+        gate.setVisible(v);if(controllerInput)controllerInput.sync();
         const picture=pictureAllowed();
         if(clusterSource!=='maps'&&(!v||!isParked())){
             clusterSource='maps';clusterVideo.stop(v?'park-required':'app-hidden');
@@ -390,10 +412,10 @@ mgu.run({async start(ctx){
         if(movie&&(!picture||!nativeBridge.movieSupported(ctx.display)))closeMovie();
         if(!picture&&hadPicturePermission){page=null;finger=null;browser.cancelController();}
         hadPicturePermission=picture;
-        if(!v&&wasVisible){lastWebDraw=null;syncVehicleAudio(false).catch(()=>{});}
+        if(!v&&wasVisible){suspend();syncVehicleAudio(false).catch(()=>{});}
         if(v&&!wasVisible){
             resumeAt=hadForeground?Date.now()+600:0;hadForeground=true;
-            closing=false;pendingLaunch=true;
+            pendingLaunch=true;
         }
         wasVisible=v;if(v&&pendingLaunch)launch();
     };
@@ -434,6 +456,8 @@ mgu.run({async start(ctx){
     });
     browser.on('blocked',reason=>{
         store.flushHistory();
+        if(reason==='Browser-Dienst getrennt')serviceReady=false;
+        lastWebDraw=null;releaseImage(IMAGE);
         setPhoneDisplay(false);
         clusterVideo.stop();resetVideoPressure();resetResize();
         frame=null;media={fullscreen:false,playing:false,audible:false};editable=false;password=false;inputType='';keyboard=null;draft='';findBar=false;webMode=false;loading=false;resized='';
@@ -551,8 +575,7 @@ mgu.run({async start(ctx){
         return webActions;
     }
     const controller=new Controller({focus:d=>actions().focus(d),toolbar:()=>actions().toolbar(),keyboard:()=>actions().keyboard(),scroll:d=>actions().scroll(d),press:()=>actions().press()});
-    const controllerInput=controller.connect(ctx,nativeBridge,()=>gate.check().allowed&&!closing,emulator);
-    ui.onVisible(visible);if(ui.onFocus)ui.onFocus(visible);visible();setInterval(visible,100);
+    ui.onVisible(visible);if(ui.onFocus)ui.onFocus(visible);visible();
     let finger=null;
     const cssViewport=()=>browser.viewport||frame;
     const pagePoint=(x,y)=>{const view=cssViewport();return {x:(x-page.x)*view.width/page.w,y:(y-page.y)*view.height/page.h};};

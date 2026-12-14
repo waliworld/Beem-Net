@@ -1,0 +1,12 @@
+[Unit]
+Description=Beem-Net on-demand browser
+
+[Socket]
+ListenStream=/run/mgu-browser-backend.sock
+SocketMode=0660
+# The backend also verifies the registered Browser UID on every connection.
+SocketGroup=tm_oap_app
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

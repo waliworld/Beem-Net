@@ -70,8 +70,7 @@ class RemoteControl extends EventEmitter{
         b.on('loading',v=>{this.view.loading=!!v;});
         b.on('blocked',()=>{this.setPhoneDisplay(false);this.frame=null;this.view.tabs=[];this.view.dialog=null;this.view.auth=null;this.permissionRequests.clear();this.view.permission=null;if(this.view.files)this.view.files.chooser=null;});
         b.on('screencastJpeg',jpeg=>{this.frame=jpeg;this.frameSeq=(this.frameSeq+1)>>>0;});
-        this.timer=setInterval(()=>this.expire(),1000);
-        if(this.timer.unref)this.timer.unref();
+        this.revision=0;
     }
     status(){
         const address=localAddress(this.options.interfaces&&this.options.interfaces());
@@ -97,7 +96,16 @@ class RemoteControl extends EventEmitter{
     async start(){
         const address=localAddress(this.options.interfaces&&this.options.interfaces());
         if(!address)throw new Error('Kein WLAN verbunden. Zuerst den Handy-Hotspot verbinden.');
+        const revision=this.revision;
         await this.listen();
+        if(revision!==this.revision){
+            if(!this.token&&this.server){this.server.close();this.server=null;}
+            throw Error('Phone control closed');
+        }
+        if(!this.timer){
+            this.timer=setInterval(()=>this.expire(),1000);
+            if(this.timer.unref)this.timer.unref();
+        }
         this.setPhoneDisplay(false);
         this.revokeTransfers();
         this.token=crypto.randomBytes(16).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -105,6 +113,7 @@ class RemoteControl extends EventEmitter{
         return this.status();
     }
     stop(reason){
+        this.revision++;clearInterval(this.timer);this.timer=null;
         const was=!!this.token;this.token=null;this.clientSeen=0;
         this.setPhoneDisplay(false);
         this.revokeTransfers();

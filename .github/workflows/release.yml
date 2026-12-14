@@ -1,6 +1,6 @@
 name: Release (MGU Store catalog, iDrive 7 and iDrive 8)
 
-# Publishes the release tagged "catalog": catalog.json and the three packages the MGU Store installs on iDrive 7 and iDrive 8.
+# Publishes the release tagged "catalog" with all required iDrive 7 and iDrive 8 packages.
 # In the Store, add the source  waliworld/Beem-Net  and choose Releases.
 # Runs when main changes in what goes into the release, or by hand (Actions, Run workflow).
 on:
@@ -10,9 +10,11 @@ on:
       - 'apps/**'
       - 'src/**'
       - 'backend/**'
+      - 'network/**'
       - 'runtime/**'
       - 'native/audio_bridge.c'
       - 'release/native_build.py'
+      - 'release/build.py'
       - 'tools/**'
       - 'assets/**'
       - 'test/id8/**'
@@ -87,8 +89,8 @@ jobs:
             --base "https://github.com/$GITHUB_REPOSITORY/releases/download/catalog/"
           python3 tools/store_sources.py dist/release/catalog.json
 
-      - name: Check the branch build against the release app
-        run: python3 test/store_sources.py
+      - name: Check the branch build, startup units and playback package
+        run: python3 test/store_sources.py dist/release
 
       - name: Verify the packaged iDrive 8 audio helper
         run: |
@@ -117,6 +119,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - 1.2.21 starts browser services on demand. Leaving the app disconnects phone control and releases display buffers. After a short grace period the service exits once session saves and playback shutdown finish. The Chromium engine version stays the same.
           - iDrive 8 now tries a local live audio pipe before the loopback stream and remembers the successful route for the session. In **Settings → Media & Streaming**, **BMW file test (M4A)** checks the vehicle player independently of **Test tone (1 s)**, which uses Chromium. Try both while parked with playback paused. Speaker output still needs in-car verification.
           - Widescreen playback skips more unchanged pixels, corrects short timing delays and retries the last picture when the display connection is busy.
           - One download covers iDrive 7 and iDrive 8. SmartX stays on iDrive 7. The experimental iDrive 8 audio route uses BMW DynamicMediaPlayer. In **Settings → Media & Streaming**, try the one-second test tone to check your speakers.
@@ -141,7 +144,7 @@ jobs:
           - Turn the center knob to scroll web pages. Press to select, turn to move between controls and press again to activate. Tilt right to switch modes or left for the toolbar.
           - Fewer idle redraws, history updates and controller messages reduce work during scrolling and playback.
           - The parked iDrive 7 cluster preview now follows video frames up to 60 fps. Actual frame rate depends on the video, head unit and available renderer bandwidth.
-          - The Beem-Net runtime includes licensed Widevine. Update Beem-Net through the Store to install it, then reopen Beem-Net. Media & Streaming shows whether Chromium loaded it.
+          - The Store installs licensed Widevine with Beem-Net as a required playback component. Starting with 1.2.21, ordinary updates can reuse it and the Chromium engine. Reopen Beem-Net and check Media & Streaming to see whether Chromium loaded it.
           - Beem-Net opens the selected tab first and loads other saved tabs when selected.
           - Navigations avoid a second renderer restart when a page finishes loading. Identical frames reuse the previous decoded picture.
           - The QR phone remote supports English and German and uses the phone browser’s language preference.

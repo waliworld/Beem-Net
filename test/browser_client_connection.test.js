@@ -11,10 +11,11 @@ test('Changing only website mode sends one preference update and preserves langu
     assert.deepEqual(calls,[['locale',{locale:'en-GB',tablet:true}],['contentBlocking',{enabled:false}],['locale',{locale:'en-GB',tablet:false}]]);
 });
 function bounded(event,target){return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{target.removeListener(event,done);reject(Error('Timed out waiting for '+event));},1000);function done(value){clearTimeout(timer);resolve(value);}target.once(event,done);});}
-async function fixture(){
+async function fixture(foregroundOnly=false){
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'mgu-client-disconnect-')),socketPath=path.join(dir,'backend.sock'),sockets=new Set();let peer,serverChannel;
     const server=net.createServer(socket=>{peer=socket;sockets.add(socket);socket.on('close',()=>sockets.delete(socket));serverChannel=new Channel(socket);serverChannel.json({event:'ready'});});
-    await new Promise(resolve=>server.listen(socketPath,resolve));const client=new Client({socketPath,gate:{check:()=>({allowed:true})}});await bounded('ready',client);
+    await new Promise(resolve=>server.listen(socketPath,resolve));const client=new Client({socketPath,foregroundOnly,gate:{check:()=>({allowed:true})}});
+    if(!foregroundOnly)await bounded('ready',client);
     return {client,get peer(){return peer;},get channel(){return serverChannel;},async close(){client.destroy();for(const socket of sockets)socket.destroy();await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}};
 }
 
@@ -36,6 +37,19 @@ test('Initial missing backend retries without reporting an established browser a
     const c=new Client({socketPath:path.join(dir,'missing.sock'),gate:{check:()=>({allowed:true})}});c.on('blocked',value=>events.push(value));
     try{const diagnostic=await bounded('diagnostic',c);assert.match(diagnostic,/ENOENT/);for(let i=0;i<10&&!c.retry;i++)await turn();assert(c.retry);assert.deepEqual(events,[]);assert.equal(c.channel,null);}
     finally{c.destroy();fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test('Foreground client sleeps before first use and drops its surface and heartbeat between visits',async()=>{
+    const f=await fixture(true),c=f.client;
+    try{
+        assert(!f.peer&&!c.socket&&!c.timer);
+        for(let i=0;i<2;i++){
+            const ready=bounded('ready',c);c.setForeground(true);c.setForeground(true);await ready;
+            assert(c.channel&&c.timer);c.surface=Buffer.alloc(2048);
+            const closed=bounded('close',f.peer);c.setForeground(false);await closed;await turn();
+            assert(!c.timer&&!c.socket&&!c.channel&&!c.retry&&!c.surface);
+        }
+    }finally{await f.close();}
 });
 
 test('Intentional client destruction stays quiet and does not schedule reconnect',async()=>{
