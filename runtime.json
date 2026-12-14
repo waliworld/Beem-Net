@@ -4,22 +4,23 @@
     {
       "id": "mgu-browser",
       "kind": "tool",
-      "version": "1.2.20",
+      "version": "1.2.21",
       "title": "Beem-Net service",
       "mguHmi": [
         "ID7",
         "ID8"
       ],
       "artifact": {
-        "name": "mgu-browser@1.2.20.tgz",
-        "size": 17764428,
-        "sha256": "faf52417ac5b6a2a26985ef43dbb88153590671d75e4344c978cd0c4d55a2f80",
-        "url": "https://github.com/waliworld/Beem-Net/releases/download/catalog/mgu-browser@1.2.20.tgz"
+        "name": "mgu-browser@1.2.21.tgz",
+        "size": 420678,
+        "sha256": "4e0adc82981f52fdda91f74800383658ae2a1d8e8bee3f694d3968cc6e8fc71e",
+        "url": "https://github.com/waliworld/Beem-Net/releases/download/catalog/mgu-browser@1.2.21.tgz"
       },
       "requires": {
         "mgu-browser-engine": "0.1.0",
         "mgu-uplink": "0.7.3",
-        "mgu-deploy": "0.7.17"
+        "mgu-deploy": "0.7.17",
+        "beem-net-cdm": "1.0.0"
       },
       "uninstallable": true,
       "description": "The service behind Beem-Net: it runs the browser engine, out of sight, as its own unprivileged user."
@@ -44,6 +45,27 @@
       },
       "uninstallable": true,
       "description": "The Chromium engine Beem-Net shows pages with (about 170 MB)."
+    },
+    {
+      "id": "beem-net-cdm",
+      "kind": "tool",
+      "version": "1.0.0",
+      "title": "Beem-Net protected playback",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "artifact": {
+        "name": "beem-net-cdm@1.0.0.tgz",
+        "size": 17345717,
+        "sha256": "b86e54c38f4d61de74ac96e90933c2d8e3f4963d401fff72fc43e67dcc1278d4",
+        "url": "https://github.com/waliworld/Beem-Net/releases/download/catalog/beem-net-cdm@1.0.0.tgz"
+      },
+      "requires": {
+        "mgu-deploy": "0.7.17"
+      },
+      "uninstallable": true,
+      "description": "Licensed Widevine module installed with Beem-Net. Reused across browser updates."
     }
   ]
 }
