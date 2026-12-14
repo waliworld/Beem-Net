@@ -45,7 +45,42 @@ In the theme case the layer is marked as hosted map content. In standalone mode 
 
 ## Vehicle signals
 
-Beem-Net reads speed from Vehicle2.statusCarSpeed2 and Park from VehicleInformation.statusGearboxDrive or DataPowerTrain2. Readings must indicate Park and speed at or below 0.05 km/h for three seconds. Speed expires after 2.5 seconds. Gear is notify-only and is invalidated when its provider disconnects. Missing or conflicting signals disable the picture. The map hold is independent of eligibility. The center-screen passenger setting does not grant cluster permission. Faster-ida's linked interface exposes no trusted stationary dyno or workshop-mode signal for Drive.
+Normal cluster playback requires an explicit Park reading and zero speed for three seconds.
+Speed comes from `Vehicle2.statusCarSpeed2` and expires after 2.5 seconds. Gear events come
+from `VehicleInformation`. Disconnecting the provider clears its readings. The center-screen
+passenger setting never grants cluster permission.
+
+| Admin mode field | BMW message and field | How to read it |
+| --- | --- | --- |
+| Gearbox stage | `statusGearboxDrive.statusActualStageDrive` | P = 1, R = 2, N = 3, D = 4 |
+| Powertrain selection | `DataPowerTrain2.statusGearSelectionDrive` | N = 1, R = 2, P = 3, NP = 4, forward gears = 5–13 |
+| Engaged gear | `statusGearboxDrive.statusActualGearDrive` | R = 1, N or P = 2, forward gears = 3–12 |
+
+The panel shows the raw value followed by its interpretation. Either of the first two fields
+can confirm Park. An engaged gear can block a conflicting Park reading. NP alone cannot
+distinguish Neutral from Park. If a parked vehicle disagrees, record the three rows, speed,
+reading age, model and iDrive version before leaving the screen.
+
+## Admin mode
+
+In Settings, **Admin mode** is immediately to the left of **Done**.
+See the [iDrive 7 settings screen](media/admin-settings.png) and the
+[iDrive 8 PIN keypad](media/admin-pin.png) rendered by the head-unit simulator.
+
+1. Park the vehicle, secure it and open **Settings → Admin mode**. Enter the development PIN
+   using touch or the iDrive controller and choose **Unlock**. Three incorrect attempts start
+   a 30-second cooldown.
+2. Check the live readings. Both providers must be online. The test requires five seconds
+   of exact zero speed with no gap longer than 1.5 seconds. A vehicle whose gear provider
+   sends neither event can use this stationary test. A conflicting or ambiguous gear
+   without a clear Park confirmation keeps the tests locked.
+3. Enable **Passenger test** for the center picture or **Cluster test** for the cluster.
+   For the cluster, select the layout using the cluster button, then return to playback.
+   The existing Maps handoff and video compatibility requirements still apply.
+4. Select **Lock now** to end the session. It also ends after five minutes or when the
+   app leaves the foreground. Motion, a non-Park gear or loss of valid readings cancels
+   active tests. The app discards test permissions and releases the test's cluster source.
+   The saved passenger acknowledgement stays unchanged.
 
 [Map-side contract](https://github.com/waliworld/Faster-ida/blob/05655f0ecb07ad97f2ed490051e0930aa8af4dd9/docs/beem-net-media.md) · [Renderer protocol](https://github.com/waliworld/Faster-ida/blob/05655f0ecb07ad97f2ed490051e0930aa8af4dd9/native/cluster-render/PROTOCOL.md)
 
@@ -57,5 +92,5 @@ sends synthetic frames through Beem-Net's cluster-video client in simulated P, D
 N, R, and P. It verifies frame delivery and the switch back to navigation on
 both the cluster panel and HUD routes.
 
-The debug command uses temporary sockets with simulated services. On the vehicle,
-the source switch uses the head unit's Park signals.
+The debug command uses temporary sockets with simulated services. It cannot send
+frames to a vehicle or change the head unit's test permissions.

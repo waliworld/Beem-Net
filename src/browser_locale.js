@@ -1,6 +1,23 @@
 'use strict';
 // Language comes from the same CurrentVehicleUnits object the BMW SDK uses.
 const en={
+ 'Admin-Modus':'Admin mode','Admin-Modus aktiv':'Admin mode active',
+ 'Vierstellige Test-PIN eingeben':'Enter the four-digit test PIN',
+ 'Nur für Tests am stehenden Fahrzeug.':'For stationary vehicle tests only.',
+ 'Nach fünf Minuten oder beim Verlassen wird wieder gesperrt.':'Locks after five minutes or when you leave Beem-Net.',
+ 'Erneut versuchen in':'Try again in','Falsche PIN':'Incorrect PIN',
+ 'FAHRZEUGSIGNALE':'VEHICLE SIGNALS','Keine Daten':'No data',
+ 'Geschwindigkeit':'Speed','Alter des Geschwindigkeitswerts':'Speed reading age',
+ 'Wählhebelstellung':'Gearbox stage','Gangwahl im Antriebsstrang':'Powertrain selection','Eingelegter Gang':'Engaged gear',
+ 'TESTS IM STAND':'STATIONARY TESTS','Keine Fahrzeugsignale im Emulator':'No vehicle signals in the emulator',
+ 'Geschwindigkeitssignal offline':'Speed provider offline','Getriebesignal offline':'Gear provider offline',
+ 'Widersprüchliche Gangsignale':'Gear signals disagree','Gangsignal nicht eindeutig':'Gear signal is ambiguous or invalid',
+ 'Fünf Sekunden Stillstand bestätigen':'Waiting for five seconds at zero speed',
+ 'Parken bestätigt':'Park confirmed','Kein P-Signal. Stillstand bestätigt.':'No Park message. Stationary speed confirmed.',
+ 'Kombi-Test':'Cluster test','Mitfahrer-Test':'Passenger test','Kombi-Test im Stand aktiv':'Stationary cluster test active',
+ 'Bewegung oder Signalausfall beendet den Test.':'Movement or signal loss ends the test.',
+ 'Die gespeicherte Mitfahrerfreigabe bleibt unverändert.':'Your saved passenger setting stays unchanged.',
+ 'Jetzt sperren':'Lock now','Entsperren':'Unlock',
  'Website-Version':'Website mode',
  'Zum Anwenden die Seite neu laden.':'Reload the page to apply the change.',
  'Falls eine App verlangt wird, Desktop wählen und die Seite neu laden.':'If a site asks for an app, choose Desktop and reload the page.',

@@ -10,14 +10,19 @@ class ParkGate {
         this.speedAt = null;
         this.since = null;
         this.centerSince = null;
+        this.zeroSince = null;
+        this.testMaxAge = Math.min(this.maxAge, 1500);
         this.visible = false;
         this.onBlock = null;
         this.wasAllowed = false;
     }
     setVisible(visible) { this.visible=visible===true;return this.check(); }
     updateSpeed(raw) {
+        const now = this.clock(), gap = now-this.speedAt;
+        if (gap < 0 || gap > this.testMaxAge) this.zeroSince = null;
+        if (gap < 0 || gap > this.maxAge) this.since = null;
         this.speed = Number.isInteger(raw) && raw >= 0 && raw < 65535 ? raw/64 : null;
-        this.speedAt = this.clock();
+        this.speedAt = now;
         return this.check();
     }
     updateGear(raw) {
@@ -30,7 +35,7 @@ class ParkGate {
     unavailable() { this.speed=null;this.gear=null;return this.check(); }
     reason() {
         if (!this.visible) return 'Fahrzeugsignale nicht verfügbar';
-        if (this.speed > 0.05 || this.gear === false) return 'Nur im Stand und in P';
+        if (this.speed > 0 || this.gear === false) return 'Nur im Stand und in P';
         if (this.speed === null) return 'Warte auf Fahrzeuggeschwindigkeit';
         if (this.gear === null) return 'Warte auf Parksignal (P)';
         return null;
@@ -39,6 +44,12 @@ class ParkGate {
         const now = this.clock(), reason = this.reason();
         const age = now-this.speedAt;
         const stale = 'Fahrzeugsignale nicht aktuell';
+        // An independent stationary test needs a continuous series of exact
+        // zeros. A quiet or disconnected speed provider cannot establish it.
+        if (!this.visible || this.speed !== 0 || this.gear === false || age < 0 || age > this.testMaxAge) {
+            this.zeroSince = null;
+        } else if (this.zeroSince === null) this.zeroSince = now;
+        const stationaryMs = this.zeroSince === null ? 0 : now-this.zeroSince;
         const why = reason || (age < 0 || age > this.maxAge ? stale : null);
         // Some firmware sends a single zero and then only reports changes.
         // Accept that zero for the center display while the providers stay
@@ -52,6 +63,8 @@ class ParkGate {
         this.wasAllowed = allowed;
         if (block && this.onBlock) this.onBlock(why || 'Stand wird bestätigt');
         return {
+            speed:this.speed, speedAge:this.speedAt===null?null:age, stationaryMs,
+            stationary:stationaryMs>=5000, gear:this.gear,
             allowed, reason:why || (allowed ? null : 'Stand wird bestätigt'),
             centerAllowed, centerReason:centerWhy || (centerAllowed ? null : 'Stand wird bestätigt')
         };

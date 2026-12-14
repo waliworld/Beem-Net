@@ -3,6 +3,7 @@ const nativeBridge=require('./native_image_bridge');nativeBridge.install();
 const mgu=require('./kit/mgu'),{setImage}=require('./kit/record');
 const Gate=require('./visibility_gate'),Browser=require('./browser_client'),Controller=require('./browser_controller');
 const ParkGate=require('./park_gate'),{watchParkSignals}=require('./vehicle_signals');
+const DisplayAdmin=require('./display_admin');
 const {BrowserState,inputURL,ZOOMS}=require('./browser_state'),icon=require('./browser_icons'),installLayout=require('./browser_layout');
 const {BrowserLocale}=require('./browser_locale');
 const VehicleAudio=require('./browser_vehicle_audio');
@@ -19,10 +20,21 @@ const displayURL=value=>String(value||'').replace(/^https:\/\//,'').split(/[?#]/
 mgu.run({async start(ctx){
     const {ui,log}=ctx,store=new BrowserState(ctx.dataDir,{deferHistory:true}),gate=new Gate();
     const emulator=process.env.MGU_EMULATOR_MODE==='1';
+    const admin=new DisplayAdmin();
     let park=null;
-    const parkedState=()=>emulator?{allowed:true,centerAllowed:true}:park?park.check(gate.check().allowed):{allowed:false,centerAllowed:false};
-    const isParked=()=>parkedState().allowed;
-    const pictureAllowed=()=>gate.check().allowed&&(parkedState().centerAllowed||store.data.passengerVideo);
+    function parkedState(){
+        const state=emulator?{allowed:true,centerAllowed:true}:park?park.check(gate.check().allowed):{allowed:false,centerAllowed:false};
+        if(admin.until){
+            const testing=admin.cluster;
+            admin.sync(state);
+            if(testing&&!admin.cluster)returnToMaps();
+        }
+        return state;
+    }
+    // Only the local presentation decision sees test permissions. The
+    // persistent passenger acknowledgement still needs actual Park.
+    const clusterAllowed=()=>parkedState().allowed||admin.cluster;
+    const pictureAllowed=()=>gate.check().allowed&&(parkedState().centerAllowed||store.data.passengerVideo||admin.passenger);
     installLayout(ctx.display);
     let frame=null,page=null,currentURL='',title='',webMode=false,landing=true,panel=null,keyboard=null,draft='',replaceDraft=false;
     let keyMode='abc',upper=false,starting=false,loading=false,canBack=false,canForward=false,serviceReady=false,pendingLaunch=true;
@@ -35,7 +47,7 @@ mgu.run({async start(ctx){
     let videoBusySince=0,videoBusyAt=0,videoReduced=false,videoProfile=false;
     let resizeWork=null,failedSize='',resizeFailures=0;
     let movie=null,movieClosing=null,movieAudioToken=null;
-    let clusterSource='maps';
+    let clusterSource='maps',sourceBack='streaming';
     const clusterLabels={
         maps:'Navigation', follow:'Video (Maps-Layout)', host:'Video (Design)', slot:'Video (Kartenfeld)'
     };
@@ -111,13 +123,18 @@ mgu.run({async start(ctx){
     const clusterVideo=new ClusterVideo({
         followMaps:()=>clusterSource==='follow',
         standalone:()=>clusterSource==='slot',
-        allowed:()=>clusterSource!=='maps'&&!phoneDisplay&&!closing&&!movie&&!panel&&!nativePrompt()&&gate.check().allowed&&isParked()&&
+        allowed:()=>clusterSource!=='maps'&&!phoneDisplay&&!closing&&!movie&&!panel&&!nativePrompt()&&gate.check().allowed&&clusterAllowed()&&
             media.fullscreen&&!media.paused&&youtubeVideoURL(currentURL),
         capture:()=>browser.clusterVideoFrame(),
         failed:reason=>{
             clusterSource='maps';note(clusterReasonText(reason));
         }
     });
+    function returnToMaps(){clusterSource='maps';clusterVideo.stop();}
+    function lockAdmin(){
+        if(admin.cluster)returnToMaps();
+        admin.lock();
+    }
     const audioOptions={signals:ctx.signals,visible:()=>gate.check().allowed,
         reading:async()=>{const status=await browser.request('audioStatus');return status.route==='mgu-dynamic'&&status.routeAvailable;},
         requestFocus:async()=>{
@@ -225,6 +242,7 @@ mgu.run({async start(ctx){
     };
     shutdown.register(()=>{
         closing=true;
+        lockAdmin();
         store.flushHistory();
         clusterVideo.stop();
         const stop=()=>Promise.all([browser.stop('Browser beendet'),park&&park.close(),controllerInput&&controllerInput.close()]);
@@ -386,6 +404,7 @@ mgu.run({async start(ctx){
         setImage(id,1,1,Buffer.alloc(4));nativeBridge.markDirty(id,null);
     }
     function suspend(){
+        lockAdmin();
         clearInterval(visibilityTimer);visibilityTimer=null;
         serviceReady=false;lastWebDraw=null;frame=null;
         if(browser.setForeground)browser.setForeground(false);
@@ -405,7 +424,7 @@ mgu.run({async start(ctx){
         }
         gate.setVisible(v);if(controllerInput)controllerInput.sync();
         const picture=pictureAllowed();
-        if(clusterSource!=='maps'&&(!v||!isParked())){
+        if(clusterSource!=='maps'&&(!v||!clusterAllowed())){
             clusterSource='maps';clusterVideo.stop(v?'park-required':'app-hidden');
         }
         clusterVideo.update();
@@ -992,7 +1011,77 @@ mgu.run({async start(ctx){
         action(1,2,'Downloads',async()=>{await chrome.refreshFiles();chrome.offset=0;panel='browser-files';keyboard=null;webMode=false;},'downloads-settings');
         action(0,3,'Auf der Seite suchen',openFind,'find-settings',{enabled:!!currentURL&&!!browser.child});
         action(1,3,'Website-Berechtigungen',async()=>{await chrome.refreshPermissions();panel='browser-permissions';keyboard=null;webMode=false;},'permissions-settings',{enabled:!!currentURL&&!!browser.child});
+        button(c,896,bottom-65,314,48,admin.until?'Admin-Modus aktiv':'Admin-Modus',()=>{
+            admin.clear();panel='admin';findBar=false;
+            if(ctx.display)ctx.display.focusKey=admin.until?'tgt:admin-lock':'tgt:admin-digit-1';
+        },'admin-settings',{primary:!!admin.until});
         button(c,1222,bottom-65,314,48,'Fertig',()=>{panel=null;webMode=false;if(ctx.display)ctx.display.focusKey='tgt:settings';activity();},'settings-done',{primary:true});
+    }
+    function drawAdmin(c,bottom){
+        const state=parkedState(),focus=key=>{if(ctx.display)ctx.display.focusKey='tgt:'+key;};
+        const active=()=>panel==='admin'&&!closing&&gate.check().allowed&&!nativePrompt();
+        c.text('Admin-Modus',64,114,34,C.text);
+        button(c,64,bottom-65,305,50,'Zurueck',()=>{
+            admin.clear();panel='settings';focus('admin-settings');
+        },'admin-back');
+        if(!admin.until){
+            const retry=admin.retry();
+            c.text('Vierstellige Test-PIN eingeben',64,176,26,C.text);
+            for(let i=0;i<4;i++){
+                c.roundRect(64+104*i,202,88,68,6,C.field);
+                c.text(i<admin.digits.length?'*':'-',108+104*i,249,34,C.text,{align:'center',literal:true});
+            }
+            const status=retry?ascii('Erneut versuchen in')+' '+retry+' s':ascii(admin.wrong?'Falsche PIN':'Nur für Tests am stehenden Fahrzeug.');
+            c.text(status,64,316,22,admin.wrong?C.warning:C.muted,{literal:true});
+            c.text('Nach fünf Minuten oder beim Verlassen wird wieder gesperrt.',64,357,19,C.muted);
+            for(let n=0;n<=9;n++){
+                const index=n===0?10:n-1;
+                button(c,886+index%3*218,127+Math.floor(index/3)*78,204,66,String(n),()=>{
+                    if(active()){admin.digit(String(n));if(admin.digits.length===4)focus('admin-unlock');}
+                },'admin-digit-'+n,{enabled:!retry,size:26});
+            }
+            button(c,886,361,204,66,'Löschen',()=>admin.erase(),'admin-erase',{enabled:!retry});
+            button(c,1322,361,204,66,'Entsperren',()=>{
+                if(active())focus(admin.unlock()?'admin-lock':'admin-digit-1');
+            },'admin-unlock',{enabled:!retry&&admin.digits.length===4,primary:true});
+            return;
+        }
+        const d=park?park.diagnostics():{},eligible=admin.eligible(state);
+        const reading=field=>field?field.raw+'  /  '+(field.decoded||'?'):ascii('Keine Daten');
+        const row=(y,key,value)=>{
+            c.text(key,64,y,20,C.muted);
+            c.text(fit(c,value,21,335),462,y,21,C.text,{literal:true});
+        };
+        c.text('FAHRZEUGSIGNALE',64,159,17,C.accent);
+        const speed=state.speed;
+        row(200,'Geschwindigkeit',!d.speedLive||speed==null?ascii('Keine Daten'):speed.toFixed(2)+' km/h');
+        row(239,'Alter des Geschwindigkeitswerts',!d.speedLive||state.speedAge==null?'-':(state.speedAge/1000).toFixed(1)+' s');
+        row(278,'Wählhebelstellung',reading(d.stage));
+        row(317,'Gangwahl im Antriebsstrang',reading(d.selection));
+        row(356,'Eingelegter Gang',reading(d.engaged));
+        c.fillRect(812,140,1,234,C.line);
+        c.text(ascii('TESTS IM STAND')+'    /    '+admin.remaining()+' s',854,159,17,C.accent,{literal:true});
+        const message=emulator?'Keine Fahrzeugsignale im Emulator':!d.speedLive?'Geschwindigkeitssignal offline':!d.gearLive?'Getriebesignal offline':
+            state.conflict?'Widersprüchliche Gangsignale':state.gear===false||speed>0?'Nur im Stand und in P':
+            speed==null?'Warte auf Fahrzeuggeschwindigkeit':state.speedAge>1500?'Fahrzeugsignale nicht aktuell':
+            state.uncertain?'Gangsignal nicht eindeutig':!eligible?'Fünf Sekunden Stillstand bestätigen':
+            state.gear==='P'?'Parken bestätigt':'Kein P-Signal. Stillstand bestätigt.';
+        c.text(message,854,198,21,eligible?C.success:C.warning);
+        for(const [name,label,x] of [['cluster','Kombi-Test',854],['passenger','Mitfahrer-Test',1200]]){
+            button(c,x,222,332,62,(admin[name]?'[x] ':'[ ] ')+ascii(label),()=>{
+                if(!active()||!admin.toggle(name,parkedState()))return;
+                if(name==='cluster'&&!admin.cluster)returnToMaps();
+            },'admin-'+name,{enabled:eligible,primary:admin[name],literal:true});
+        }
+        c.text('Bewegung oder Signalausfall beendet den Test.',854,326,19,C.muted);
+        c.text('Die gespeicherte Mitfahrerfreigabe bleibt unverändert.',854,358,19,C.muted);
+        button(c,854,bottom-65,332,50,ascii('Kombi: ')+ascii(clusterLabels[clusterSource]),()=>{
+            if(!active()||!clusterAllowed()||!admin.until)return;
+            sourceBack='admin';panel='cluster-source';focus('source-maps');
+        },'admin-source',{enabled:clusterAllowed(),literal:true});
+        button(c,1200,bottom-65,332,50,'Jetzt sperren',()=>{
+            lockAdmin();focus('admin-digit-1');
+        },'admin-lock',{primary:true});
     }
     function drawPrivacy(c,bottom){
         c.text('Datenschutz & Logins',64,114,34,C.text);
@@ -1078,7 +1167,7 @@ mgu.run({async start(ctx){
     function clusterStatus(){
         if(clusterVideo.lastStop)return clusterVideo.lastStop;
         if(clusterSource==='maps')return {reason:'navigation'};
-        if(!isParked())return {reason:'park-required'};
+        if(!clusterAllowed())return {reason:'park-required'};
         if(!youtubeVideoURL(currentURL)||!media.fullscreen)return {reason:'fullscreen-required'};
         if(media.paused)return {reason:'paused'};
         const status=clusterVideo.status();
@@ -1110,7 +1199,7 @@ mgu.run({async start(ctx){
         button(c,450,363,352,48,'Wiedergabe / Pause',async()=>{await browser.mediaAction('toggle');panel=null;enterPage();},'media-toggle',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
         button(c,836,363,352,48,'Video-Vollbild',()=>browser.mediaAction('fullscreen'),'media-fullscreen',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
         button(c,1222,363,312,48,ascii('Kombi: ')+ascii(clusterLabels[clusterSource]),()=>{
-            panel='cluster-source';
+            sourceBack='streaming';panel='cluster-source';
             if(ctx.display)ctx.display.focusKey='tgt:source-maps';
         },'cluster-video-toggle',{primary:clusterSource!=='maps',literal:true});
         button(c,64,bottom-52,450,42,store.data.passengerVideo?'Mitfahrervideo: Ein':'Mitfahrervideo: Aus',()=>{
@@ -1129,6 +1218,10 @@ mgu.run({async start(ctx){
         button(c,1288,bottom-52,246,42,'Zurueck',()=>backFromPanel(mediaBack,'streaming'),'streaming-back');
     }
     function drawClusterSource(c,bottom){
+        const back=()=>{
+            panel=sourceBack;
+            if(ctx.display)ctx.display.focusKey=panel==='admin'?'tgt:admin-source':'tgt:cluster-video-toggle';
+        };
         c.text('Quelle im Kombiinstrument',64,114,34,C.text);
         const choices=[
             ['maps','Waze / Navigation'],
@@ -1137,19 +1230,18 @@ mgu.run({async start(ctx){
             ['slot','Video im separaten Kartenfeld']
         ];
         choices.forEach(([source,label],index)=>button(c,64,176+index*66,820,58,label,()=>{
-            if(source!=='maps'&&!isParked())return;
-            clusterVideo.reset();clusterSource=source;panel='streaming';
-            if(source!=='maps')note('YouTube im Vollbild starten.');
-            if(ctx.display)ctx.display.focusKey='tgt:cluster-video-toggle';
-        },'source-'+source,{enabled:source==='maps'||isParked(),primary:source===clusterSource}));
+            if(source!=='maps'&&!clusterAllowed())return;
+            clusterVideo.reset();clusterSource=source;back();
+            if(source!=='maps'&&sourceBack!=='admin')note('YouTube im Vollbild starten.');
+        },'source-'+source,{enabled:source==='maps'||clusterAllowed(),primary:source===clusterSource}));
         const status=clusterStatus();
         c.text(clusterVideo.lastStop?'Letzter Stopp des Kombi-Videos':'Status des Kombi-Videos',934,181,18,C.accent);
         c.text(fit(c,ascii(clusterReasonText(status.reason)),20,602),934,214,20,clusterVideo.lastStop?C.warning:C.text,{literal:true});
         if(status.detail)c.text(fit(c,status.detail,18,602),934,246,18,C.muted,{literal:true});
         c.text('In Maps zuerst Beem-Net Video wählen.',934,306,20,C.muted);
         c.text('YouTube im Vollbild starten.',934,341,20,C.muted);
-        c.text('Video nur im Stand und in P.',934,376,20,C.muted);
-        button(c,1288,bottom-52,246,42,'Zurueck',()=>{panel='streaming';if(ctx.display)ctx.display.focusKey='tgt:cluster-video-toggle';},'source-back');
+        c.text(admin.cluster?'Kombi-Test im Stand aktiv':'Video nur im Stand und in P.',934,376,20,admin.cluster?C.warning:C.muted);
+        button(c,1288,bottom-52,246,42,'Zurueck',back,'source-back');
     }
     function drawPassengerVideo(c,bottom){
         c.text('Mitfahrervideo während der Fahrt',64,114,34,C.text);
@@ -1239,6 +1331,7 @@ mgu.run({async start(ctx){
         else if(panel==='passenger-video')belowTabs(cv,()=>drawPassengerVideo(cv,bottom-TABS));
         else if(panel==='network')belowTabs(cv,()=>drawNetwork(cv,bottom-TABS));
         else if(panel==='settings')belowTabs(cv,()=>drawSettings(cv,bottom-TABS));
+        else if(panel==='admin')belowTabs(cv,()=>drawAdmin(cv,bottom-TABS));
         else if(panel==='remote')belowTabs(cv,()=>drawRemote(cv,bottom-TABS));
         else if(landing||panel==='library'){
             if(!keyboard)drawStart(cv,bottom);

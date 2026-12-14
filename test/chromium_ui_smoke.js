@@ -121,7 +121,15 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
         assert(frame.textCalls.some(t=>t.label==='H.264: '+yes+'   VP9: '+yes),'Codec support follows the active language');
         await press('streaming-back');assert.equal(display.focusKey,'tgt:home-media');
         await press('home-remote');await press('remote-back');assert.equal(display.focusKey,'tgt:home-remote');
-        await press('settings');snapshot('settings-'+width);await press('home-edit');await press('mode-symbols');await press('cancel');await press('settings-done');
+        await press('settings');snapshot('settings-'+width);
+        await press('admin-settings');snapshot('admin-pin-'+width);
+        for(const digit of '1234')await press('admin-digit-'+digit);
+        await press('admin-unlock');assert(!frame.targets.some(t=>t.key==='admin-lock'));
+        for(const digit of '2463')await press('admin-digit-'+digit);
+        assert(!frame.textCalls.some(t=>t.label.includes('2463')),'PIN stays masked');
+        await press('admin-unlock');snapshot('admin-'+width);
+        await press('admin-lock');await press('admin-back');
+        await press('home-edit');await press('mode-symbols');await press('cancel');await press('settings-done');
     }
     const frequent=frame.targets.find(t=>t.key==='list-frequent'),label=frame.textCalls.find(t=>['Frequently visited','Häufig besucht'].includes(t.label));
     assert(label&&label.y>frequent.y&&label.y<frequent.y+frequent.h,'Translated text and its hit target must share the tab-row offset');

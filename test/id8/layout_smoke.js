@@ -198,6 +198,33 @@ function checkMovieRenderer() {
         speed.statusCarSpeed2({ speedVehicleCentreOfGravity: 640 });
         await hu.loopFn();
     };
+    const target = key => disp.pageTargets.find(item => item.key === key);
+    const press = async key => {
+        assert(target(key), 'missing control ' + key);
+        await target(key).run();
+        await hu.loopFn();
+    };
+    const unlock = async () => {
+        for(const digit of '2463')await press('admin-digit-'+digit);
+        await press('admin-unlock');
+    };
+    await press('settings');await press('admin-settings');await unlock();
+    assert(target('admin-lock')&&!target('admin-cluster')&&!target('admin-passenger'));
+    // Both providers online, but this vehicle hasn't sent a selector event.
+    for(let i=0;i<6;i++){stopped();if(i<5)await sleep(1020);}
+    await hu.loopFn();
+    assert(!target('admin-source'),'PIN and zero speed alone cannot select a cluster source');
+    await press('admin-cluster');await press('admin-source');
+    await press('source-follow');await press('admin-passenger');
+    await press('admin-back');await press('settings-done');
+    assert(displayedPicture(),'separately authorized stationary passenger test displays the page');
+    // A shift is sufficient, without waiting for the first nonzero speed.
+    gear.DataPowerTrain2({statusGearSelectionDrive:5});
+    await hu.loopFn();assert(!displayedPicture(),'Drive cancels both tests');
+    await press('settings');await press('admin-settings');
+    assert(target('admin-digit-1')&&!target('admin-lock'),'test session relocks on Drive');
+    await press('admin-back');await press('settings-done');
+    console.log('ok   separate stationary tests work without a Park event and stop on a shift out of Park');
     await confirmPark(true);
     assert.equal(displayedPicture(), true, 'the center picture shows when Park is confirmed and speed stays quiet at zero');
     const resize = browser.resize, raster = [];
@@ -329,12 +356,6 @@ function checkMovieRenderer() {
     browser.request = function (op) {
         return op === 'mediaCapabilities' ? Promise.resolve({ mediaEnabled: true }) : request.apply(this, arguments);
     };
-    const target = key => disp.pageTargets.find(item => item.key === key);
-    const press = async key => {
-        assert(target(key), 'missing control ' + key);
-        await target(key).run();
-        await hu.loopFn();
-    };
     const passengerSettings = async () => {
         await press('settings');
         await press('streaming-settings');
@@ -374,6 +395,8 @@ function checkMovieRenderer() {
     assert.equal(displayedPicture(), false, 'revoking acknowledgement hides the picture outside Park');
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'browser-state.json'),'utf8')).passengerVideo,false);
     assert.deepStrictEqual(errors, [], 'Park transitions logged no errors');
+    await press('settings');await press('admin-settings');await unlock();
+    assert(target('admin-lock')&&!target('admin-cluster')&&!target('admin-passenger'));
     const shown = hu.ui.isVisible;
     hu.ui.isVisible = () => false;
     visibilityChanged('MAIN',false);
@@ -386,6 +409,7 @@ function checkMovieRenderer() {
     visibilityChanged('MAIN',true);
     await draw();
     assert(browser.active && browser.timer && sources.length >= watchCount + 3);
+    assert(target('admin-digit-1')&&!target('admin-lock'),'hiding the app expires admin access');
     assert(!displayedPicture(), 'Reopening cannot reuse an old picture or Park state');
     assert.deepStrictEqual(errors, [], 'Hide and reopen logged no errors');
     console.log('ok   hidden browser releases controller and vehicle watches, picture and IPC, then wakes on reopen');

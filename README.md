@@ -10,7 +10,16 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.21** · Beem-Net starts its browser services on demand. Switching away closes the phone
+**New in 1.2.22** · Open **Settings → Admin mode** on the head unit and enter the four-digit
+development PIN. The panel shows speed, reading age, gearbox stage, powertrain selection and
+engaged gear. [Stationary display tests](docs/cluster-media-handoff.md#admin-mode) let you
+check the cluster and passenger picture independently when a vehicle sends no Park message.
+The tests need live vehicle signals and five seconds of repeated zero speed. A shift into
+Drive, Neutral or Reverse or any motion cancels the tests. The session expires after five
+minutes or when you leave Beem-Net. The shared PIN prevents accidental use. Anyone with the
+source code can read it.
+
+**1.2.21** · Beem-Net starts its browser services on demand. Switching away closes the phone
 link and releases the browser's display buffers. Scan a fresh QR code to reconnect. On a normal exit,
 the backend allows five seconds for reopening and waits for playback, Chromium and the session save
 to finish. A failed save can keep the recovery session in memory. An installation check can also

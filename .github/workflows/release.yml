@@ -119,6 +119,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - 1.2.22 adds **Settings → Admin mode** with live BMW gear and speed readings and separate stationary cluster and passenger tests. A five-minute test session can diagnose a missing Park message. Movement or lost signals cancel active tests. The saved passenger setting stays unchanged.
           - 1.2.21 starts browser services on demand. Leaving the app disconnects phone control and releases display buffers. After a short grace period the service exits once session saves and playback shutdown finish. The Chromium engine version stays the same.
           - iDrive 8 now tries a local live audio pipe before the loopback stream and remembers the successful route for the session. In **Settings → Media & Streaming**, **BMW file test (M4A)** checks the vehicle player independently of **Test tone (1 s)**, which uses Chromium. Try both while parked with playback paused. Speaker output still needs in-car verification.
           - Widescreen playback skips more unchanged pixels, corrects short timing delays and retries the last picture when the display connection is busy.
