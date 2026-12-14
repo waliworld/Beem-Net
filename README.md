@@ -8,6 +8,8 @@ app supports touch, the iDrive controller and a phone remote.
 
 > **Beta 4, experimental.** Unofficial and unaffiliated with BMW or Google.
 
+**[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
+
 **New in 1.2.20** · iDrive 8 now gives BMW's player a local path for live browser and movie sound.
 If the player declines it or never reads it, Beem-Net tries a private loopback stream. The app remembers
 the working route until you exit. The same Store download still uses SmartX on iDrive 7.
@@ -148,10 +150,27 @@ The previous release is kept as [`beta2`](https://github.com/waliworld/Beem-Net/
 
 ## Install
 
-1. In the MGU Store, add the source **`waliworld/Beem-Net`** and choose **Releases**.
-2. Install **Beem-Net**. The Store installs what it needs with it: the Beem-Net service, the Chromium engine (about
-   170 MB - give it time and a good connection), the Store's internet uplink and the GPU renderer.
+1. In MGU Store, add **`waliworld/Beem-Net`** and choose **Releases**. If you already selected **Branch → main**
+   and see no packages, remove just that source and add the repository again on **Releases**. Keep the app installed.
+2. Install or update **Beem-Net**. The Store also installs the Beem-Net service, Chromium engine (about 170 MB),
+   internet uplink and renderer as needed.
 3. Restart the head unit, then open **Beem-Net**.
+
+**Direct install from main.** As an alternative for a new install, add this URL as the only Beem-Net source.
+It lists the same three packages and checksums as Releases.
+
+```
+https://raw.githubusercontent.com/waliworld/Beem-Net/main/catalog.json
+```
+
+**Branch builds.** If you want to keep **Branch → main**, refresh the source to see the app. Also add the
+following HTTPS source once for the service and engine, then install Beem-Net. The Store builds the app
+on the head unit with the pinned public kit. The engine alone exceeds the Store's 64 MiB repository download
+limit, so the Store downloads both native packages separately. Keep both sources for updates.
+
+```
+https://raw.githubusercontent.com/waliworld/Beem-Net/main/runtime.json
+```
 
 If it does not open a page, a photo of what the screen says is what helps.
 

@@ -24,10 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 # 9b5e9cf8, iDrive 7 only). MGU_KIT_DIR - a git checkout at exactly this commit, nothing changed in it - is used
 # where given (the release workflow); the commit id is git's own hash of every file in it.
 KIT_COMMIT = 'f54fc279d309ca12eba129b676d755c6f02f5a06'
-KIT_SHA256 = '153634148de77dfa88b21a3c7d9c1afd6d27ad528f932f79f98666e02dfeb150'
+KIT_SHA256 = '826497ea97e72cdf92f958c4a071aa36c9000b175f4e6b6900e9230befd24394'
 KIT_URL = 'https://codeload.github.com/cauliflowermossgrape/idrive7-apps/tar.gz/' + KIT_COMMIT
 ARCHIVE_LIMIT = 64 * 1024 * 1024
-TREE_LIMIT = 32 * 1024 * 1024
+# The pinned kit and licence expand to 34,674,720 bytes.
+TREE_LIMIT = 40 * 1024 * 1024
 
 
 def kit_archive(destination):
@@ -93,7 +94,7 @@ def kit_checkout(checkout, destination):
         if source.is_symlink() or not source.is_file():
             raise RuntimeError('Unsupported public kit entry')
         size += source.stat().st_size
-        if size > TREE_LIMIT * 4:
+        if size > TREE_LIMIT:
             raise RuntimeError('Public kit exceeds build budget')
         target = destination / name
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "components": [
+    {
+      "id": "mgu_browser",
+      "kind": "app",
+      "path": "apps/mgu_browser",
+      "title": "Beem-Net",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "description": "For a complete install choose Releases. For branch builds also add https://raw.githubusercontent.com/waliworld/Beem-Net/main/runtime.json",
+      "requires": {
+        "mgu-browser": "1.2.20",
+        "mgu-browser-engine": "0.1.0",
+        "mgu-uplink": "0.7.3",
+        "mgu-render": "0.6.33",
+        "mgu-deploy": "0.7.17"
+      },
+      "uninstallable": true,
+      "build": {
+        "python": "tools/build_store.py",
+        "args": [
+          "--app",
+          "{id}",
+          "--version",
+          "{version}",
+          "--source",
+          "{dir}",
+          "--release-package"
+        ],
+        "shared": [
+          "tools/kit_shutdown.py",
+          "src",
+          "assets/ui-fonts",
+          "LICENSE"
+        ],
+        "network": true
+      }
+    }
+  ]
+}

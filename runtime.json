@@ -1,0 +1,49 @@
+{
+  "schema": 2,
+  "components": [
+    {
+      "id": "mgu-browser",
+      "kind": "tool",
+      "version": "1.2.20",
+      "title": "Beem-Net service",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "artifact": {
+        "name": "mgu-browser@1.2.20.tgz",
+        "size": 17764428,
+        "sha256": "faf52417ac5b6a2a26985ef43dbb88153590671d75e4344c978cd0c4d55a2f80",
+        "url": "https://github.com/waliworld/Beem-Net/releases/download/catalog/mgu-browser@1.2.20.tgz"
+      },
+      "requires": {
+        "mgu-browser-engine": "0.1.0",
+        "mgu-uplink": "0.7.3",
+        "mgu-deploy": "0.7.17"
+      },
+      "uninstallable": true,
+      "description": "The service behind Beem-Net: it runs the browser engine, out of sight, as its own unprivileged user."
+    },
+    {
+      "id": "mgu-browser-engine",
+      "kind": "tool",
+      "version": "0.1.0",
+      "title": "Beem-Net engine",
+      "mguHmi": [
+        "ID7",
+        "ID8"
+      ],
+      "artifact": {
+        "name": "mgu-browser-engine@0.1.0.tgz",
+        "size": 172187784,
+        "sha256": "dedbaad6859ddecced0057b66833cb185c5d237149a637b0b8929cce0575e39e",
+        "url": "https://github.com/waliworld/Beem-Net/releases/download/catalog/mgu-browser-engine@0.1.0.tgz"
+      },
+      "requires": {
+        "mgu-deploy": "0.7.17"
+      },
+      "uninstallable": true,
+      "description": "The Chromium engine Beem-Net shows pages with (about 170 MB)."
+    }
+  ]
+}

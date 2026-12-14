@@ -85,6 +85,10 @@ jobs:
         run: |
           python3 tools/release.py --kit "$RUNNER_TEMP/kit" --widevine-dir "$RUNNER_TEMP/widevine" \
             --base "https://github.com/$GITHUB_REPOSITORY/releases/download/catalog/"
+          python3 tools/store_sources.py dist/release/catalog.json
+
+      - name: Check the branch build against the release app
+        run: python3 test/store_sources.py
 
       - name: Verify the packaged iDrive 8 audio helper
         run: |
@@ -147,7 +151,7 @@ jobs:
           - The iDrive 7 cluster preview switches between Waze and unprotected fullscreen YouTube video in Park. It requires the Faster-ida Maps on Cluster service with source handoff support.
           - Native MP4 playback is a preview and requires head-unit-compatible FFmpeg and FFprobe supplied separately. The PIN simulator is a desktop tool.
 
-          To install, add `waliworld/Beem-Net` in MGU Store, choose **Releases**, and install or update **Beem-Net**.
+          To install, add `waliworld/Beem-Net` in MGU Store and choose **Releases**. If you chose the branch, remove that source and add it again on **Releases**. The [install guide](https://github.com/waliworld/Beem-Net#install) also covers the HTTPS catalog and branch builds.
           NOTES
           if ! gh release view catalog >/dev/null 2>&1; then
             gh release create catalog --target "$GITHUB_SHA" --title "$title" --notes-file "$RUNNER_TEMP/beem-release-notes.md" --latest
@@ -163,3 +167,14 @@ jobs:
           done
           gh release upload catalog dist/release/catalog.json --clobber
           gh release edit catalog --title "$title" --notes-file "$RUNNER_TEMP/beem-release-notes.md" --latest
+
+      # Only advertise packages on main after the matching assets are live.
+      # These metadata paths are outside the push filter. Never force a push.
+      - name: Sync the MGU Store sources on main
+        run: |
+          git add -- catalog.json runtime.json mgu-repo.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Sync MGU Store catalogs with the published Beem-Net release"
+          git push origin HEAD:main
