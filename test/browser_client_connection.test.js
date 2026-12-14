@@ -19,6 +19,21 @@ async function fixture(foregroundOnly=false){
     return {client,get peer(){return peer;},get channel(){return serverChannel;},async close(){client.destroy();for(const socket of sockets)socket.destroy();await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}};
 }
 
+test('A committed tab switch releases the knob before the old response and preserves other replies',async()=>{
+    const f=await fixture(),c=f.client,requests=[];
+    f.channel.on('json',message=>{if(message.id)requests.push(message);});
+    try{
+        const first=c.focusPage(1),queued=c.pressPage(),status=c.request('privacyStatus');
+        await turn();await turn();
+        c.receive({event:'tabSelected',value:{id:'second'}});
+        const next=c.focusPage(2);
+        for(let i=0;i<30&&requests.length<3;i++)await turn();
+        assert.deepEqual(requests.map(r=>r.op),['privacyStatus','pageFocus','pageFocus']);
+        assert((await first).cancelled&&(await queued).cancelled);
+        for(const r of requests)f.channel.json({id:r.id,result:{value:r.delta||'status'}});
+        assert.equal((await next).value,2);assert.equal((await status).value,'status');
+    }finally{await f.close();}
+});
 test('An established backend disconnect clears state and emits one blocked event before retry',async()=>{
     const f=await fixture(),c=f.client,events=[];
     try{

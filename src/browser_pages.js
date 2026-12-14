@@ -5,6 +5,16 @@ const Metadata=require('./browser_metadata');
 const Identity=require('./browser_identity');
 const {screencastOptions}=require('./browser_viewport');
 module.exports={
+    advanceView(){
+        // Input, resize and media jobs validate the captured page generation
+        // before each command. Let old work finish on its own chain so a
+        // slow script in the previous document cannot stall this one.
+        this.pageGeneration++;
+        this.inputQueue=this.mediaQueue=this.pendingHover=null;
+        this.inputFocusedFrame=this.rotaryControl=null;
+        this.focusedMediaControl=this.focusedMediaObject=null;
+        this.lastInput=this.lastMedia=null;
+    },
     windowOpening(event){
         const owner=this.permissionOwner(event.sessionId),params=event.params||{};
         const tab=owner&&this.tabs.find(item=>item.target===owner.target);
@@ -309,8 +319,8 @@ module.exports={
         }
         clearTimeout(this.navigationTimer);clearTimeout(this.inputTimer);
         if(this.releasePendingFrames)this.releasePendingFrames();
-        this.pageGeneration++;this.lastInput=null;this.lastFrame=0;this.lastScreencast=null;
-        this.lastMedia=null;this.emit('media',Object.assign({fullscreen:false},this.mediaActivityState||{}));
+        this.advanceView();this.lastFrame=0;this.lastScreencast=null;
+        this.emit('media',Object.assign({fullscreen:false},this.mediaActivityState||{}));
         this.session=tab.session;this.target=tab.target;this.activeTab=id;this.mainFrame=tab.mainFrame;
         this.captureWidth=1280;
         if(this.emitAuthState)this.emitAuthState();

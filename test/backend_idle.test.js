@@ -9,7 +9,11 @@ function fixture(){
         fs:{existsSync:()=>false,writeFileSync:noop,unlinkSync:noop,symlinkSync:noop},
         net:{createServer(callback){accept=callback;return server;}},
         './peer_uid.node':{peerUid:fd=>fd},
-        './browser_session':class extends EE{constructor(){super();browser=this;}stop(){this.child=null;}},
+        './browser_session':class extends EE{
+            constructor(options){super();browser=this;this.options=options;this.wakes=0;}
+            frontendDrained(){this.wakes++;}
+            stop(){this.child=null;}
+        },
         './remote_control':{RemoteControl:class extends EE{
             constructor(){super();remote=this;}stop(){this.token=null;}destroy(){this.destroyed=true;}
         }},
@@ -46,4 +50,16 @@ test('A failed save keeps the recovery profile available until a later successfu
     const f=fixture();f.connect().destroy();f.browser.recoveryProfile='/private/session';
     await f.fire(5000);assert(!f.closed);assert.deepEqual(f.exits,[]);
     f.browser.recoveryProfile=null;f.connect().destroy();await f.fire(5000);assert(f.closed);
+});
+test('Renderer pressure stops center decode without revoking input or freezing a paired phone',()=>{
+    const f=fixture(),socket=f.connect(),channel=new (require('../src/ipc_protocol'))(socket);
+    socket.write=b=>{socket.emit('data',b);return true;};
+    const state=holdFrames=>channel.json({op:'state',frames:2,allowed:true,generation:1,holdFrames});
+    const {frameReady,gate,keepFrameCurrent}=f.browser.options;
+    state();assert(frameReady(),'Older apps omit the new field');
+    state(true);state(true);assert(!frameReady());assert(gate.check().allowed);assert.equal(f.browser.wakes,0);
+    assert(keepFrameCurrent(),'A static final paint behind Settings must reach the browser');
+    f.remote.token='paired';assert(frameReady());f.remote.stop();assert(!frameReady());
+    state(false);state(false);assert(frameReady());assert(!keepFrameCurrent());assert.equal(f.browser.wakes,1);
+    socket.destroy();assert(!frameReady());
 });

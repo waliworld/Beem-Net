@@ -27,7 +27,11 @@ const audioGid=Number(process.env.MGU_BROWSER_AUDIO_GID);
 const dynamic=fs.existsSync('/usr/lib/oap-mainapp21');
 const vehicleAudio=dynamic||Number.isInteger(audioGid)&&audioGid>0&&audioGid<=65535?
     {binary:'/var/opt/mgu-browser/current/audio-bridge',dynamic,gid:audioGid}:null;
-const browser=new Browser({gate,frameReady:()=>frameSender.canSend(),mediaDisabled:false,
+// A drained IPC socket does not mean the second hop to the display
+// is ready. Keep the compressed frame until both hops can use it.
+// A paired phone also consumes the screencast while menus cover the page.
+const browser=new Browser({gate,frameReady:()=>frameSender.canSend()&&(!owner.holdFrames||!!remote.token),mediaDisabled:false,
+    keepFrameCurrent:()=>!!(owner&&owner.holdFrames&&!clusterOnly),
     cdmConfig:'/var/opt/mgu-browser/cdm.json',cdmBundledDirectory:path.join(__dirname,'..','WidevineCdm'),
     cdmStoreRoot:'/var/opt/beem-net-cdm',cdmPackageRoot:'/var/opt/beem-net-widevine',
     binary:'/var/opt/mgu-browser/current/browser-launch',profileRoot:'/var/opt/mgu-browser/work/profiles',fileRoot:'/var/opt/mgu-browser/data/files',profileStore,viewport:{width:1280,height:384},vehicleAudio,env:{FONTCONFIG_FILE:ENGINE+'/fonts.conf',CHROME_DEVEL_SANDBOX:ENGINE+'/chrome-sandbox'}});
@@ -114,16 +118,18 @@ const server=net.createServer(socket=>{
             // supplied a real frame. It cannot launch or control a browser.
             const source=message.clusterOnly||null;
             if(source&&(!allowed||!message.allowed||!browser.hasClusterSource(source)))return socket.destroy();
+            const resume=(channel.holdFrames&&message.holdFrames!==true)||(clusterOnly&&!source);
+            channel.holdFrames=message.holdFrames===true;
             if(source!==clusterOnly){
                 clusterOnly=source;frameSender.reset();
                 if(source)remote.stop('hidden');
-                else browser.frontendDrained();
             }
             const changed=allowed!==(message.allowed===true)||generation!==(Number(message.generation)>>>0);
             const next=message.allowed===true;generation=Number(message.generation)>>>0;updated=now();
             if(allowed&&!next)stop('Browser nicht im Vordergrund');
             const entering=next&&!allowed;
             allowed=next;if(changed)status();
+            if(next&&resume)browser.frontendDrained();
             if(entering&&(!lastNetwork||now()-lastNetworkProbe>15000))probe();
             return;
         }

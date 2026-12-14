@@ -24,13 +24,28 @@ test('Unix IPC scroll bursts combine only waiting movement at the same location 
         f.reply(1);await Promise.all([first,second,third]);assert.equal(f.calls.length,2);
     }finally{await f.close();}
 });
+test('An input arriving as the previous scroll finishes cannot join an already stopped pump',async()=>{
+    const client=Object.create(Client.prototype),calls=[];
+    let finish;
+    client.gate={check:()=>({allowed:true})};
+    client.request=(op,args)=>{
+        calls.push(args.delta);
+        if(calls.length===1)return new Promise(resolve=>{finish=resolve;});
+        return Promise.resolve();
+    };
+    const first=client.scroll(12);finish();
+    const next=Promise.resolve().then(()=>client.scroll(24));
+    await Promise.all([first,next]);
+    assert.deepEqual(calls,[12,24]);assert(!client.scrolling&&!client.scrollPending);
+});
 test('A rejected old-page scroll cannot erase a fresh scroll queued after navigation',async()=>{
     const f=await fixture(),c=f.client;
     try{
         const old=c.scroll(10,{x:10,y:10});await until(()=>f.calls.length===1);
         const navigation=new Promise(resolve=>c.once('navigation',resolve));f.peer.json({event:'navigation',value:'http://example.org/next'});await navigation;
         const fresh=c.scroll(20,{x:80,y:80}),outcomes=Promise.allSettled([old,fresh]);
-        f.reply(0,'Webseite wurde gewechselt');await until(()=>f.calls.length===2);
+        await until(()=>f.calls.length===2); // New scroll must not wait for the old reply.
+        f.reply(0,'Webseite wurde gewechselt');
         assert.equal(f.calls[1].delta,20);assert.deepEqual(f.calls[1].options,{x:80,y:80});
         f.reply(1);assert((await outcomes).every(result=>result.status==='fulfilled'),'Expected stale navigation cancellation must not reject fresh movement');
     }finally{await f.close();}

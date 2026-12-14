@@ -32,6 +32,17 @@ test('Slow frontend holds only the latest compressed frame and recovers without 
     }finally{b.destroy();}
 });
 
+test('An obscured page keeps Chromium credits available and decodes only the final picture on return',async()=>{
+    const {b,ack,frames,valid,release}=make();
+    b.options.keepFrameCurrent=()=>true;
+    try{
+        for(let i=1;i<=7;i++)send(b,i,i===7?valid:'never decode this');
+        assert.deepEqual(ack,[1,2,3,4,5,6]);assert.equal(b.performance.encodedBytes,0);
+        release();b.frontendDrained();
+        await until(()=>frames.length===1);
+        assert.equal(b.performance.frames,1);assert.deepEqual(ack,[1,2,3,4,5,6,7]);
+    }finally{b.destroy();}
+});
 test('A held old-page frame cannot be emitted after navigation',async()=>{
     const {b,ack,frames,faults,release,valid}=make();
     try{send(b,1,valid);b.pageGeneration++;release();await until(()=>ack.length===1);await pause(10);assert.equal(frames.length,0);assert.equal(faults.length,0);assert.equal(b.performance.encodedBytes,0);}

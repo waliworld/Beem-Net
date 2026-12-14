@@ -273,6 +273,30 @@ function checkMovieRenderer() {
     await hu.loopFn();
     assert.equal(redraws,before+1,'New pixels bypass the idle cache');
     disp.present=present;
+    const canvas=hu.ctx.canvas,originalSocket=disp.gpu.sock,originalWaiting=disp.gpu.waiting;
+    let recordings=0;
+    hu.ctx.canvas=(...args)=>{recordings++;return canvas(...args);};
+    const nextImage=value=>browser.emit('frame',{width:32,height:16,rgba:Buffer.alloc(32*16*4,value)});
+    try{
+        for(let i=0;i<20;i++){nextImage(i);await draw();}
+        assert(recordings<3,'Picture-only updates reuse the toolbar and tap targets');
+        const version=disp.gpu.sent.image.get(700);
+        nextImage(42);await draw();
+        assert.equal(disp.gpu.sent.image.get(700),version+1,'Fresh pixels must still be uploaded');
+        browser.emit('tabs',[{id:'page',active:true,url:'https://example.org/'}]);await draw();
+        assert(target('tab-page'),'A tab change replaces cached touch targets');
+        await press('settings');assert(browser.holdFrames,'Covered web content pauses center frames');
+        await press('settings-done');assert(!browser.holdFrames);
+        disp.gpu.sock={bufferSize:512};nextImage(43);await draw();
+        assert(browser.holdFrames,'A full native socket pauses upstream decode');
+        disp.gpu.sock=originalSocket;disp.gpu.waiting=false;await draw();
+        assert(!browser.holdFrames,'A renderer tick releases the pending browser picture');
+    }finally{
+        disp.gpu.sock=originalSocket;disp.gpu.waiting=originalWaiting;hu.ctx.canvas=canvas;
+    }
+    browser.emit('tabs',[]);
+    browser.emit('navigation','https://example.org/next');
+    await draw();
     // No touch or toolbar selection precedes the first knob turn.
     const moves=[],restore={};
     for(const key of ['scroll','selectVisible','focusPage','pressPage','leavePage','focusMedia','pressMedia']){

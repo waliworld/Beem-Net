@@ -154,7 +154,11 @@ class BrowserSession extends EventEmitter {
         if(event.method==='Page.documentOpened'||event.method==='Page.frameNavigated'&&!event.params.frame.parentId&&event.params.frame.url!=='about:blank')tab.committed=true;
         if(event.method.indexOf('WebAudio.')===0){this.webAudioEvent(event);return;}
         if(event.method==='Runtime.executionContextsCleared'||event.method==='Page.frameNavigated'&&!event.params.frame.parentId)this.clearAccessibleMedia(event.sessionId);
-        if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId){this.clearDialogs(event.sessionId);if(active){this.pageGeneration++;this.focusedMediaControl=null;this.focusedMediaObject=null;this.lastMedia=null;this.emit('media',Object.assign({fullscreen:false},this.mediaActivityState||{}));}tab.mainFrame=event.params.frame.id;tab.url=URLPolicy.allowed(event.params.frame.url)?event.params.frame.url:'';this.emitTabs();}
+        if(event.method==='Page.frameNavigated'&&!event.params.frame.parentId){
+            this.clearDialogs(event.sessionId);
+            if(active){this.advanceView();this.emit('media',Object.assign({fullscreen:false},this.mediaActivityState||{}));}
+            tab.mainFrame=event.params.frame.id;tab.url=URLPolicy.allowed(event.params.frame.url)?event.params.frame.url:'';this.emitTabs();
+        }
         if(event.method==='Page.navigatedWithinDocument'&&event.params.frameId===tab.mainFrame){tab.url=URLPolicy.allowed(event.params.url)?event.params.url:'';this.emitTabs();}
         if(event.method==='Page.frameStartedLoading'&&event.params.frameId===tab.mainFrame){tab.loading=true;this.emitTabs();}
         if(event.method==='Page.loadEventFired'){tab.loading=false;if(active)this.emitTabs();else this.updateTab(tab);}
@@ -189,7 +193,11 @@ class BrowserSession extends EventEmitter {
         const params=event.params,pipe=this.pipe,sid=event.sessionId,frameId=params.sessionId;
         const ack=()=>{if(pipe&&!pipe.closed)pipe.send('Page.screencastFrameAck',{sessionId:frameId},sid).catch(()=>{});};
         if(this.pendingFrame){
-            if(this.waitingForFrontend&&this.heldFrameAcks.length<2)this.heldFrameAcks.push(this.pendingFrame.ack);
+            // A covered page can finish loading and then stop painting.
+            // Exhausting every Chromium credit would lose its final update.
+            // While tracking it, replace compressed frames without decoding.
+            const track=this.options.keepFrameCurrent&&this.options.keepFrameCurrent();
+            if(this.waitingForFrontend&&!track&&this.heldFrameAcks.length<2)this.heldFrameAcks.push(this.pendingFrame.ack);
             else this.pendingFrame.ack();
             this.performance.dropped++;
         }
@@ -415,8 +423,8 @@ class BrowserSession extends EventEmitter {
         this.webAudioContexts.clear();
         if(this.pendingPopups)this.pendingPopups.clear();
         this.clusterCaptureWorld=null;
-        this.tabs=[];this.activeTab=null;this.pageGeneration++;this.emitTabs();
-        this.lastMedia=null;this.emit('media',{fullscreen:false,playing:false,audible:false,webAudioRunning:0});
+        this.tabs=[];this.activeTab=null;this.advanceView();this.emitTabs();
+        this.emit('media',{fullscreen:false,playing:false,audible:false,webAudioRunning:0});
         clearTimeout(this.navigationTimer);clearTimeout(this.inputTimer);clearTimeout(this.cookieTimer);this.cookieTimer=null;this.lastInput=null;
         this.releasePendingFrames();
         this.lastScreencast=null;

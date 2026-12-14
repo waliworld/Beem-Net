@@ -1,6 +1,6 @@
 'use strict';
 const nativeBridge=require('./native_image_bridge');nativeBridge.install();
-const mgu=require('./kit/mgu'),{setImage}=require('./kit/record');
+const mgu=require('./kit/mgu'),{setImage,OP}=require('./kit/record');
 const Gate=require('./visibility_gate'),Browser=require('./browser_client'),Controller=require('./browser_controller');
 const ParkGate=require('./park_gate'),{watchParkSignals}=require('./vehicle_signals');
 const DisplayAdmin=require('./display_admin');
@@ -471,6 +471,16 @@ mgu.run({async start(ctx){
         });
     }
     let renderLoop,lastWebDraw,visibilityTimer,controllerInput;
+    function syncFrameDemand(display,picture,received){
+        if(!browser.setFrameHold||background)return;
+        const gpu=display&&display.gpu;
+        const busy=gpu&&gpu.native&&gpu.sock&&display.active('MAIN')&&
+            (gpu.sock.bufferSize>0||received&&gpu.waiting);
+        // An incoming image while the renderer is waiting is enough to
+        // draw on its next tick. Don't build up more RGBA work behind it.
+        // The regular draw (including the kit's fallback tick) reopens it.
+        browser.setFrameHold(!!(busy||!picture||movie||panel||landing||nativePrompt()));
+    }
     function releaseImage(id){
         // Keep the renderer's version counter so a new picture cannot be
         // mistaken for the previous upload. Drop the full RGBA and patch.
@@ -534,6 +544,7 @@ mgu.run({async start(ctx){
         frame=f;setImage(IMAGE,f.width,f.height,f.rgba);nativeBridge.markDirty(IMAGE,f.dirty,f.patch);
         // An idle GPU loop otherwise polls for a picture every 16 ms.
         const display=ctx.display;
+        syncFrameDemand(display,pictureAllowed(),true);
         if(renderLoop&&renderLoop.kick&&page&&!panel&&!keyboard&&display&&display.active&&display.active('MAIN')&&
             display.gpu.native&&!display.gpu.waiting)renderLoop.kick();
     });
@@ -1409,6 +1420,7 @@ mgu.run({async start(ctx){
             c.scroll=false;return ui.image('MAIN_GFX',c);
         }
         const showPicture=pictureAllowed(),display=ctx.display,now=Date.now();
+        syncFrameDemand(display,showPicture,false);
         const width=store.data.sharp?1280:960,capture=captureWidth(showPicture,display,now);
         const hidden=showPicture&&!nativePrompt()&&!findBar&&!panel&&!keyboard&&(media.fullscreen||(!landing&&webMode&&frame&&(reading||(store.data.autoHide&&now-lastAction>6500))));
         const videoPage=showPicture&&frame&&!landing&&!panel&&!keyboard&&!movie&&!findBar&&!nativePrompt()&&!phoneDisplay;
@@ -1416,20 +1428,30 @@ mgu.run({async start(ctx){
         const pinnedShortcut=clusterPin&&showPicture&&!panel&&!keyboard&&!nativePrompt()&&!movie&&!phoneDisplay;
         const shortcut=(pinnedShortcut||videoPage&&watchVideo())&&clusterAllowed()&&(!issue||clusterSource!=='maps')&&
             (!hidden||media.fullscreen&&(now<mediaUntil||media.paused));
-        // Skip rebuilding toolbar glyphs, tab targets and display lists on idle
-        // ticks. Repaint on every changed picture, layout, hint or focus. Keep
-        // the kit's one-second heartbeat and retry unsent frames normally.
+        // Keep the toolbar recording between pictures, including during
+        // scrolling. Layout, hints, focus, controls and the kit heartbeat
+        // still invalidate it. Never reuse a skipped or covered draw.
         const previous=lastWebDraw;
         lastWebDraw=null;
         if(display&&display.lastWords&&display.own&&display.own()&&display.active('MAIN')&&
             !display.sheet&&!(display.gpu.sock&&display.gpu.sock.bufferSize>0)&&now-display.lastSent<950&&showPicture&&
             !landing&&!movie&&!panel&&!keyboard&&!findBar&&!nativePrompt()&&frame&&resized&&
             !resizeWork&&!failedSize&&now>=toastUntil&&!storageIssue&&(!media.fullscreen||media.hasSiteControls)){
-            const key=[frame,display.place,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,loading?Math.floor(now/150):0,
+            const key=[display.place,display.place.extra,display.place.scale,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,loading?Math.floor(now/150):0,
                 canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized,width,capture];
-            key.push(!!shortcut,clusterSource,clusterStarting,issue,retrying);
-            lastWebDraw=key;
-            if(previous&&key.every((value,i)=>previous[i]===value))return;
+            key.push(!!shortcut,clusterSource,clusterStarting,!!clusterPin,issue,retrying,!!browser.child);
+            if(previous&&key.every((value,i)=>previous.key[i]===value)){
+                if(previous.frame===frame){lastWebDraw=previous;return;}
+                const saved=previous.canvas;
+                // Only rewrite the final IMAGE operation. Any overlay or
+                // change to the kit recording requires a normal redraw.
+                if(saved&&page&&saved.n===previous.end&&saved.u[saved.n-7]===OP.IMAGE&&saved.u[saved.n-6]===IMAGE){
+                    saved.n-=7;saved.image(IMAGE,page.x,page.y,page.w,page.h);
+                    previous.frame=frame;lastWebDraw=previous;
+                    return ui.image('MAIN_GFX',saved);
+                }
+            }
+            lastWebDraw={key,frame};
         }
         const cv=ctx.canvas(W,H).clear(C.bg),bottom=H+cv.extra;
         if(movie){
@@ -1469,6 +1491,7 @@ mgu.run({async start(ctx){
         else if(frame&&gate.check().allowed){
             page={x:0,y:top,w:W-(keyboard?SIDE:0),h:bottom-top};
             cv.image(IMAGE,page.x,page.y,page.w,page.h);
+            if(lastWebDraw&&cv.u&&display.gpu.native){lastWebDraw.canvas=cv;lastWebDraw.end=cv.n;}
             if(!keyboard&&!media.fullscreen){cv.target(page.x,page.y,page.w,page.h,enterPage,'page-controller');cv.targets[cv.targets.length-1].controllerOnly=true;tipLabels['page-controller']='Webseite steuern';}
         }else{cv.text(loading||browser.child&&!landing?'Seite wird geladen ...':'Browser bereit',W/2,280,27,C.muted,{align:'center'});}
         // Bootstrap a newly committed native view even before its first frame.

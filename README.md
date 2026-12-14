@@ -10,7 +10,12 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.25** · Once the video appears on the cluster, you can leave fullscreen,
+**New in 1.2.26** · A slow response from the previous page no longer holds up taps,
+scrolling or controller input on a new page. Beem-Net reuses unchanged toolbar graphics
+and pauses center display updates when a menu covers the page or the renderer falls behind.
+Cluster playback and phone control keep their own connections.
+
+**1.2.25** · Once the video appears on the cluster, you can leave fullscreen,
 go Home, switch tabs, or close the Beem-Net window while parked. Reopen Beem-Net and tap
 **Back to maps** to end cluster playback. Closing the original video tab also ends the feed.
 

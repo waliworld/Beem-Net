@@ -22,6 +22,25 @@ test('Page focus rejects unbounded or malformed controller rotations',async()=>{
     for(const delta of [0,NaN,Infinity,17,-17,'1',1.5])await assert.rejects(()=>Input.focusPage.call({},delta),/Controller/);
 });
 
+test('A late previous-page command cannot hold up new input or continue a stale click',async()=>{
+    const browser=new Browser({gate:{check:()=>({allowed:true})}}),calls=[];
+    let release;
+    const stuck=new Promise(resolve=>{release=resolve;});
+    browser.session='main';
+    browser.pipe={send:async method=>{calls.push(method);if(method==='old')await stuck;},close(){}};
+    try{
+        const old=browser.inputTask(async c=>{await c.send('old');await c.send('stale press');});
+        const media=browser.mediaTask(c=>c.send('old'));
+        const rejected=[old,media].map(work=>assert.rejects(work,/gewechselt/));
+        await new Promise(resolve=>setImmediate(resolve));
+        browser.advanceView();
+        const fresh=[browser.inputTask(c=>c.send('new input')),browser.mediaTask(c=>c.send('new media'))];
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.deepEqual(calls,['old','old','new input','new media']);
+        release();await Promise.all(rejected.concat(fresh));assert(!calls.includes('stale press'));
+    }finally{release();browser.destroy();}
+});
+
 test('Native input aborts queued work when its focused embedded document changes',async()=>{
     let finish;const wait=new Promise(resolve=>finish=resolve),calls=[];
     const browser=Object.assign({session:'main',epoch:1,pageGeneration:2,inputFrameGeneration:4,requireAllowed(){},pipe:{send:async method=>{calls.push(method);return wait;}}},Input);

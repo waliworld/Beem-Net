@@ -119,6 +119,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - 1.2.26 fixes delayed input after changing pages and missed scroll gestures. Beem-Net reuses the toolbar between pictures and pauses unnecessary center display updates while menus are open or the renderer is busy.
           - 1.2.25 keeps an established YouTube cluster video playing while parked when you exit fullscreen, switch tabs, or close the Beem-Net window. Reopen Beem-Net and tap **Back to maps** to end the feed. The original video tab needs to stay open.
           - 1.2.24 adds **Play on cluster** and **Back to maps** directly on YouTube watch pages while parked. Choose **Beem-Net Video** in MGU Maps first. Brief video transitions now have time to finish before the cluster gives up its window. **Retry video** can reopen YouTube at the last known position after a playback error.
           - 1.2.23 fixes a small, off-center picture in YouTube fullscreen on iDrive 7 and 8. The video now follows the display size while preserving its aspect ratio. Fullscreen hides the search bar and dismisses Media & Streaming after a successful request.

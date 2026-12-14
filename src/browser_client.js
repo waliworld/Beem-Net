@@ -10,7 +10,7 @@ class BrowserClient extends EventEmitter {
         if(!options.foregroundOnly)this.setForeground(true);
     }
     resetConnection(){
-        this.clusterOnly=null;
+        this.clusterOnly=null;this.holdFrames=false;
         this.cancelController();this.channel=null;this.preferences=null;this.child=null;this.surface=null;
         this.viewport=null;this.controllerFullscreen=undefined;this.scrollRest=0;
         this.pending.forEach(p=>{clearTimeout(p.timer);p.reject(new Error('Browser-Dienst getrennt'));});this.pending.clear();
@@ -55,14 +55,29 @@ class BrowserClient extends EventEmitter {
         this.clusterOnly=tabId;this.surface=null;this.cancelController();this.generation++;
         this.state();
     }
+    setFrameHold(hold){
+        if(!!this.holdFrames===hold)return;
+        this.holdFrames=hold;
+        if(this.channel)this.state();
+    }
     state(){
         const allowed=this.gate.check().allowed||!!this.clusterOnly;
         if(allowed!==this.lastAllowed){this.cancelController();this.generation++;this.lastAllowed=allowed;if(!allowed){this.child=null;this.emit('blocked','Browser nicht im Vordergrund');}}
-        if(this.channel)this.channel.json({op:'state',allowed,generation:this.generation,frames:2,frameRects:true,clusterOnly:this.clusterOnly||undefined});
+        if(this.channel)this.channel.json({op:'state',allowed,generation:this.generation,frames:2,frameRects:true,
+            holdFrames:this.holdFrames||undefined,clusterOnly:this.clusterOnly||undefined});
     }
     receive(m){
         if(m.id){const p=this.pending.get(m.id);if(p){clearTimeout(p.timer);this.pending.delete(m.id);m.error?p.reject(new Error(m.error)):p.resolve(m.result||{});}return;}
-        if(['ready','tabSelected','navigation','blocked'].includes(m.event))this.cancelController();
+        if(['ready','tabSelected','navigation','blocked'].includes(m.event)){
+            this.cancelController();
+            // The backend has retired this view. Unblock the scroll and
+            // controller pumps now, ignoring their old request IDs thereafter.
+            // A local navigation request alone is not a committed change.
+            if(this.pending)for(const [id,p] of this.pending){
+                if(!p.viewInput)continue;
+                clearTimeout(p.timer);this.pending.delete(id);p.resolve({cancelled:true});
+            }
+        }
         if(m.event==='viewport'&&m.value){const v=m.value;if(Number.isInteger(v.width)&&Number.isInteger(v.height)&&v.width>0&&v.width<=2560&&v.height>0&&v.height<=1440){if(!this.viewport||this.viewport.width!==v.width||this.viewport.height!==v.height||this.viewport.zoom!==v.zoom)this.cancelController();this.viewport=v;}}
         if(m.event==='media'){
             const fullscreen=!!(m.value&&m.value.fullscreen);if(this.controllerFullscreen!==undefined&&this.controllerFullscreen!==fullscreen)this.cancelController();this.controllerFullscreen=fullscreen;
@@ -158,23 +173,27 @@ class BrowserClient extends EventEmitter {
         const key=JSON.stringify([opts.x,opts.y,opts.modifiers]);
         if(pending&&pending.epoch===epoch&&pending.key===key){pending.delta=Math.max(-1000,Math.min(1000,pending.delta+delta));pending.options.deltaX=Math.max(-1000,Math.min(1000,(pending.options.deltaX||0)+(opts.deltaX||0)));}
         else this.scrollPending={delta:Math.max(-1000,Math.min(1000,delta)),options:opts,key,epoch,channel:this.channel,generation:this.generation};
-        if(this.scrolling)return this.scrolling;
+        if(this.scrolling)return this.scrolling.work;
         const valid=job=>job.channel===this.channel&&job.generation===this.generation&&job.epoch===(this.controllerEpoch||0)&&this.gate.check().allowed;
         const run=async()=>{
-            while(this.scrollPending){
-                const job=this.scrollPending;this.scrollPending=null;
-                if(!valid(job))continue;
-                try{await this.request('scroll',{delta:job.delta,options:job.options});}
-                catch(error){
-                    // Navigation can reject an old in-flight wheel event after
-                    // fresh movement has already queued for the next page.
-                    // Its expected cancellation must not erase the new job.
-                    if(valid(job))throw error;
+            try{
+                while(this.scrollPending){
+                    const job=this.scrollPending;this.scrollPending=null;
+                    if(!valid(job))continue;
+                    try{await this.request('scroll',{delta:job.delta,options:job.options});}
+                    catch(error){
+                        // An old page's rejected wheel must not erase new movement.
+                        if(valid(job)){this.scrollPending=null;throw error;}
+                    }
                 }
+            }finally{
+                // Retire in the same turn as the empty check. A later .then()
+                // lets another scroll join a pump that already stopped.
+                this.scrolling=null;
             }
         };
-        const work=this.scrolling=run().then(r=>{if(this.scrolling===work)this.scrolling=null;return r;},e=>{this.scrollPending=null;if(this.scrolling===work)this.scrolling=null;throw e;});
-        return work;
+        const pump=this.scrolling={};
+        pump.work=run();return pump.work;
     }
     request(op,args){
         if(!this.channel)return Promise.reject(new Error(require('./browser_service_status').explain()||'Browser-Dienst noch nicht bereit'));
@@ -185,7 +204,12 @@ class BrowserClient extends EventEmitter {
         const continuous=op==='scroll'||op==='clusterVideoFrame'||op==='pageFocus'||op==='mediaFocus';
         if(!continuous||!this.lastAllowed)this.state();
         const id=++this.next;
-        return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error('Browser-Dienst: Zeitlimit'));},['start','navigate','mediaDemo','wifiScan','vaultUnlock','moviePrepare','movieStop'].includes(op)?30000:15000);this.pending.set(id,{resolve,reject,timer});this.channel.json(Object.assign({},args||{},{id,op}));});
+        const viewInput=['scroll','pageFocus','pageSelect','pagePress','mediaFocus','mediaPress'].includes(op);
+        return new Promise((resolve,reject)=>{
+            const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error('Browser-Dienst: Zeitlimit'));},['start','navigate','mediaDemo','wifiScan','vaultUnlock','moviePrepare','movieStop'].includes(op)?30000:15000);
+            this.pending.set(id,{resolve,reject,timer,viewInput});
+            this.channel.json(Object.assign({},args||{},{id,op}));
+        });
     }
     start(url,options){this.cancelController();return this.request('start',{url,options});}navigate(url){this.cancelController();return this.request('navigate',{url});}tap(x,y,options){this.cancelController();return this.request('tap',{x,y,options});}
     hover(x,y,modifiers){return this.request('hover',{x,y,modifiers});}drag(points,options){this.cancelController();return this.request('drag',{points,options});}

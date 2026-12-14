@@ -26,10 +26,11 @@ async function run(rate,standalone,id8=false){
         if(!previous||!previous.equals(pixels))changes++;
         previous=pixels;
     },mapStatus,id8?{ev:'hello',backend:'id8',targets:'map:874x749,hud:353x203,guide:702x213,widget:2240x896'}:null);
-    let sourceTab,hidden=false,visible=true;
+    let sourceTab,hidden=false,visible=true,covered=false;
     const sender=FrameDelta.sender({owner:()=>owner,generation:()=>generation,allowed:()=>!hidden});
     const browser=new Browser({binary:process.env.MGU_BROWSER_BINARY||'/usr/bin/chromium',
-        profileRoot:path.join(root,'profiles'),gate,viewport:{width:768,height:id8?204:250},frameReady:()=>sender.canSend()});
+        profileRoot:path.join(root,'profiles'),gate,viewport:{width:768,height:id8?204:250},
+        frameReady:()=>!covered&&sender.canSend(),keepFrameCurrent:()=>covered&&!hidden});
     browser.on('frame',frame=>sender.send(frame));
     const server=net.createServer(socket=>{
         const channel=owner=new Channel(socket);
@@ -37,6 +38,10 @@ async function run(rate,standalone,id8=false){
         channel.on('json',async message=>{
             if(message.op==='state'){
                 generation=message.generation;channel.frameProtocol=message.frames;channel.frameRects=message.frameRects;
+                if(covered!==!!message.holdFrames){
+                    covered=!!message.holdFrames;
+                    if(!covered)browser.frontendDrained();
+                }
                 if(message.clusterOnly)assert(browser.hasClusterSource(message.clusterOnly));
                 if(hidden!==!!message.clusterOnly){
                     hidden=!!message.clusterOnly;sender.reset();
@@ -106,6 +111,16 @@ async function run(rate,standalone,id8=false){
         assert.equal(layer.target,id8?'map':'panel');
         assert.equal(layer.hosted,standalone?'':'map');
         assert(layer.y+layer.h<=(id8?749:646));
+        client.setFrameHold(true);
+        await until(()=>covered);
+        await delay(100);
+        const menuStart=changes,menuFrames=center,decoded=browser.performance.frames;
+        await delay(1200);
+        assert(changes>menuStart+5&&!failed,'A center menu must not interrupt cluster video');
+        assert.equal(center,menuFrames);assert.equal(browser.performance.frames,decoded);
+        console.log('Cluster pictures while covered:',changes-menuStart,'center decodes:',browser.performance.frames-decoded);
+        client.setFrameHold(false);
+        await until(()=>!covered&&center>menuFrames+2);
         await browser.mediaAction('exit');
         const inline=changes;
         await until(()=>changes>=inline+5);

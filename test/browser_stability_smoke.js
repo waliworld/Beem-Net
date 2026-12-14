@@ -61,6 +61,41 @@ const evaluate=async(expression,userGesture=false)=>{
         assert.equal(await evaluate('!!window.open("about:blank","user-opened")',true),true);
         await until(()=>browser.activeTab!==original,'A user-initiated popup must still open');
         assert.equal(await evaluate('!!window.opener'),true);
-        console.log('Chromium stability: capture sizes, stable viewport and history, modal highlighting and activation, repeated prompts and popup behavior passed.');
+        // Chromium can stop sending if every in-flight picture is held.
+        // Make more changes than the credit window, then leave the site idle.
+        await pause(250);
+        let covered=true,lastPixel;
+        browser.options.frameReady=()=>!covered;
+        browser.options.keepFrameCurrent=()=>covered;
+        browser.on('frame',frame=>{lastPixel=Array.from(frame.rgba.slice(0,3));});
+        const previous=frames.length;
+        for(const color of ['red','white','pink','purple','black','orange','lime']){
+            await evaluate('document.documentElement.style.background='+JSON.stringify(color));
+            await pause(120);
+        }
+        assert.equal(frames.length,previous);
+        covered=false;browser.frontendDrained();
+        await until(()=>lastPixel&&lastPixel[1]>240&&lastPixel[0]<12,'The final static picture must be current after closing Settings');
+
+        // Keep a real CDP request outstanding while switching back. The
+        // original tab must accept the press before the old reply arrives.
+        const popup=browser.session;
+        const old=browser.inputTask(c=>c.send('Runtime.evaluate',{
+            expression:'new Promise(resolve=>window.finishOld=resolve)',awaitPromise:true
+        }));
+        const rejected=assert.rejects(old,/gewechselt/);
+        await pause(75);
+        assert.equal(await evaluate('typeof window.finishOld'),'function');
+        try{
+            await browser.selectTab(original);
+            await evaluate('window.activated=""');
+            await browser.selectVisible();
+            await browser.pressPage();
+            assert.equal(await evaluate('!!activated&&activated===document.activeElement.id'),true);
+        }finally{
+            await browser.pipe.send('Runtime.evaluate',{expression:'window.finishOld(true)'},popup);
+            await rejected;
+        }
+        console.log('Chromium stability: viewport, modal focus, popup behavior, covered page recovery and prompt input after tab changes passed.');
     }finally{browser.destroy();await browser.closing;await new Promise(resolve=>server.close(resolve));fs.rmSync(root,{recursive:true,force:true});}
 })().catch(error=>{console.error(error);process.exitCode=1;});
