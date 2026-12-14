@@ -27,7 +27,7 @@ async function run(rate,standalone,id8=false){
         previous=pixels;
     },mapStatus,id8?{ev:'hello',backend:'id8',targets:'map:874x749,hud:353x203,guide:702x213,widget:2240x896'}:null);
     let sourceTab,hidden=false,visible=true,covered=false;
-    const sender=FrameDelta.sender({owner:()=>owner,generation:()=>generation,allowed:()=>!hidden});
+    const sender=FrameDelta.sender({owner:()=>owner,generation:()=>generation,allowed:()=>!hidden,reuseBuffers:true});
     const browser=new Browser({binary:process.env.MGU_BROWSER_BINARY||'/usr/bin/chromium',
         profileRoot:path.join(root,'profiles'),gate,viewport:{width:768,height:id8?204:250},
         frameReady:()=>!covered&&sender.canSend(),keepFrameCurrent:()=>covered&&!hidden});

@@ -36,45 +36,52 @@ FrameDelta.HEADER=20;
 FrameDelta.RECT_HEADER=28;
 const RECT_FLAG=0x80000000;
 
-// Most fullscreen videos have side bars on the wide head unit. Verify both
-// margins against the delivered frame before omitting them. A few probes
-// reject normal scrolling and edge-to-edge motion before a full margin scan.
+// Bound the changed columns as well as the rows. A caret or a small
+// animation should not upload a full-width strip on every paint. Find
+// the outermost differences in four-pixel groups using native memcmp.
 function narrow(frame,previous,band){
-    if(!previous||frame.width<640||band.rows<64||
-        frame.width!==previous.width||frame.height!==previous.height)return band;
-    const margin=Math.floor(frame.width/64)*8;
-    const stride=frame.width*4,bytes=margin*4,end=band.y+band.rows;
+    if(!previous||frame.width<64||frame.width!==previous.width||frame.height!==previous.height)return band;
+    const stride=frame.width*4,top=band.y*stride,end=top+band.rows*stride;
     const current=frame.rgba,old=previous.rgba;
-    // Try the actual 16:9 picture bounds first on wide displays. Round out
-    // to JPEG blocks. Verify both borders in one comparison per row boundary
-    // (right edge of one row and left edge of the next are contiguous).
-    function both(pixels){
-        const size=pixels*4,top=band.y*stride,bottom=end*stride;
-        const same=(start,stop)=>current.compare(old,start,stop,start,stop)===0;
-        if(!same(top,top+size)||!same(bottom-size,bottom))return false;
-        const middle=(band.y+Math.floor(band.rows/2))*stride;
-        if(!same(middle-size,middle+size))return false;
-        for(let row=top+stride;row<bottom;row+=stride){
-            if(row!==middle&&!same(row-size,row+size))return false;
+    const same=(start,stop)=>current.compare(old,start,stop,start,stop)===0;
+    // If both ends of the band are moving, skip all column searches.
+    if(!same(top,top+16)&&!same(end-16,end))return band;
+    let left=stride,right=0;
+    function expand(row){
+        if(left&&!same(row,row+left)){
+            let lo=0,hi=left;
+            while(hi-lo>16){
+                const mid=lo+Math.ceil((hi-lo)/32)*16;
+                if(same(row+lo,row+mid))lo=mid;
+                else hi=mid;
+            }
+            left=lo;
         }
-        return true;
+        if(right<stride&&!same(row+right,row+stride)){
+            let lo=right,hi=stride;
+            while(hi-lo>16){
+                const mid=lo+Math.ceil((hi-lo)/32)*16;
+                if(same(row+mid,row+hi))hi=mid;
+                else lo=mid;
+            }
+            right=hi;
+        }
     }
-    // JPEG chroma interpolation can also touch a pixel outside the block.
-    // Leave one aligned group of four pixels on either side.
-    const wide=Math.floor((frame.width-frame.height*16/9)/32)*16-4;
-    if(wide>margin&&both(wide))return {x:wide,y:band.y,w:frame.width-2*wide,rows:band.rows};
-    if(both(margin))return {x:margin,y:band.y,w:frame.width-2*margin,rows:band.rows};
-    const unchanged=column=>{
-        function matches(row){
-            const start=row*stride+column;
-            return current.compare(old,start,start+bytes,start,start+bytes)===0;
+    // The top and bottom rows differ by construction. Check the two
+    // remaining margins together at each row boundary. If either differs,
+    // widen the rectangle. Already verified pixels stay inside or outside
+    // the larger rectangle correctly, including non-aligned JPEG edges.
+    expand(top);
+    const last=end-stride;
+    if(last!==top)expand(last);
+    for(let row=top+stride;row<end;row+=stride){
+        if(right-left>=stride*0.94)return band;
+        if(!same(row-stride+right,row+left)){
+            expand(row-stride);
+            expand(row);
         }
-        if(!matches(band.y)||!matches(end-1)||!matches(band.y+Math.floor(band.rows/2)))return false;
-        for(let row=band.y+1;row<end-1;row++)if(!matches(row))return false;
-        return true;
-    };
-    const left=unchanged(0)?margin:0,right=unchanged(stride-bytes)?margin:0;
-    return left||right?{x:left,y:band.y,w:frame.width-left-right,rows:band.rows}:band;
+    }
+    return right-left>=stride*0.94?band:{x:left/4,y:band.y,w:(right-left)/4,rows:band.rows};
 }
 // Wire format of a type-2 message: u32 generation, width, height, y, rows,
 // followed by rows*width*4 RGBA bytes. With rectangular updates negotiated,
@@ -87,10 +94,11 @@ FrameDelta.header=(generation,frame,band)=>{
     if(rectangle){h.writeUInt32LE(band.x,20);h.writeUInt32LE(band.w,24);}
     return h;
 };
-FrameDelta.band=(frame,band)=>{
+FrameDelta.band=(frame,band,spare)=>{
     const stride=frame.width*4;
     if(band.w===undefined||band.w===frame.width)return frame.rgba.slice(band.y*stride,(band.y+band.rows)*stride);
-    const rowBytes=band.w*4,pixels=Buffer.allocUnsafe(rowBytes*band.rows);
+    const rowBytes=band.w*4,size=rowBytes*band.rows;
+    const pixels=spare&&spare.length===size?spare:Buffer.allocUnsafe(size);
     let source=band.y*stride+band.x*4;
     for(let row=0;row<band.rows;row++,source+=stride)frame.rgba.copy(pixels,row*rowBytes,source,source+rowBytes);
     return pixels;
@@ -100,7 +108,8 @@ module.exports=FrameDelta;
 // a frame for an unchanged picture, and a full frame after any reset
 // (new connection, new foreground generation, keyframe request).
 FrameDelta.sender=function(options){
-    const delta=new FrameDelta();let channel=null,generation=null;
+    const delta=new FrameDelta();let channel=null,generation=null,spare=null;
+    const reset=()=>{delta.reset();spare=null;};
     // A pending pixel write can already be several megabytes. Keep only
     // one queued write by default so control replies can pass when it drains.
     const maxPending=options.maxPending===undefined?0:options.maxPending;
@@ -108,12 +117,12 @@ FrameDelta.sender=function(options){
     // socket is already backed up. send() rechecks this after decoding too.
     const canSend=owner=>!!owner&&options.allowed()&&owner.pending()<=maxPending;
     return {
-        reset(){delta.reset();},
+        reset,
         canSend(){return canSend(options.owner());},
         send(frame){
             const owner=options.owner();if(!canSend(owner))return false;
             const gen=options.generation()>>>0;
-            if(owner!==channel||gen!==generation){channel=owner;generation=gen;delta.reset();}
+            if(owner!==channel||gen!==generation){channel=owner;generation=gen;reset();}
             // A 0.12 frontend does not announce protocol 2 and gets the old
             // full-frame format, so updating runtime and app in either order
             // never shows a black page.
@@ -123,7 +132,16 @@ FrameDelta.sender=function(options){
             }
             let band=delta.diff(frame);if(!band)return false;
             if(owner.frameRects)band=narrow(frame,delta.sent,band);
-            owner.sendParts(2,[FrameDelta.header(gen,frame,band),FrameDelta.band(frame,band)]);delta.commit(frame);return true;
+            const pixels=FrameDelta.band(frame,band,spare);
+            spare=null;
+            // Side bars often leave the same large video rectangle for
+            // hundreds of frames. Repack it in one buffer once the Unix
+            // socket releases it. Never recycle slices of decoded images.
+            const recycle=options.reuseBuffers&&band.w!==undefined&&pixels.length>=16384;
+            owner.sendParts(2,[FrameDelta.header(gen,frame,band),pixels],recycle?()=>{
+                if(delta.sent===frame)spare=pixels;
+            }:undefined);
+            delta.commit(frame);return true;
         }
     };
 };

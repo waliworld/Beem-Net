@@ -9,6 +9,8 @@ async function loaded(addresses){for(let i=0;i<100;i++){if(addresses.every(url=>
 (async()=>{try{server=http.createServer((req,res)=>{if(req.url!=='/favicon.ico')requests.push(req.url);res.writeHead(200,{'Content-Type':'text/html','Cache-Control':'no-store'});res.end('<title>Fixture '+req.url+'</title><p>Restorable GET page</p>');});await new Promise(r=>server.listen(0,'127.0.0.1',r));const first='http://127.0.0.1:'+server.address().port+'/first',second='http://127.0.0.1:'+server.address().port+'/second';await browser.start(first);await browser.newTab(second);await loaded([first,second]);const id=browser.tabs.find(t=>t.url===first).id;await browser.selectTab(id);browser.stop('snapshot tabs');browser.stop('duplicate stop');await browser.closing;assert.deepEqual(await store.loadTabs(),{tabs:[first,second],active:0});
     requests.length=0;
     await browser.start('',{restore:true});await loaded([first,second]);
+    const pages=(await browser.pipe.send('Target.getTargets')).targetInfos.filter(t=>t.type==='page');
+    assert.equal(pages.length,1,'only the active restored tab has a renderer, with no extra startup page');
     assert.deepEqual(browser.tabs.map(t=>t.url),[first,second]);
     const [active,pending]=browser.tabs;
     assert.equal(browser.activeTab,active.id);assert(!pending.session);assert.deepEqual(requests,['/first']);

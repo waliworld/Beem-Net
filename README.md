@@ -10,7 +10,13 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.26** · A slow response from the previous page no longer holds up taps,
+**New in 1.2.27** · Beem-Net starts Chromium with one fewer hidden page and skips
+rebuilding unchanged Home, Library and Settings screens. Small animations send only
+the changed area. Video with side bars can reuse the same memory for successive
+frames. Playback quality, Widevine, downloads and the phone and cluster controls
+are unchanged.
+
+**1.2.26** · A slow response from the previous page no longer holds up taps,
 scrolling or controller input on a new page. Beem-Net reuses unchanged toolbar graphics
 and pauses center display updates when a menu covers the page or the renderer falls behind.
 Cluster playback and phone control keep their own connections.

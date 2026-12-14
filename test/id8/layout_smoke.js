@@ -153,6 +153,28 @@ function checkMovieRenderer() {
         await hu.loopFn();
         await sleep(100);
         await hu.loopFn();
+        const checkIdle = async () => {
+            let draws = 0;
+            const present = disp.present;
+            disp.present = function (...args) { draws++; return present.apply(this,args); };
+            try {
+                for(let n=0;n<60;n++)await hu.loopFn();
+                assert(draws<=2,'idle menu should keep the recorded canvas');
+                draws=0;
+                disp.lastSent=Date.now()-1100;
+                await hu.loopFn();
+                assert.equal(draws,1,'the renderer heartbeat still refreshes the menu');
+                await hu.loopFn();
+                const before=draws;
+                const original=disp.focusKey;
+                disp.focusKey=original==='tgt:settings'?'tgt:home':'tgt:settings';
+                await hu.loopFn();
+                assert.equal(draws,before+1,'controller focus redraws the menu immediately');
+                disp.focusKey=original;
+                await hu.loopFn();
+            } finally { disp.present=present; }
+        };
+        await checkIdle();
         if (!id7) {
             assert.deepStrictEqual([pl.x, pl.y, pl.w, pl.h, pl.full], [0, 76, 2880, 764, true], 'the app area: ' + JSON.stringify(pl));
             assert.strictEqual(pl.oy, 0, 'no strip kept free at the top on iDrive 8');
@@ -168,6 +190,14 @@ function checkMovieRenderer() {
             await new Promise(resolve=>setImmediate(resolve));
             await hu.loopFn();
             assert(disp.pageTargets.some(t=>t.key==='streaming-settings'),'Tapping the full-screen toolbar opens Settings');
+            await checkIdle();
+            const picture=disp.pageTargets.find(t=>t.key==='picture');
+            await picture.run();
+            await hu.loopFn();
+            const changed=disp.pageTargets.find(t=>t.key==='picture');
+            assert.notStrictEqual(changed,picture,'changing a setting rebuilds the menu');
+            await changed.run();
+            await hu.loopFn();
             await disp.pageTargets.find(t=>t.key==='settings-done').run();
             await hu.loopFn();
         }

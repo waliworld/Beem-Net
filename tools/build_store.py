@@ -199,6 +199,11 @@ def main():
         build.DIST = str(work / 'dist')
         build.build(args.app)
         package = work / 'dist' / args.app / 'source'
+        # The kit's TSV files are inputs to its translation tools. Only
+        # package the runtime dictionaries, retaining every language.
+        for source_table in (package / 'javascript' / 'kit' / 'locales').glob('*.tsv'):
+            if source_table.with_suffix('.json').is_file():
+                source_table.unlink()
         manifest = package / 'package.json'
         metadata = json.loads(manifest.read_text(encoding='utf-8'))
         metadata['mguHmi'] = ['ID7', 'ID8']   # Beem-Net: one package for both (the kit builds each unit's screen description)

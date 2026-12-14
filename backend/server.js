@@ -20,7 +20,7 @@ function status(){fs.writeFileSync('/var/opt/mgu-browser/data/service-state.json
 const now=()=>{const t=process.hrtime();return t[0]*1000+t[1]/1e6;};
 const gate={onBlock:null,check(){return {allowed:allowed&&now()-updated>=0&&now()-updated<1500};}};
 let clusterOnly=null;
-const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>!clusterOnly&&gate.check().allowed,generation:()=>generation});
+const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>!clusterOnly&&gate.check().allowed,generation:()=>generation,reuseBuffers:true});
 const audioGid=Number(process.env.MGU_BROWSER_AUDIO_GID);
 // Same firmware marker as BeeMTube2. Choose once, independently of a
 // renderer reconnect or a late change in screen size.

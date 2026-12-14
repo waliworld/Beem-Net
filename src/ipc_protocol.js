@@ -44,10 +44,13 @@ class Channel extends EventEmitter {
     send(type,body){return this.sendParts(type,[body]);}
     // Writes header and payload parts without concatenating them, so a frame
     // band is never copied again on the way to the socket.
-    sendParts(type,parts){
+    sendParts(type,parts,onPayloadWritten){
         if(this.socket.destroyed)return false;let length=0;for(const p of parts)length+=p.length;
         const h=Buffer.alloc(8);h.writeUInt32LE(type);h.writeUInt32LE(length,4);
-        this.socket.cork();let ok=this.socket.write(h);for(const p of parts)if(p.length)ok=this.socket.write(p)&&ok;
+        this.socket.cork();let ok=this.socket.write(h);
+        for(let i=0;i<parts.length;i++){
+            if(parts[i].length)ok=this.socket.write(parts[i],i===parts.length-1?onPayloadWritten:undefined)&&ok;
+        }
         this.socket.uncork();return ok;
     }
     pending(){return this.socket.writableLength||this.socket.bufferSize||0;}

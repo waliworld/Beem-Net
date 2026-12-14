@@ -24,6 +24,9 @@ async function dialog(expression,type,accept,promptText){
     await browser.send('Page.navigate',{url:origin+'/one'});await until(async()=>await value('document.title')==='Dialog fixture /one','Authored page loads');
     assert.equal(await dialog('alert("Authored alert");"continued"','alert',true),'continued');
     assert.equal(await dialog('confirm("Authored confirmation")','confirm',false),false);
+    assert.equal(await value('confirm("Authored confirmation")'),false,'Automatic repeats of dismissed prompts stay closed');
+    assert.equal(browser.dialogState(),null);
+    await browser.tap(60,100);
     assert.equal(await dialog('confirm("Authored confirmation")','confirm',true),true);
     assert.equal(await dialog('prompt("Authored prompt","default")','prompt',true,'Owner text Ä'), 'Owner text Ä');
     assert.equal(await dialog('prompt("Authored prompt","default")','prompt',false),null);

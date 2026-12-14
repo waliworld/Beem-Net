@@ -30,8 +30,11 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
     assert(cookies.some(c=>c.name==='__Host-browser-check'&&c.value==='authored-verification-fixture'&&c.secure&&c.httpOnly),'A valid host-scoped verification-like cookie survives without weakening its flags');
 
     // Frame pipeline: an animated page for two seconds.
-    const delta=new FrameDelta();let frames=0,fullBytes=0,sentBytes=0,skipped=0;
-    browser.on('frame',f=>{frames++;fullBytes+=f.rgba.length;const band=delta.diff(f);if(!band){skipped++;return;}sentBytes+=band.rows*f.width*4;delta.commit(f);});
+    let frames=0,fullBytes=0,sentBytes=0,skipped=0;
+    const writer={frameProtocol:2,frameRects:true,pending:()=>0,
+        sendParts(type,parts){sentBytes+=8+parts[0].length+parts[1].length;}};
+    const sender=FrameDelta.sender({owner:()=>writer,allowed:()=>true,generation:()=>1});
+    browser.on('frame',f=>{frames++;fullBytes+=f.rgba.length;if(!sender.send(f))skipped++;});
     const html='<body style="margin:0;font:40px sans-serif"><p>Static text block</p><div id=b style="height:40px;width:40px;background:red;position:absolute;top:300px"></div><script>let x=0;setInterval(()=>{x=(x+8)%1200;b.style.left=x+"px";},16)</script>';
     // An authored loopback page also works on managed test browsers which
     // disallow top-level data: navigation. Never relax their browser policy.
@@ -43,7 +46,7 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
     const started=Date.now();await wait(2000);const fps=frames*1000/(Date.now()-started);
     console.log('Screencast: '+fps.toFixed(1)+' fps, band upload '+(100*sentBytes/Math.max(1,fullBytes)).toFixed(1)+'% of full frames, identical frames skipped: '+skipped+', decode avg '+(browser.performance.decodeMs/Math.max(1,browser.performance.frames)).toFixed(2)+' ms');
     assert(fps>=15,'expected a fluid frame rate, got '+fps.toFixed(1));
-    assert(sentBytes<fullBytes*0.5,'a small animation must not upload full frames');
+    assert(sentBytes>0&&sentBytes<fullBytes*0.1,'a small animation should send just the changed rectangle');
     browser.stop('smoke done');await browser.closing;
     console.log('Actual sandboxed Chromium: cookies survive a hard engine kill without master password; delta screencast verified');
     console.log('COOKIE_PERSISTENCE_RESULT '+JSON.stringify({success:true,hardKill:true,changedFlags:true,hostScoped:true,codec:browser.performance.codec,fps,bandFraction:sentBytes/Math.max(1,fullBytes)}));

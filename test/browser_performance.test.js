@@ -170,6 +170,68 @@ test('Negotiated rectangular updates reduce pillarbox traffic and reconstruct ex
     sender.reset();assert(sender.send(next));assert.deepEqual(last.rgba,next.rgba);
 });
 
+test('Small animations, odd widths and sparse edge changes reconstruct every pixel',()=>{
+    const Client=require('../src/browser_client'),client=Object.create(Client.prototype);
+    EE.call(client);
+    Object.assign(client,{gate:{check:()=>({allowed:true})},generation:1});
+    let bytes=0,seen;
+    client.on('frame',v=>{seen=v.rgba;});
+    const writer={frameProtocol:2,frameRects:true,pending:()=>0,
+        sendParts(type,parts){const msg=Buffer.concat(parts);bytes=msg.length;client.frame(msg);}};
+    const sender=FrameDelta.sender({owner:()=>writer,allowed:()=>true,generation:()=>1});
+    let seed=73;
+    const rand=max=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed%max;};
+    for(const w of [64,65,71,127,960]){
+        const h=67,picture=frame(w,h);
+        assert(sender.send(frame(w,h)));
+        const send=()=>{
+            const snapshot={width:w,height:h,rgba:Buffer.from(picture.rgba)};
+            seen=null;
+            assert(sender.send(snapshot));
+            assert(seen&&seen.equals(picture.rgba),'all changes delivered at width '+w);
+        };
+        // Keep each sender baseline immutable, as the decoder does.
+        for(let y=4;y<36;y++)picture.rgba.fill(77,(y*w+12)*4,(y*w+44)*4);
+        send();
+        if(w===960)assert(bytes<0.1*w*32*4,'small animation skips both margins');
+        for(let n=0;n<100;n++){
+            const row=rand(h),x=rand(w);
+            picture.rgba[(row*w+x)*4+rand(4)]^=1;
+            if(n%3===0)picture.rgba[(rand(h)*w+(n%2?w-1:0))*4]^=2;
+            if(n%5===0)picture.rgba[rand(picture.rgba.length)]^=4;
+            send();
+        }
+    }
+});
+
+test('Packed video buffers are reusable only after the socket finishes writing the last part',()=>{
+    const socket=new EE(),writes=[];
+    Object.assign(socket,{cork(){},uncork(){},write(bytes,complete){writes.push({bytes,complete});return true;}});
+    const writer=new Channel(socket);
+    writer.frameProtocol=2;writer.frameRects=true;
+    const sender=FrameDelta.sender({owner:()=>writer,allowed:()=>true,generation:()=>1,reuseBuffers:true});
+    function send(fill){
+        const picture=frame(128,64);
+        for(let y=0;y<64;y++)picture.rgba.fill(fill,(128*y+32)*4,(128*y+96)*4);
+        writes.length=0;
+        assert(sender.send(picture));
+        assert.equal(writes.length,3);
+        assert(!writes[0].complete&&!writes[1].complete);
+        return writes[2];
+    }
+    assert(!send(0).complete,'full frame storage belongs to the decoder');
+    const first=send(1),second=send(2);
+    assert(first.bytes.equals(Buffer.alloc(64*64*4,1)),'a pending write is untouched');
+    second.complete();first.complete();
+    const third=send(3);
+    assert.equal(third.bytes,second.bytes,'latest completed buffer reused');
+    assert(third.bytes.equals(Buffer.alloc(64*64*4,3)));
+    sender.reset();
+    third.complete();
+    send(0);
+    assert.notEqual(send(4).bytes,third.bytes,'late callbacks cannot restore buffers after a reset');
+});
+
 test('A single blocked write keeps a second picture out of the default send queue',()=>{
     let queued=0;
     const owner={pending:()=>queued,frameProtocol:2,sendParts(){queued=300000;}};

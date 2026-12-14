@@ -73,7 +73,10 @@ class BrowserSession extends EventEmitter {
             // intermediate frames per gesture that the screencast cannot keep up with.
             '--disable-smooth-scrolling',
             '--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,InterestFeedContentSuggestions',
-            '--window-size='+this.viewport.width+','+this.viewport.height,'--user-data-dir='+this.profile,'about:blank'];
+            // _newTab creates the first managed page, including on restore.
+            // Opening another about:blank here leaves a renderer running for
+            // the entire session. Keep the pipe alive across last-tab close.
+            '--window-size='+this.viewport.width+','+this.viewport.height,'--user-data-dir='+this.profile,'--no-startup-window'];
         if(this.options.mediaDisabled)args.push('--disable-blink-features=WebCodecs');
         if(this.options.mediaDisabled||this.vehicleAudio&&!vehicleOutput)args.push('--mute-audio');
         this.audio.reset();args.push.apply(args,vehicleOutput?vehicleOutput.args:this.audio.args);

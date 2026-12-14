@@ -470,7 +470,7 @@ mgu.run({async start(ctx){
             }finally{if(resizeWork===work)resizeWork=null;}
         });
     }
-    let renderLoop,lastWebDraw,visibilityTimer,controllerInput;
+    let renderLoop,lastWebDraw,lastMenuKey,visibilityTimer,controllerInput;
     function syncFrameDemand(display,picture,received){
         if(!browser.setFrameHold||background)return;
         const gpu=display&&display.gpu;
@@ -488,7 +488,7 @@ mgu.run({async start(ctx){
     }
     function releaseCenter(){
         lockAdmin();
-        lastWebDraw=null;frame=null;page=null;finger=null;
+        lastWebDraw=lastMenuKey=null;frame=null;page=null;finger=null;
         if(controllerInput){Promise.resolve(controllerInput.close()).catch(()=>{});controllerInput=null;}
         remoteRevision++;remoteQR='';remoteState=null;
         releaseImage(IMAGE);releaseImage(QR_IMAGE);
@@ -558,7 +558,7 @@ mgu.run({async start(ctx){
     });
     function setPhoneDisplay(active){
         if(phoneDisplay===active)return;
-        phoneDisplay=active;frame=page=finger=null;lastWebDraw=null;
+        phoneDisplay=active;frame=page=finger=null;lastWebDraw=lastMenuKey=null;
         browser.cancelController();clusterVideo.stop();
         if(active){panel=keyboard=null;draft='';findBar=false;reading=false;}
         webMode=active||landing?false:'scroll';
@@ -585,7 +585,7 @@ mgu.run({async start(ctx){
     browser.on('blocked',reason=>{
         store.flushHistory();
         if(reason==='Browser-Dienst getrennt')serviceReady=false;
-        lastWebDraw=null;releaseImage(IMAGE);
+        lastWebDraw=lastMenuKey=null;releaseImage(IMAGE);
         setPhoneDisplay(false);
         returnToMaps();resetVideoPressure();resetResize();
         frame=null;media={fullscreen:false,playing:false,audible:false};editable=false;password=false;inputType='';keyboard=null;draft='';findBar=false;webMode=false;loading=false;resized='';
@@ -1431,12 +1431,25 @@ mgu.run({async start(ctx){
         // Keep the toolbar recording between pictures, including during
         // scrolling. Layout, hints, focus, controls and the kit heartbeat
         // still invalidate it. Never reuse a skipped or covered draw.
-        const previous=lastWebDraw;
-        lastWebDraw=null;
-        if(display&&display.lastWords&&display.own&&display.own()&&display.active('MAIN')&&
-            !display.sheet&&!(display.gpu.sock&&display.gpu.sock.bufferSize>0)&&now-display.lastSent<950&&showPicture&&
-            !landing&&!movie&&!panel&&!keyboard&&!findBar&&!nativePrompt()&&frame&&resized&&
-            !resizeWork&&!failedSize&&now>=toastUntil&&!storageIssue&&(!media.fullscreen||media.hasSiteControls)){
+        const previous=lastWebDraw,previousMenu=lastMenuKey;
+        lastWebDraw=lastMenuKey=null;
+        const reusable=display&&display.lastWords&&display.own&&display.own()&&display.active('MAIN')&&
+            !display.sheet&&!(display.gpu.sock&&display.gpu.sock.bufferSize>0)&&now-display.lastSent<950&&
+            !movie&&!keyboard&&!findBar&&!nativePrompt()&&now>=toastUntil&&!storageIssue;
+        // The kit keeps the last canvas and its touch targets. Skip even
+        // constructing a new one on idle ticks, but leave live panels,
+        // animated loading bars and the one-second heartbeat alone.
+        if(reusable&&!loading&&!media.fullscreen&&(panel==='settings'||panel==='library'||(!panel&&landing))){
+            const data=store.data;
+            lastMenuKey=[display.place,display.place.extra,display.place.scale,display.focusKey,W,panel,landing,showPicture,
+                currentURL,tabs,activeTab,webMode,canBack,canForward,editable,locale.language,!!browser.child,!!frame,
+                !!shortcut,clusterSource,clusterStarting,!!clusterPin,listTab,listOffset,data.history,data.history.length,
+                data.bookmarks,data.bookmarks.length,data.quick,data.homepage,data.tablet,data.zoom,data.sharp,data.autoHide,
+                data.blockAds,!!admin.until];
+            if(previousMenu&&lastMenuKey.every((value,i)=>previousMenu[i]===value))return;
+        }
+        if(reusable&&showPicture&&!landing&&!panel&&frame&&resized&&
+            !resizeWork&&!failedSize&&(!media.fullscreen||media.hasSiteControls)){
             const key=[display.place,display.place.extra,display.place.scale,display.focusKey,W,currentURL,tabs,activeTab,webMode,hidden,loading?Math.floor(now/150):0,
                 canBack,canForward,editable,locale.language,store.bookmarked(currentURL),media.fullscreen,media.playerMode,media.hasMedia,resized,width,capture];
             key.push(!!shortcut,clusterSource,clusterStarting,!!clusterPin,issue,retrying,!!browser.child);
