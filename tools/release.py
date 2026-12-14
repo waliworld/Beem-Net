@@ -41,7 +41,7 @@ ENGINE = ('v0.10.0/mgu-browser-engine%400.1.0.tgz', '0b6a73c964354214262d01f2d9b
 # there is compared with the repository's and replaced where it differs; the release prints which.
 RUNTIME_OURS = {'runtime/': 'runtime/', 'backend/': 'src/'}
 # Beem-Net's own version line for the app and the runtime (upstream's are 0.x under the same ids)
-VERSION = '1.2.23'
+VERSION = '1.2.24'
 CDM_ID = 'beem-net-cdm'
 CDM_VERSION = '1.0.0'  # Change only when the licensed payload changes.
 HMI = ['ID7', 'ID8']
@@ -219,7 +219,8 @@ def main():
         ROOT / 'backend/mgu-browser-backend.service', ROOT / 'backend/mgu-browser-backend.socket',
         ROOT / 'network/mgu-browser-wifi.service')}
     added_modules = {'backend/' + name: (ROOT / 'src' / name).read_bytes()
-                     for name in ('native_movie.js', 'movie_surface.js', 'cluster_video_source.js', 'remove_profile.js', 'remote_language.js', 'id8_audio_stream.js')}
+                     for name in ('native_movie.js', 'movie_surface.js', 'cluster_video_source.js', 'browser_playback.js',
+                                  'remove_profile.js', 'remote_language.js', 'id8_audio_stream.js')}
     added_modules['id8-tone.m4a'] = (ROOT / 'assets/id8-tone.m4a').read_bytes()
     runtime_file = out / ('mgu-browser@' + VERSION + '.tgz')
     runtime = repack(fetch(RUNTIME, cache), runtime_file, ours('Beem-Net service', VERSION), changed, added_modules, units)

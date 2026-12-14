@@ -39,13 +39,16 @@ const captureCall='globalThis.__beemClusterCapture()';
 const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemClusterCapture=(()=>{
     const width=${WIDTH},height=${HEIGHT},pack=${videoAtlas.toString()};
     let ctx=null,atlas=null;
-    const eligible=()=>{
+    const eligible=waiting=>{
         if(!(${youtubeVideoURL.toString()})(location.href))return null;
         const fullscreen=document.fullscreenElement;
         if(!fullscreen)return null;
-        const video=fullscreen instanceof HTMLVideoElement?fullscreen:fullscreen.querySelector('video');
+        const video=fullscreen instanceof HTMLVideoElement?fullscreen:
+            fullscreen.querySelector('video.html5-main-video')||fullscreen.querySelector('video');
         if(!(video instanceof HTMLVideoElement)||video.ownerDocument!==document||!video.isConnected||
-            video.paused||video.ended||video.seeking||video.readyState<2||video.mediaKeys||video.srcObject||!video.videoWidth||!video.videoHeight)return null;
+            video.paused||video.ended||video.error||video.mediaKeys||video.srcObject||
+            !video.videoWidth||!video.videoHeight||
+            (video.seeking||video.readyState<2)&&!(waiting&&video.requestVideoFrameCallback))return null;
         return video;
     };
     function capture(video){
@@ -77,15 +80,24 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
     // Follow actual video presentation. A 24/30 fps clip should not be
     // converted to YUV and sent over both sockets 60 times a second.
     return ()=>{
-        const video=eligible();
+        // A short rebuffer can temporarily leave only metadata. Give Chromium
+        // one presentation callback inside the renderer's 500 ms deadline.
+        // Never read or repeat the previous picture while waiting.
+        const video=eligible(true);
         if(!video)return null;
         if(!video.requestVideoFrameCallback)return capture(video);
         return new Promise(resolve=>{
-            const id=video.requestVideoFrameCallback(()=>{
+            // During a segment change Chromium may signal a final old frame
+            // while seeking. Wait for fresh pixels within the same deadline.
+            const present=()=>{
+                if((video.seeking||video.readyState<2)&&eligible(true)===video){
+                    id=video.requestVideoFrameCallback(present);return;
+                }
                 clearTimeout(timer);
                 resolve(eligible()===video?capture(video):null);
-            });
-            const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve(null);},300);
+            };
+            let id=video.requestVideoFrameCallback(present);
+            const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve(null);},420);
         });
     };
 })()))()`;

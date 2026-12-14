@@ -284,7 +284,6 @@ class ClusterVideo {
                 else this.nextFrame=nowMs()+100;
                 return;
             }
-            this.frameAt=now;
             if(!this.hold)this.openMapControl(socket);
             if(!placement||!this.hold.request()||!this.hold.ready())return;
             if(!this.layer){
@@ -297,6 +296,9 @@ class ClusterVideo {
             head.writeUInt32LE(pixels.length+15);
             head[4]=FRAME_TYPE;head.writeUInt32LE(REF,5);head.writeUInt32LE(++this.sequence>>>0,9);
             socket.cork();socket.write(head);socket.write(pixels);socket.uncork();
+            // A presentation callback can spend most of the frame budget
+            // waiting for the decoder. Age the layer from the actual send.
+            this.frameAt=nowMs();
             this.lastStop=null;
         }).catch(()=>{
             if(socket===this.socket)this.stop('capture-error');

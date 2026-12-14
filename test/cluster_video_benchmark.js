@@ -78,7 +78,16 @@ async function run(rate,standalone,id8=false){
         await delay(400);
         received=changes=center=0;
         const start=performance.now();
-        await delay(4000);
+        const soak=Number(process.env.MGU_CLUSTER_SOAK_SECONDS)||0;
+        if(soak){
+            const deadline=start+soak*1000;
+            while(performance.now()<deadline){
+                const before=changes,previousCenter=center;
+                await delay(5000);
+                assert(changes>before&&center>previousCenter&&!failed,'Both outputs must keep advancing throughout playback');
+                assert(!services.holds.includes(0),'Navigation should not take over during continuous playback');
+            }
+        }else await delay(4000);
         const seconds=(performance.now()-start)/1000;
         console.log({rate,standalone,id8,codec:browser.performance.codec,received,changes,
             distinctFps:+(changes/seconds).toFixed(2),centerFps:+(center/seconds).toFixed(2)});
@@ -90,6 +99,14 @@ async function run(rate,standalone,id8=false){
         await browser.mediaAction('pause');
         await until(()=>services.holds.includes(0));
         assert(services.messages.some(m=>m.op==='drop'));
+        selected=false;
+        await browser.mediaAction('exit');
+        await browser.send('Runtime.evaluate',{expression:`document.body.innerHTML=
+            '<div id="movie_player" class="ytp-error"><div class="ytp-error-content">Simulated player error</div></div>'`});
+        await until(async()=>{
+            await browser.inspectMedia();
+            return JSON.parse(browser.lastMedia||'{}').issue==='player';
+        });
     }finally{
         selected=false;clearInterval(timer);
         if(video)video.stop();
@@ -98,4 +115,7 @@ async function run(rate,standalone,id8=false){
         fs.rmSync(root,{recursive:true,force:true});
     }
 }
-(async()=>{await run(30,false);await run(60,true);await run(30,true,true);})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{
+    if(Number(process.env.MGU_CLUSTER_SOAK_SECONDS)>0)return run(30,true);
+    await run(30,false);await run(60,true);await run(30,true,true);
+})().catch(e=>{console.error(e);process.exitCode=1;});

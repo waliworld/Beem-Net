@@ -169,7 +169,7 @@ test('A busy or older map service keeps navigation and receives no hold command'
 });
 
 test('Cluster capture waits for presentation and rechecks eligibility before reading pixels',async()=>{
-    for(const changes of [{},{paused:true},{mediaKeys:{}},{seeking:true},{isConnected:false}]){
+    for(const changes of [{},{paused:true},{mediaKeys:{}},{error:{code:2}},{isConnected:false}]){
         const page=videoContext();
         let present,draws=0;
         const create=page.document.createElement;
@@ -187,6 +187,31 @@ test('Cluster capture waits for presentation and rechecks eligibility before rea
             assert.equal(Buffer.from(frame,'base64').length,ATLAS_BYTES);
             assert.equal(draws,1);
         }
+    }
+});
+
+test('Cluster waits through a brief seek or rebuffer but never sends an old picture',async()=>{
+    for(const changes of [{seeking:true},{readyState:1}]){
+        const page=videoContext(changes);
+        let present,timeout,cancelled=false;
+        page.video.requestVideoFrameCallback=fn=>{present=fn;return 42;};
+        page.video.cancelVideoFrameCallback=id=>{assert.equal(id,42);cancelled=true;};
+        const ctx=vm.createContext(Object.assign(page,{setTimeout:fn=>{timeout=fn;},clearTimeout(){}}));
+        const pending=vm.runInContext(captureScript,ctx);
+        present();
+        assert(!cancelled);
+        Object.assign(page.video,{seeking:false,readyState:3});
+        present();
+        assert.equal(Buffer.from(await pending,'base64').length,ATLAS_BYTES);
+        Object.assign(page.video,changes);
+        const stalled=vm.runInContext(captureCall,ctx);
+        timeout();
+        assert.equal(await stalled,null);
+        assert(cancelled);
+        const blocked=vm.runInContext(captureCall,ctx);
+        page.video.mediaKeys={};
+        present();
+        assert.equal(await blocked,null);
     }
 });
 

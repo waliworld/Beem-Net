@@ -10,7 +10,12 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.23** · Fixed a fullscreen issue where YouTube's controls filled the display
+**New in 1.2.24** · Tap **Play on cluster** beside the tabs on a YouTube watch page
+after selecting **Beem-Net Video** in MGU Maps. Tap **Back to maps** to switch back.
+If the player reports an error or stalls, **Retry video** requests the last known
+YouTube position. Other sites offer **Reload page**. Neither action runs automatically.
+
+**1.2.23** · Fixed a fullscreen issue where YouTube's controls filled the display
 while the picture stayed small and off-center. Both the player button and Beem-Net's
 fullscreen action now fit the picture to the available space as the browser bars hide.
 Videos keep their original proportions, so a wide display can still show bars on the sides.
@@ -164,10 +169,11 @@ lists iDrive 7 only. Beem-Net recognizes the iDrive 8 renderer, but the handoff 
 Phone map service. Only the simulated handoff has been verified on that layout. This dependency applies to the
 cluster preview. Center-screen browsing and playback run independently.
 
-While parked, enable the phone map in MGU Maps, choose the layout and select **Beem-Net Video**. In Beem-Net
-choose **Settings → Media & Streaming → Cluster → Video in the Maps on Cluster layout**. Play an unprotected
-YouTube watch video in fullscreen. Mobile and desktop watch pages are supported. Selecting **Waze / Navigation**
-returns the cluster to navigation while playback continues on the center display.
+While parked, enable the phone map in MGU Maps, choose the layout and select **Beem-Net Video**.
+Open an unprotected YouTube video in Beem-Net and tap **Play on cluster** beside the tabs.
+Beem-Net opens fullscreen and uses the Maps layout. In fullscreen, tap the video to reveal
+**Back to maps**. It returns the cluster to navigation while playback continues on the center display.
+Other placements and connection details remain under **Settings → Media & Streaming → Cluster**.
 
 Beem-Net waits for the map service to release its outputs before sending video. The iDrive 7 renderer supports
 style windows and the upper panel. The iDrive 8 renderer uses the advertised center map slot. Leaving Park

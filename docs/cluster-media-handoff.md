@@ -6,8 +6,16 @@ With a compatible MGU Maps installation, follow these steps while stopped in Par
 
 1. In MGU Maps, enable **Phone map**, set the size and position, and wait for the map to appear. Leave the style's map window open if using MGU Styles.
 2. Select **Beem-Net Video** in Maps. This releases the control connection. The map remains visible until Beem-Net has a picture.
-3. In Beem-Net, choose **Settings → Media & Streaming → Cluster → Video in the Maps on Cluster layout**. Play an unprotected YouTube watch video in fullscreen. Both the desktop and mobile watch pages work. Keep Beem-Net in front.
-4. Pause or choose **Waze / Navigation** in Beem-Net to return the cluster to navigation.
+3. Open an unprotected YouTube watch video in Beem-Net and tap **Play on cluster** beside the tabs or in fullscreen. This uses the Maps layout by default and respects a manually selected placement. Keep Beem-Net in front.
+4. Tap the fullscreen picture to reveal **Back to maps**. This leaves playback on the center display. Pausing the video also releases the map window until you resume.
+
+### Playback interruptions
+
+Beem-Net waits for the next decoded picture during brief seeks and buffering, within the renderer’s 500 ms limit. A pause, a protected video or loss of Park still stops the feed. A longer interruption releases the map window until the video resumes.
+
+If the player stalls for four seconds at a gap shorter than half a second, Beem-Net can advance into the next buffered range when the video is seekable and unprotected. If the player reports an error or stops advancing for 12 seconds, use **Retry video** on YouTube. It requests the last known playback second for that video. The site decides whether to honor it. Other sites offer **Reload page**. If the page leaves fullscreen during recovery, tap **Play on cluster** again.
+
+Run `MGU_CLUSTER_SOAK_SECONDS=375 node test/cluster_video_benchmark.js` to check continuous output through repeated video loops on a simulated iDrive 7 display. The test samples both displays every five seconds and fails on an unexpected map release.
 
 On iDrive 7 Beem-Net can follow the standalone map, the style's window or the upper panel. It sends the current `host_token` with a hosted layer or move when the renderer provides one. A change of grant invalidates a held automatic placement, even if its coordinates stay the same. Legacy renderers can omit the token.
 
