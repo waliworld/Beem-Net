@@ -88,10 +88,45 @@ const activityScript=`JSON.stringify((()=>{
 })())`;
 const snapshot='JSON.stringify((()=>{'+audibleSource+';'+playerLocate+'const media=v||customRoot,rect=media&&media.getBoundingClientRect(),playerMode=!!media&&(!!f||rect.width*rect.height>innerWidth*innerHeight*0.3),buttons=controls,mediaButtons=buttons.filter(b=>/play|pause|wiederg|abspiel|mute|stumm|fullscreen|vollbild|seek|rewind|forward/i.test([b.getAttribute("aria-label"),b.title,b.getAttribute("data-testid")].join(" "))),dedicatedPlayer=!!root&&root!==v&&!/^(BODY|HTML)$/.test(root.tagName),customSiteControls=!!media&&((dedicatedPlayer&&buttons.length>=2)||mediaButtons.length>=2||(mediaButtons.length>0&&!!root.querySelector("input[type=range],[role=slider]"))),hasSiteControls=!!media&&((v&&v.controls)||customSiteControls),elements=deep(document,"video,audio"),playing=elements.some(e=>!e.paused&&!e.ended),audible=elements.some(elementAudible);return {hasMedia:elements.length>0||!!customRoot,domPlayerAccessible:domPlayerAccessible,playing,audible,fullscreen:!!f,fullscreenFrame:!!f&&/^(IFRAME|FRAME)$/.test(f.tagName),customPlayer:!!customRoot,rootTag:root&&root.tagName||"",playerMode,hasSiteControls,customSiteControls,controlCount:buttons.length,paused:v?!!v.paused:true,muted:v?!!v.muted:false,currentTime:v&&Number.isFinite(v.currentTime)?v.currentTime:0,duration:v&&Number.isFinite(v.duration)?v.duration:0};})())';
 const ownMediaState='function(){'+audibleSource+';if(!this.isConnected||!/^(VIDEO|AUDIO)$/.test(this.tagName))return null;const playing=!this.paused&&!this.ended;let node=this,customPlayer=false;for(let i=0;node&&i<8;i++){node=node.getRootNode().host;if(node&&/^(DISNEY-WEB-PLAYER|DISNEY-WEB-PLAYER-UI|HIVE-VIDEO)$/.test(node.tagName)){customPlayer=true;break;}}return {playing,audible:elementAudible(this),paused:!!this.paused,muted:!!this.muted,customPlayer,currentTime:Number.isFinite(this.currentTime)?this.currentTime:0,duration:Number.isFinite(this.duration)?this.duration:0};}';
-// Keep a site's own video/container geometry. Forcing every nested video to
-// absolute 100% dimensions can collapse its zero-height inner layout in native
-// player fullscreen. Only a video which is itself fullscreen needs viewport fit.
-const fitScript='if(!document.__mguVideoFitInstalled){document.__mguVideoFitInstalled=true;document.addEventListener("fullscreenchange",()=>{if(document.getElementById("mgu-video-fit"))return;const s=document.createElement("style");s.id="mgu-video-fit";s.textContent=":fullscreen video{object-fit:contain!important;object-position:center!important;}video:fullscreen{width:100vw!important;height:100vh!important;max-width:100vw!important;max-height:100vh!important;object-fit:contain!important;object-position:center!important;}:fullscreen button:focus,:fullscreen [role=button]:focus,:fullscreen [tabindex]:focus{outline:3px solid #78bfff!important;outline-offset:3px!important;}";document.documentElement.appendChild(s);});}';
+// YouTube can fullscreen a wrapper while its inner player still has the
+// pre-fullscreen size and offset. Use viewport units even through zero-height
+// wrappers. Leave unrelated players, thumbnail videos and controls in place.
+const viewportBox=`
+    inset:0!important;margin:0!important;transform:none!important;
+    width:100vw!important;height:100vh!important;
+    max-width:none!important;max-height:none!important;
+`;
+const fitCSS=`
+    :fullscreen video,video:fullscreen{object-fit:contain!important;object-position:center!important}
+    video:fullscreen{${viewportBox}}
+    :fullscreen #player-container-id,
+    :fullscreen #movie_player,
+    :is(ytm-player,ytd-player,#player-container-id):fullscreen .html5-video-player{
+        position:fixed!important;${viewportBox}
+    }
+    :fullscreen .html5-video-container,
+    :fullscreen video.html5-main-video,
+    .html5-video-container:fullscreen > video:only-of-type,
+    :fullscreen .html5-video-container > video:only-of-type{
+        position:absolute!important;${viewportBox}
+    }
+    :fullscreen button:focus,:fullscreen [role=button]:focus,:fullscreen [tabindex]:focus{
+        outline:3px solid #78bfff!important;outline-offset:3px!important
+    }
+`;
+// A document-owned sheet survives a player replacement and stops matching
+// on exit. No resize polling or writes to the site's inline styles.
+const fitScript=`(()=>{
+    if(document.__mguVideoFitInstalled)return;
+    document.__mguVideoFitInstalled=true;
+    const install=()=>{
+        const sheet=new CSSStyleSheet();
+        sheet.replaceSync(${JSON.stringify(fitCSS)});
+        document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet];
+    };
+    if(document.fullscreenElement)install();
+    else document.addEventListener("fullscreenchange",install,{once:true});
+})()`;
 const fullscreenScript='(async()=>{'+playerLocate+`
     if(!v)return false;if(f)return true;
     const doc=v.ownerDocument;

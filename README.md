@@ -10,7 +10,12 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.22** · Open **Settings → Admin mode** on the head unit and enter the four-digit
+**New in 1.2.23** · Fixed a fullscreen issue where YouTube's controls filled the display
+while the picture stayed small and off-center. Both the player button and Beem-Net's
+fullscreen action now fit the picture to the available space as the browser bars hide.
+Videos keep their original proportions, so a wide display can still show bars on the sides.
+
+**1.2.22** · Open **Settings → Admin mode** on the head unit and enter the four-digit
 development PIN. The panel shows speed, reading age, gearbox stage, powertrain selection and
 engaged gear. [Stationary display tests](docs/cluster-media-handoff.md#admin-mode) let you
 check the cluster and passenger picture independently when a vehicle sends no Park message.

@@ -196,6 +196,8 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     browser.audioRoute=true;await press('audio-test');assert(browser.calls.includes('audio-test'));
     assert(frame.textCalls.some(t=>/Check audible output|Hörbare Ausgabe/.test(t.label)),'Generating a test tone must ask the user to check audibility');
     await press('media-fullscreen');assert(browser.calls.includes('video-fullscreen'));
+    assert(!frame.targets.some(t=>t.key==='streaming-back'),'Successful fullscreen dismisses settings even without another media event');
+    await press('settings');await press('streaming-settings');
     await press('media-toggle');assert(browser.calls.includes('video-toggle'));
     browser.audioRoute=true;await press('settings');await press('streaming-settings');
     assert(frame.textCalls.some(t=>/vehicle sound unverified|Fahrzeugton unbestätigt/.test(t.label)),'An available output must not be presented as verified vehicle sound');
@@ -304,7 +306,9 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     await press('settings');await press('find-settings');await press('key-0-0');await press('done');assert(frame.targets.some(t=>t.key==='find-next'));assert(frame.targets.some(t=>t.key==='page-controller'),'Search results remain visible in the page');await press('find-next');await press('find-close');assert(!frame.targets.some(t=>t.key==='find-next'));
     browser.emit('privacy',{supported:true,storage:{state:'failed'}});tick();assert(frame.textCalls.some(t=>/Website-Daten sind nicht|Website data/.test(t.label)),'Unsaved site storage stays visible');browser.emit('privacy',{supported:true,storage:{state:'saved'}});
     const beforeFullscreenCancel=browser.calls.filter(c=>c==='controller-cancel').length;
+    browser.emit('find',{active:true,query:'sample',found:true});
     browser.emit('frame',{width:1280,height:380,rgba:Buffer.alloc(1280*380*4)});browser.emit('media',{fullscreen:true,playerMode:true,paused:true,currentTime:10,duration:120});tick();
+    assert(!frame.targets.some(t=>t.key==='find-next'||t.key==='urlbar'),'Fullscreen hides both find and browser bars');
     assert.equal(frame.targets.find(t=>t.key==='video-exit').h,52,'The fullscreen exit control has a larger target');
     assert(browser.calls.filter(c=>c==='controller-cancel').length>beforeFullscreenCancel,'Fullscreen transition cancels pending controller work before switching UI');
     await press('video-toggle');await press('video-forward');await press('video-exit');assert(browser.calls.includes('video-toggle')&&browser.calls.includes('video-forward')&&browser.calls.includes('video-exit'));
@@ -313,6 +317,8 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     await feed(1,0);await feed(0,1);await feed(0,0);
     assert(browser.calls.includes('mediaFocus')&&browser.calls.includes('mediaPress'),'Fullscreen website controls receive selection and activation');
     browser.emit('media',{fullscreen:false});tick();
+    assert(frame.targets.some(t=>t.key==='find-next'),'Fullscreen exit restores the active search');
+    await press('find-close');
     browser.emit('media',{fullscreen:true,playerMode:false,hasMedia:true});tick();assert(!frame.targets.some(t=>t.key==='video-toggle'),'Generic page fullscreen cannot display video-only controls');const webFocusBefore=browser.calls.filter(c=>c==='web-focus').length;await feed(1,0);assert(browser.calls.filter(c=>c==='web-focus').length>webFocusBefore,'A fullscreen game or form retains normal page controls');browser.emit('media',{fullscreen:false});tick();
     browser.emit('tabSelected',{id:'popup-fixture',url:'',title:'',loading:false,popup:true});
     browser.emit('frame',{width:1280,height:380,rgba:Buffer.alloc(1280*380*4)});tick();

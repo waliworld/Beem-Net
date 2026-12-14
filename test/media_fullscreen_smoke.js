@@ -33,9 +33,43 @@ async function moving(stage,video){
     assert(lastMedia.fullscreen,'Frontend receives real fullscreen state');assert(lastMedia.hasSiteControls,'Site player controls remain available');
     const screenshot=await browser.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync('/tmp/mgu-browser-fullscreen-regression.png',Buffer.from(screenshot.data,'base64'));
     await browser.mediaAction('exit');await browser.resize(1280,384);await moving('fullscreen exit','video');assert.equal(await value('!!document.fullscreenElement'),false);
-    // Direct website interaction takes exactly the same native player path.
+    // The mobile player can leave an inline rectangle behind when a parent
+    // goes fullscreen. Both the site button and the app must fit the picture.
+    await value(`video.className="video-stream html5-main-video";
+        video.style.cssText="width:400px;height:180px;left:130px;top:15px;max-height:180px;transform:translateX(10px)";
+        const preview=document.createElement("video");
+        preview.style.cssText="width:80px;height:45px;position:absolute;right:0;top:0";
+        movie_player.appendChild(preview);true`);
+    const bounds='[video.getBoundingClientRect().x,video.getBoundingClientRect().y,video.offsetWidth,video.offsetHeight]';
+    const inline=await value(bounds);
+    const checkFit=async(width,height)=>{
+        await browser.resize(width,height);
+        assert.deepStrictEqual(await value(bounds),[0,0,width,height],'Picture tracks the fullscreen viewport');
+        await moving('stale inline dimensions '+width+'x'+height,'video');
+        assert.equal(await value('getComputedStyle(video).objectFit'),'contain');
+        assert.equal(await value('preview.offsetWidth'),80,'Thumbnail keeps its size');
+        assert(await value('document.elementFromPoint(innerWidth-12,innerHeight-12).matches(".ytp-fullscreen-button")'),'Player controls stay tappable');
+        // Verify projected pixels near the top and bottom of the 16:9 picture.
+        for(const y of [10,height-10]){
+            const i=(y*width+Math.floor(width/2)+30)*4;
+            assert(Math.max(...lastFrame.rgba.slice(i,i+3))>80,'No empty band at row '+y);
+        }
+    };
     const button=JSON.parse(await value('JSON.stringify((()=>{const r=document.querySelector(".ytp-fullscreen-button").getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})())'));
-    await browser.tap(button.x,button.y);await until(async()=>await value('!!document.fullscreenElement'),'Site fullscreen click');await browser.resize(1280,480);await moving('direct site fullscreen','video');assert.equal(await value('nativeFullscreenClicks'),2);
+    await browser.tap(button.x,button.y);await until(async()=>await value('!!document.fullscreenElement'),'Site fullscreen click');
+    await checkFit(1280,480);assert.equal(await value('nativeFullscreenClicks'),2);
+    await browser.mediaAction('exit');assert.deepStrictEqual(await value(bounds),inline);
+    // A tablet player can fullscreen a parent of the clipped video layer.
+    await value(`const mobile=document.createElement("ytm-player");document.body.appendChild(mobile);
+        const container=document.createElement("div");container.id="player-container-id";
+        container.style.cssText="transform:translateY(35px);overflow:hidden;height:190px";
+        mobile.appendChild(container);container.appendChild(movie_player);
+        movie_player.style.cssText="transform:translateX(70px);overflow:hidden;width:520px;height:200px";
+        document.querySelector(".ytp-fullscreen-button").onclick=()=>mobile.requestFullscreen();
+        video.play()`);
+    await browser.mediaAction('fullscreen');
+    await until(async()=>await value('document.fullscreenElement===mobile'),'Outer player fullscreen');
+    await checkFit(960,255);await checkFit(960,360);
     await browser.mediaAction('exit');await browser.resize(1280,384);
     // Same-origin iframe fullscreen has an outer iframe and inner fullscreen
     // player; inspectMedia must reach the actual media rather than an empty box.

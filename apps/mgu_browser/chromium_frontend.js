@@ -495,6 +495,7 @@ mgu.run({async start(ctx){
         if(changed){
             browser.cancelController();
             reading=false;keyboard=null;panel=null;webMode=false;mediaIndex=1;mediaUntil=Date.now()+5000;
+            findBar=!state.fullscreen&&!!findState.active;
             if(state.fullscreen)landing=false;
             webMode=landing?false:'scroll';
             if(ctx.display)ctx.display.focusKey=null;
@@ -503,7 +504,7 @@ mgu.run({async start(ctx){
     browser.on('fault',e=>{loading=false;note(e.message);log.warn(e.message);});
     function setPrivacyState(state){privacyState=state;storageIssue=state&&state.storage&&state.storage.state==='failed'?'Website-Daten sind nicht vollstaendig gespeichert. Datenschutz & Logins oeffnen.':'';if(storageIssue)note(storageIssue);return state;}
     browser.on('privacy',setPrivacyState);
-    browser.on('find',value=>{findState=value||{active:false,query:'',found:false};findBar=!!findState.active;});
+    browser.on('find',value=>{findState=value||{active:false,query:'',found:false};findBar=!media.fullscreen&&!!findState.active;});
     browser.on('findOpen',()=>openFind());
     browser.on('navigation',url=>{
         clusterVideo.stop();resetVideoPressure();failedSize='';resizeRetry=resizeFailures=0;currentURL=url;landing=false;store.visit(url,'');
@@ -1197,7 +1198,11 @@ mgu.run({async start(ctx){
         [['YouTube','https://www.youtube.com/'],['Netflix','https://www.netflix.com/login'],['Disney+','https://www.disneyplus.com/'],['Prime Video','https://www.primevideo.com/'],['Paramount+','https://www.paramountplus.com/']].forEach((item,i)=>button(c,64+i*296,308,278,48,item[0],()=>browser.newTab(item[1]),'stream-'+i));
         button(c,64,363,352,48,audioBusy===true?'Testton läuft ...':'Testton (1 s)',testAudio,'audio-test',{enabled:!audioBusy&&!!mediaCaps&&mediaCaps.mediaEnabled});
         button(c,450,363,352,48,'Wiedergabe / Pause',async()=>{await browser.mediaAction('toggle');panel=null;enterPage();},'media-toggle',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
-        button(c,836,363,352,48,'Video-Vollbild',()=>browser.mediaAction('fullscreen'),'media-fullscreen',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
+        button(c,836,363,352,48,'Video-Vollbild',async()=>{
+            await browser.mediaAction('fullscreen');
+            // A player already in fullscreen won't emit another transition.
+            if(panel==='streaming'){panel=null;enterPage();}
+        },'media-fullscreen',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
         button(c,1222,363,312,48,ascii('Kombi: ')+ascii(clusterLabels[clusterSource]),()=>{
             sourceBack='streaming';panel='cluster-source';
             if(ctx.display)ctx.display.focusKey='tgt:source-maps';

@@ -205,6 +205,10 @@ verschachtelten Player mit zulässigem nullhohem Zwischencontainer. Die alte
 globale Vollbildregel machte dessen Video unsichtbar. Geprüft werden die native
 Website-Schaltfläche und Browser-Aktion, Bild-/Viewport-Geometrie, bewegte
 farbige Projektionsbilder, Verlassen des Vollbilds sowie iframe-/Shadow-Player.
+Ein zweiter Fall behält eine versetzte Videofläche von 400 × 180 Pixeln und
+beschnittene Zwischencontainer bei. Der Test prüft die tatsächlichen Bildpixel
+am oberen und unteren Rand, die Erreichbarkeit der Bedienelemente und die
+Rückkehr zur ursprünglichen Größe nach dem Verlassen des Vollbilds.
 Providerähnliche Klassennamen sind eigene DOM-Fixtures, kein Live-YouTube-Test.
 
 `test/controller_video_smoke.js` vergleicht 16 Drehschritte und anschließendes
