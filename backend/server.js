@@ -97,7 +97,7 @@ const server=net.createServer(socket=>{
                 case 'files':result=browser.fileStatus();break;
                 case 'moviePrepare':result=await movie.prepare(message.downloadId,message.token);break;
                 case 'moviePlay':movie.play(message.token);break;
-                case 'movieAudio':result=await movie.route(message.token,message.enabled);break;
+                case 'movieAudio':result=await movie.route(message.token,message.enabled,message.preferPath);break;
                 case 'movieStop':
                     if(typeof message.token!=='string')throw new Error('Invalid movie surface');
                     await movie.stop(message.token);break;
@@ -131,7 +131,7 @@ const server=net.createServer(socket=>{
                     return channel.clusterReply(message,result);
                 case 'audioTest':result=await browser.audioTest();break;
                 case 'audioStatus':result=movie.active&&movie.options.audio?movie.options.audio.status():browser.audioStatus();break;
-                case 'audioRoute':result=await browser.audioRoute(message.enabled);break;
+                case 'audioRoute':result=await browser.audioRoute(message.enabled,message.preferPath);break;
                 case 'privacyStatus':result=await browser.privacyStatus();break;
                 case 'privacyConfigure':result=await browser.privacyConfigure(message.prefs);break;
                 case 'vaultUnlock':try{result=await browser.vaultUnlock(message.password);}finally{message.password=null;}break;

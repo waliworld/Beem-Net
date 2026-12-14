@@ -28,6 +28,7 @@ concurrency:
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -85,6 +86,13 @@ jobs:
           python3 tools/release.py --kit "$RUNNER_TEMP/kit" --widevine-dir "$RUNNER_TEMP/widevine" \
             --base "https://github.com/$GITHUB_REPOSITORY/releases/download/catalog/"
 
+      - name: Verify the packaged iDrive 8 audio helper
+        run: |
+          mkdir "$RUNNER_TEMP/player-check"
+          tar -xzf dist/release/mgu-browser@*.tgz -C "$RUNNER_TEMP/player-check" \
+            files/audio-bridge files/backend/browser_audio_bridge.js files/id8-tone.m4a
+          node test/id8/player_pipe_smoke.js "$RUNNER_TEMP/player-check/files"
+
       - name: Keep Beta 2 as the release beta2 (once)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,6 +113,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - iDrive 8 now tries a local live audio pipe before the loopback stream and remembers the successful route for the session. In **Settings → Media & Streaming**, **BMW file test (M4A)** checks the vehicle player independently of **Test tone (1 s)**, which uses Chromium. Try both while parked with playback paused. Speaker output still needs in-car verification.
           - Widescreen playback skips more unchanged pixels, corrects short timing delays and retries the last picture when the display connection is busy.
           - One download covers iDrive 7 and iDrive 8. SmartX stays on iDrive 7. The experimental iDrive 8 audio route uses BMW DynamicMediaPlayer. In **Settings → Media & Streaming**, try the one-second test tone to check your speakers.
           - For parked video, select **Beem-Net Video** in MGU Maps and **Video in the Maps on Cluster layout** in Beem-Net. Fullscreen YouTube watch pages work with both mobile and desktop addresses. The sender recognizes the iDrive 8 map slot and the latest MGU Styles placements. Protected playback stays on the center display.

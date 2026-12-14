@@ -8,13 +8,19 @@ app supports touch, the iDrive controller and a phone remote.
 
 > **Beta 4, experimental.** Unofficial and unaffiliated with BMW or Google.
 
+**New in 1.2.20** · iDrive 8 now gives BMW's player a local path for live browser and movie sound.
+If the player declines it or never reads it, Beem-Net tries a private loopback stream. The app remembers
+the working route until you exit. The same Store download still uses SmartX on iDrive 7.
+
+To check iDrive 8 speakers, park the car, pause playback and open **Settings → Media & Streaming**.
+Try **BMW file test (M4A)** first, then **Test tone (1 s)**. The first plays a short local file through
+BMW's player. The second sends a tone through Chromium and the live audio bridge. If you only hear the
+first, the vehicle can play the file and the live stream still needs investigation. The app can detect
+when a player reads audio. Only a listening test can confirm sound in the car.
+
 **New in 1.2.19** · One Store update covers both head units. Widescreen videos send fewer unchanged pixels to
 the display. Beem-Net corrects short frame timing delays and retries the last picture if the connection fills
 during decoding. The center display still targets 30 fps. Actual playback depends on the site and hardware.
-
-iDrive 8 can try BMW DynamicMediaPlayer for live audio. Use **Settings → Media & Streaming → Test tone** while
-parked. The app checks whether a player reads the stream. Listen for the tone to verify speaker output.
-The iDrive 7 audio path continues to use SmartX.
 
 **New in 1.2.18** · Beem-Net requests Android tablet pages by default, including on Netflix.
 Fast picture mode starts at a 960-pixel layout at 100% zoom. Sites choose which layout and assets they serve.
@@ -192,9 +198,11 @@ The test checks page display, scrolling and opening a link by touch.
 To check iDrive 8 audio on Linux, point `MGU_TEST_CHROMIUM` at the sandboxed Chromium launcher and
 `MGU_AUDIO_BRIDGE` at the compiled helper, then run `node test/id8/chromium_audio_smoke.js`. It sends a
 one-second 440 Hz test tone through the native bridge and checks the samples received by a mock BMW player.
+Repeat with `--loopback` to simulate a player rejecting the pipe. The release workflow also runs
+`node test/id8/player_pipe_smoke.js <extracted runtime files directory>` before publishing from `main`.
 BeeMTube2's [vehicle-tested player sequence](https://github.com/waliworld/iDrive8-RideTube/blob/b43844f8324436eea47ed6a106a9b29d56acb05e/native/jap-ridetube-d/README.md#sound-on-idrive-8-050-soundjs)
-uses a local file. Beem-Net supplies a live WAV stream over a private loopback connection. Compatibility with
-the actual BMW player remains unconfirmed.
+uses a local M4A file. Beem-Net uses that sequence for its file test and sends live WAV audio over a
+temporary named pipe or loopback. Physical vehicle testing of Beem-Net on iDrive 8 is still pending.
 
 ## Credits and licence
 

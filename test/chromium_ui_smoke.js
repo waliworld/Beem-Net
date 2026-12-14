@@ -50,7 +50,7 @@ class FakeBrowser extends EventEmitter{
         if(op==='audioRoute'){this.calls.push(args.enabled?'audio-route-start':'audio-route-stop');return {route:'mgu-smartx',routeAvailable:args.enabled};}
         if(op==='mediaFocus'||op==='mediaPress'){this.calls.push(op);return {};}
         if(op==='vaultUnlock'){assert.equal(args.password,'w'.repeat(12));this.privacy.locked=false;this.privacy.needsSetup=false;return this.privacy;}
-        assert.equal(op,'mediaCapabilities');return {mediaEnabled:true,widevine:true,h264:true,vp9:true,audio:{routeAvailable:!!this.audioRoute,speakerVerified:false}};
+        assert.equal(op,'mediaCapabilities');return {mediaEnabled:true,widevine:true,h264:true,vp9:true,audio:{route:this.dynamic?'mgu-dynamic':this.vehicleRoute?'mgu-smartx':this.audioRoute?'local':'none',routeAvailable:!!this.audioRoute,speakerVerified:false}};
     }
     async text(){}async fillStructured(value){this.structuredValue=value;}async key(){this.calls.push('web-key');}async tap(){}async scroll(delta,options){this.scrollDelta=delta;this.scrollOptions=options;}
     async focusPage(delta){this.calls.push('web-focus');this.focusDelta=delta;}async pressPage(){this.calls.push('web-press');}async leavePage(){this.calls.push('web-leave');}
@@ -114,7 +114,9 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
         assert.equal(frame.targets.filter(t=>t.key.startsWith('tab-close-')&&t.w===48).length,8);
         browser.emit('tabs',browser.tabs);
         tick();
+        browser.dynamic=width===1960;
         await press('home-media');
+        assert.equal(frame.targets.some(t=>t.key==='audio-file-test'),browser.dynamic,'The packaged file test is available only on iDrive 8');
         const yes=browser.locale.toLowerCase().startsWith('de')?'Ja':'Yes';
         assert(frame.textCalls.some(t=>t.label==='H.264: '+yes+'   VP9: '+yes),'Codec support follows the active language');
         await press('streaming-back');assert.equal(display.focusKey,'tgt:home-media');

@@ -67,6 +67,78 @@ test('iDrive 8 waits for the player and never clears another provider’s playli
     assert(audio.status.connected);
 });
 
+test('A player that ignores the path gets a fresh item and remembers the working route',async t=>{
+    const paths=[];
+    let local;
+    const {audio,calls}=fixture({
+        start:async preferPath=>{
+            local=preferPath;paths.push(local);
+            return local?{route:'mgu-dynamic',playerPath:'/dev/shm/player.wav'}:
+                {route:'mgu-dynamic',streamURL:'http://127.0.0.1:4040/private.wav'};
+        },reading:async()=>!local
+    });
+    t.after(()=>audio.release());
+    await audio.acquire();
+    assert.deepEqual(paths,[true,false]);
+    assert.equal(calls.filter(c=>c.name==='getAudioFocus').length,1);
+    const lists=calls.filter(c=>c.name==='createPlaylist').map(c=>c.args.newPlaylist);
+    assert.deepEqual(lists.map(list=>list.length),[1,0,1]);
+    assert.equal(lists[0][0].metadata[1].value.stringValue,'/dev/shm/player.wav');
+    assert.notDeepEqual(lists[0][0].id,lists[2][0].id);
+    await audio.release();await audio.acquire();
+    assert.deepEqual(paths,[true,false,false]);
+});
+test('A missing shared directory falls back without releasing focus or creating an empty playlist first',async t=>{
+    const {audio,calls}=fixture({start:async local=>{
+        if(local)throw Error('player-path');
+        return {route:'mgu-dynamic',streamURL:'http://127.0.0.1:4040/private.wav'};
+    }});
+    t.after(()=>audio.release());
+    await audio.acquire();
+    assert.equal(audio.preferPath,false);
+    assert.deepEqual(calls.filter(c=>c.name!=='heartBeat').map(c=>c.name),
+        ['getAudioFocus','stop','createPlaylist','setCurrentItemPositionAndTime']);
+});
+test('A player that needs time to load its first item retries position without replacing it',async t=>{
+    const {audio,o,calls}=fixture({waitMs:1000,beatMs:1000});
+    t.after(()=>audio.release());
+    const call=o.signals.call;
+    let pending=true;
+    o.signals.call=async(proxy,method,args)=>{
+        const reply=await call(proxy,method,args);
+        if(method==='setCurrentItemPositionAndTime'&&pending){
+            pending=false;
+            return {dynMediaPlayerError:'CONNECTION_STATE_NOT_VALID'};
+        }
+        return reply;
+    };
+    await audio.acquire();
+    assert.equal(calls.filter(c=>c.name==='createPlaylist').length,1);
+    assert.equal(calls.filter(c=>c.name==='setCurrentItemPositionAndTime').length,2);
+    assert(audio.status.connected);
+});
+test('BMW file check uses the packaged AAC file, skips live routing and releases on cancellation',async()=>{
+    const {audio,o,calls}=fixture({start:()=>assert.fail('browser audio is independent')});
+    let ready;
+    const play=new Promise(resolve=>{ready=resolve;});
+    const call=o.signals.call;
+    o.signals.call=async(p,name,args)=>{
+        const reply=await call(p,name,args);
+        if(name==='setCurrentItemPositionAndTime')ready();
+        return reply;
+    };
+    const cancelled=assert.rejects(audio.testFile(),/audio-not-visible/);
+    await play;
+    const list=calls.find(c=>c.name==='createPlaylist').args.newPlaylist;
+    const item=list[0],file=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../assets/id8-tone.m4a'));
+    assert(file.includes(Buffer.from('mp4a')));
+    assert.equal(item.metadata[0].value.numeric,file.length);
+    assert.deepEqual(item.metadata[1].value.id,item.id);
+    assert.equal(item.metadata[2].value.stringValue,'/var/opt/mgu-browser/current/id8-tone.m4a');
+    await audio.release();await cancelled;
+    assert.equal(calls.at(-1).name,'releaseAudioFocus');
+    assert.equal(audio.status.owned,false);
+});
 test('A successful playlist with no reader never reports a speaker connection',async()=>{
     const {audio,calls,states}=fixture({reading:async()=>false});
     await assert.rejects(audio.acquire(),/audio-stream-unread/);

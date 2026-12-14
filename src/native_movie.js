@@ -117,13 +117,13 @@ class NativeMovie {
         session.phase='ready';
         return {hasAudio:track.audio!==null};
     }
-    route(token,enabled){
+    route(token,enabled,preferPath){
         const session=this.active;
         if(!session||session.token!==token||typeof enabled!=='boolean')throw new Error('Movie audio is unavailable');
         if(!enabled&&!session.profile)return Promise.resolve();
         this.check(session);
         if(!session.profile||session.phase==='preparing')throw new Error('Movie audio is unavailable');
-        return this.options.audio.route(enabled);
+        return this.options.audio.route(enabled,preferPath===true);
     }
     play(token){
         const session=this.active;

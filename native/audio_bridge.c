@@ -3,7 +3,8 @@
  *
  * An unprivileged PCM bridge between the browser's private ALSA file sink and
  * the head unit's system ALSA/SmartX installation. No vehicle libraries are
- * redistributed. Input is S16_LE, 48000 Hz, stereo. Control on stdin: 1/0/q.
+ * redistributed. Input is S16_LE, 48000 Hz, stereo. Control on stdin:
+ * 1 = SmartX or stream socket, p = player pipe, 0 = close, q = quit.
  * Build on x86_64 with -Wl,--wrap=__libc_start_main to retain the old system ABI.
  */
 #define _GNU_SOURCE
@@ -73,6 +74,10 @@ static struct {
 static volatile sig_atomic_t stopping;
 static snd_pcm_t *pcm;
 static int streaming;
+static char player_dir[64], player_path[128];
+static int player_fd = -1, player_reading;
+static unsigned player_ticks;
+static int64_t player_last;
 static int input_fd = -1;
 static unsigned char queue[QUEUE_BYTES];
 static size_t queued;
@@ -146,8 +151,75 @@ static void discard_input(void) {
     dropped_bytes += queued;
     queued = 0;
 }
+/* DynamicMediaPlayer opens an absolute pathname under its own UID. The
+ * browser profile is in a private mount namespace. Share only a fresh,
+ * unlistable pipe in tmpfs. No audio is stored or passed on the command line. */
+static void close_reader(void) {
+    if (player_fd >= 0) close(player_fd);
+    player_fd = -1;
+    player_ticks = 0;
+    if (player_reading) { player_reading = 0; report("READER 0"); }
+}
+static void close_player(void) {
+    close_reader();
+    if (*player_path) unlink(player_path);
+    if (*player_dir) rmdir(player_dir);
+    *player_path = *player_dir = 0;
+}
+static int prepare_player(void) {
+    unsigned char key[16];
+    int random = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (random < 0) return -1;
+    ssize_t n = read(random, key, sizeof(key));
+    close(random);
+    if (n != sizeof(key)) return -1;
+    char dir[] = "/dev/shm/beem-audio-XXXXXX";
+    if (!mkdtemp(dir)) return -1;
+    strcpy(player_dir, dir);
+    char name[33];
+    for (unsigned i = 0; i < sizeof(key); ++i) sprintf(name + 2*i, "%02x", key[i]);
+    snprintf(player_path, sizeof(player_path), "%s/%s.wav", dir, name);
+    if (mkfifo(player_path, 0600) || chmod(player_path, 0644) || chmod(dir, 0711)) {
+        close_player();
+        return -1;
+    }
+    printf("PLAYER %s\n", player_path);
+    return 0;
+}
+static void write_player(const unsigned char *data, size_t available, int64_t now) {
+    /* A non-seekable WAV has no known end. Re-send the header when a
+     * firmware format probe closes the pipe and the decoder reopens it. */
+    static const unsigned char wav[44] = {
+        'R','I','F','F',255,255,255,255,'W','A','V','E','f','m','t',' ',
+        16,0,0,0,1,0,2,0,128,187,0,0,0,238,2,0,4,0,16,0,'d','a','t','a',255,255,255,255
+    };
+    if (player_fd < 0) {
+        player_fd = open(player_path, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (player_fd < 0) { dropped_bytes += available; return; }
+        if (syscall(SYS_fcntl, player_fd, F_SETPIPE_SZ, 8192) != 8192 ||
+            write(player_fd, wav, sizeof(wav)) != sizeof(wav)) {
+            close_reader(); dropped_bytes += available; return;
+        }
+        player_last = now;
+    }
+    /* Each write fits in PIPE_BUF. Never let the player block the browser's
+     * audio clock, or count opening the file alone as playback. */
+    if (write(player_fd, data, CHUNK) == CHUNK) {
+        written_bytes += available;
+        player_last = now;
+        if (!player_reading && ++player_ticks >= 10) {
+            player_reading = 1;
+            report("READER 1");
+        }
+    } else {
+        dropped_bytes += available;
+        if (errno != EAGAIN && errno != EINTR) close_reader();
+        else if (now - player_last > 250000000LL) close_player();
+    }
+}
 static void close_pcm(void) {
     alarm(0);
+    if (*player_dir) close_player();
     streaming = 0;
     if (pcm) { alsa.close(pcm); pcm = NULL; }
     discard_input();
@@ -212,15 +284,18 @@ static void consume_tick(int64_t now) {
         report("ACTIVITY 0");
     }
     const size_t available = (queued < CHUNK ? queued : CHUNK) / 4U * 4U;
-    if (streaming) {
+    if (*player_path || streaming) {
         /* Keep the player clock running before a test tone or movie starts.
          * Never let a busy JS loop change Chromium's PCM consumption rate. */
         if (available) memcpy(chunk, queue, available);
         if (available < CHUNK) memset(chunk + available, 0, CHUNK - available);
-        ssize_t sent = send(3, chunk, CHUNK, MSG_DONTWAIT | MSG_NOSIGNAL);
-        if (sent == CHUNK) written_bytes += available;
-        else if (sent < 0 && (errno == EAGAIN || errno == EINTR)) dropped_bytes += available;
-        else { ++errors; close_pcm(); report("ERROR stream-write"); return; }
+        if (*player_path) write_player(chunk, available, now);
+        else {
+            ssize_t sent = send(3, chunk, CHUNK, MSG_DONTWAIT | MSG_NOSIGNAL);
+            if (sent == CHUNK) written_bytes += available;
+            else if (sent < 0 && (errno == EAGAIN || errno == EINTR)) dropped_bytes += available;
+            else { ++errors; close_pcm(); report("ERROR stream-write"); return; }
+        }
         memmove(queue, queue + available, queued - available);
         queued -= available;
         queued_at += (int64_t)available * 1000000000LL / 192000LL;
@@ -306,10 +381,7 @@ int main(int argc, char **argv) {
         syscall(SYS_fcntl, input_fd, F_SETPIPE_SZ, 4096) < 0 || syscall(SYS_fcntl, input_fd, F_GETPIPE_SZ, 0) > 4096) {
         report("ERROR fifo-open"); return 2;
     }
-    if (stream) {
-        int limit = 4096;
-        if (setsockopt(3, SOL_SOCKET, SO_SNDBUF, &limit, sizeof(limit))) { report("ERROR stream-open"); close(input_fd); return 2; }
-    } else if (load_alsa()) { report("ERROR alsa-load"); close(input_fd); return 2; }
+    if (!stream && load_alsa()) { report("ERROR alsa-load"); close(input_fd); return 2; }
     struct sigaction action;
     memset(&action, 0, sizeof(action)); sigemptyset(&action.sa_mask); action.sa_handler = stop_signal;
     sigaction(SIGTERM, &action, NULL); sigaction(SIGINT, &action, NULL); sigaction(SIGHUP, &action, NULL);
@@ -341,8 +413,22 @@ int main(int argc, char **argv) {
                 line[used++] = c; continue;
             }
             line[used] = '\0'; used = 0;
-            if (!strcmp(line, "1")) {
-                if (stream) { discard_input(); streaming = 1; }
+            if (stream && !strcmp(line, "p")) {
+                close_pcm();
+                if (prepare_player()) report("ERROR player-path");
+                else { tick = now_ns() + TICK_NS; report("OPEN"); }
+            } else if (!strcmp(line, "1")) {
+                if (stream) {
+                    /* The local player pipe can work without a socket. Only
+                     * require one when the HTTP transport is selected. */
+                    int limit = 4096;
+                    close_pcm();
+                    if (setsockopt(3, SOL_SOCKET, SO_SNDBUF, &limit, sizeof(limit))) {
+                        report("ERROR stream-open");
+                        continue;
+                    }
+                    streaming = 1;
+                }
                 if (stream || !open_pcm(device, lock, gid, fixture)) { tick = now_ns() + TICK_NS; report("OPEN"); }
             }
             else if (!strcmp(line, "0")) { close_pcm(); report_stats(); report("CLOSED"); }

@@ -12,10 +12,10 @@ const binary=process.env.MGU_AUDIO_BRIDGE;
 const loader=process.env.MGU_AUDIO_LOADER||['/lib64/ld-linux-x86-64.so.2','/lib/ld-linux-x86-64.so.2'].find(name=>fs.existsSync(name));
 const browser=new Browser({binary:process.env.MGU_TEST_CHROMIUM||'/usr/bin/chromium',
     vehicleAudio:{binary,loader,dynamic:true},gate:{check:()=>({allowed:true})},profileRoot:root});
-const chunks=[];
+const chunks=[],loopback=process.argv.includes('--loopback');
 let url,response,focus=false;
 const player=new DynamicAudio({
-    visible:()=>true,onStatus:()=>{},start:()=>browser.audioRoute(true),
+    visible:()=>true,onStatus:()=>{},start:preferPath=>browser.audioRoute(true,preferPath),
     stop:()=>browser.audioRoute(false),reading:()=>browser.audioStatus().routeAvailable,
     signals:{
         proxy:async(name,instance)=>instance,
@@ -26,10 +26,20 @@ const player=new DynamicAudio({
             assert.equal(args.token,19);
             if(method==='createPlaylist'&&args.newPlaylist.length){
                 url=args.newPlaylist[0].metadata.find(field=>field.key==='FILE_NAME').value.stringValue;
-                assert.equal(new URL(url).hostname,'127.0.0.1');
+                if(url.startsWith('/')){
+                    assert.match(url,/^\/dev\/shm\/beem-audio-[A-Za-z0-9]{6}\/[a-f0-9]{32}\.wav$/);
+                    assert(fs.lstatSync(url).isFIFO());
+                    assert.equal(fs.statSync(path.dirname(url)).mode&0o777,0o711);
+                }else assert.equal(new URL(url).hostname,'127.0.0.1');
             }else if(method==='setCurrentItemPositionAndTime'){
-                [response]=await once(http.get(url),'response');
-                assert.equal(response.statusCode,200);
+                if(url.startsWith('/')){
+                    if(loopback)return {dynMediaPlayerError:'BAD_ARGUMENT'};
+                    response=fs.createReadStream(url);
+                    await once(response,'open');
+                }else{
+                    [response]=await once(http.get(url),'response');
+                    assert.equal(response.statusCode,200);
+                }
                 response.on('data',chunk=>chunks.push(chunk));
             }else if(method==='releaseAudioFocus')focus=false;
             return result;
@@ -44,6 +54,7 @@ async function check(){
     assert.equal(browser.audioStatus().routeAvailable,false);
     await player.acquire();
     assert(focus&&player.status.connected);
+    assert.equal(browser.audioStatus().transport,loopback?'loopback':'pipe');
     assert.equal(browser.audioStatus().speakerVerified,false);
     assert(!JSON.stringify(browser.audioStatus()).includes(url));
     assert((await browser.audioTest()).generated);
@@ -54,6 +65,7 @@ async function check(){
     });
     await player.release();
     await finished;
+    if(!loopback)assert(!fs.existsSync(path.dirname(url)));
     assert(!focus&&!browser.audioStatus().routeAvailable);
     const wav=Buffer.concat(chunks);
     assert.equal(wav.toString('ascii',0,4),'RIFF');
@@ -66,7 +78,7 @@ async function check(){
         if(samples.readInt16LE(offset-4)<=0&&samples.readInt16LE(offset)>0)rising++;
     }
     assert(rising>330&&rising<500,'expected a one-second 440 Hz tone, got '+rising+' positive crossings');
-    console.log('Chromium → native PCM → mock iDrive 8 player passed ('+rising+' positive crossings).');
+    console.log('Chromium → native PCM → mock iDrive 8 player via '+(loopback?'fallback':'pipe')+' passed ('+rising+' positive crossings).');
 }
 check().finally(async()=>{
     if(response)response.destroy();

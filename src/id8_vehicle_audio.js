@@ -108,6 +108,65 @@ class DynamicAudio {
         },this.o.beatMs||1500);
         if(this.timer.unref)this.timer.unref();
     }
+    async focus(intent){
+        await this.open(intent);this.check(intent);
+        this.focusEpoch=this.providerEpoch;
+        const r=await this.call('getAudioFocus',{clientId:'mgu_browser',clientName:'Beem-Net',timeOutHeartBeatTimer:0});
+        if(this.focusEpoch!==this.providerEpoch)throw Error('audio-service-unavailable');
+        if(!success(r)||!r.token)throw Error('audio-focus-unavailable');
+        this.token=r.token;
+        this.check(intent);this.heartbeat(intent);
+    }
+    async play(intent,location,size){
+        const token=this.token;
+        // Temporary media type 3, logging ID OA9B, two-byte item counter.
+        const id=Buffer.from([3,0x9b,0,0]);
+        id.writeUInt16BE(++this.count&65535,2);
+        const metadata=[];
+        // Only a complete file has a known length. Live audio runs until
+        // the foreground owner closes the stream.
+        if(size)metadata.push({key:'FILE_SIZE',value:{numeric:size}});
+        metadata.push({key:'ITEM_ID',value:{id:Buffer.from(id)}},
+            {key:'FILE_NAME',value:{stringValue:location}});
+        const deadline=Date.now()+(this.o.waitMs||3500);
+        this.submitted=true;
+        for(;;){
+            const reply=await this.call('createPlaylist',{token,newPlaylist:[{id,pos:1,metadata}]});
+            this.check(intent);
+            if(success(reply))break;
+            if(!reply||reply.dynMediaPlayerError!=='CONNECTION_STATE_NOT_VALID'||Date.now()>=deadline)throw Error('audio-playlist-refused');
+            await sleep(200);this.check(intent);
+        }
+        // BMW can acknowledge the playlist before its first item is ready.
+        const until=Date.now()+(this.o.waitMs||1200);
+        for(;;){
+            const start=await this.call('setCurrentItemPositionAndTime',{token,newPosition:1,newTimeElapsed:0});
+            this.check(intent);
+            if(!start||!start.dynMediaPlayerError||success(start))return;
+            if(start.dynMediaPlayerError!=='CONNECTION_STATE_NOT_VALID'||Date.now()>=until)throw Error('audio-playlist-refused');
+            await sleep(150);this.check(intent);
+        }
+    }
+    async startLive(intent,preferPath){
+        this.started=true;
+        let route;
+        try{route=await this.o.start(preferPath);}
+        catch(e){throw Error('audio-output-unavailable');}
+        this.check(intent);
+        if(!route||route.route!=='mgu-dynamic'||!(route.playerPath||route.streamURL))throw Error('audio-output-unavailable');
+        const local=!!route.playerPath;
+        await this.play(intent,route.playerPath||route.streamURL);
+        const until=Date.now()+(this.o.waitMs||(local?1800:3500));
+        do{
+            const reading=await this.o.reading();this.check(intent);
+            if(reading){
+                this.preferPath=local;
+                return this.report('connected');
+            }
+            await sleep(this.o.pollMs||100);this.check(intent);
+        }while(Date.now()<until);
+        throw Error('audio-stream-unread');
+    }
     acquire(){
         const intent=this.intent;
         return this.task(async()=>{
@@ -115,58 +174,49 @@ class DynamicAudio {
             if(this.token&&this.status.connected)return this.status;
             this.report('connecting');
             try{
-                await this.open(intent);this.check(intent);
-                this.focusEpoch=this.providerEpoch;
-                const r=await this.call('getAudioFocus',{clientId:'mgu_browser',clientName:'Beem-Net',timeOutHeartBeatTimer:0});
-                if(this.focusEpoch!==this.providerEpoch)throw Error('audio-service-unavailable');
-                if(!success(r)||!r.token)throw Error('audio-focus-unavailable');
-                const token=this.token=r.token;
-                this.check(intent);this.heartbeat(intent);
-                this.started=true;
-                const route=await this.o.start();
-                this.check(intent);
-                if(!route||route.route!=='mgu-dynamic'||!route.streamURL)throw Error('audio-output-unavailable');
-                // Temporary media type 3, logging ID OA9B, two-byte item counter.
-                const id=Buffer.from([3,0x9b,0,0]);
-                id.writeUInt16BE(++this.count&65535,2);
-                const item={id,pos:1,metadata:[
-                    {key:'ITEM_ID',value:{id:Buffer.from(id)}},
-                    {key:'FILE_NAME',value:{stringValue:route.streamURL}}
-                ]};
-                const deadline=Date.now()+(this.o.waitMs||3500);
-                this.submitted=true;
-                for(;;){
-                    const reply=await this.call('createPlaylist',{token,newPlaylist:[item]});
+                await this.focus(intent);
+                const local=this.preferPath!==false;
+                try{return await this.startLive(intent,local);}
+                catch(e){
                     this.check(intent);
-                    if(success(reply))break;
-                    if(!reply||reply.dynMediaPlayerError!=='CONNECTION_STATE_NOT_VALID'||Date.now()>=deadline)throw Error('audio-playlist-refused');
-                    await sleep(200);this.check(intent);
+                    if(!['audio-stream-unread','audio-playlist-refused','audio-output-unavailable'].includes(e.message))throw e;
+                    // Retain focus while trying the other transport. Never
+                    // stream to two players or reopen after a release.
+                    await this.clearOutput();this.check(intent);
+                    return await this.startLive(intent,!local);
                 }
-                const start=await this.call('setCurrentItemPositionAndTime',{token,newPosition:1,newTimeElapsed:0});
-                this.check(intent);
-                if(start&&start.dynMediaPlayerError&&!success(start))throw Error('audio-playlist-refused');
-                const until=Date.now()+(this.o.waitMs||3500);
-                do{
-                    const reading=await this.o.reading();this.check(intent);
-                    if(reading)return this.report('connected');
-                    await sleep(this.o.pollMs||100);this.check(intent);
-                }while(Date.now()<until);
-                throw Error('audio-stream-unread');
             }catch(e){
                 await this.disconnect();this.report(e.message);throw e;
             }
         });
     }
-    async disconnect(){
-        clearInterval(this.timer);
-        const token=this.token;this.token=null;
+    testFile(){
+        const intent=this.intent;
+        return this.task(async()=>{
+            this.check(intent);
+            if(this.token)throw Error('audio-source-busy');
+            this.report('connecting');
+            try{
+                await this.focus(intent);
+                // The packaged, fixed test sound is the only regular file
+                // this diagnostic can place on the vehicle playlist.
+                await this.play(intent,'/var/opt/mgu-browser/current/id8-tone.m4a',8840);
+                for(let tick=0;tick<20;tick++){await sleep(100);this.check(intent);}
+            }finally{await this.disconnect();this.report('idle');}
+        });
+    }
+    async clearOutput(){
         if(this.started){this.started=false;try{await this.o.stop();}catch(e){}}
-        if(!token)return;
         if(this.submitted){
             this.submitted=false;
-            await this.call('createPlaylist',{token,newPlaylist:[]}).catch(()=>{});
+            await this.call('createPlaylist',{token:this.token,newPlaylist:[]}).catch(()=>{});
         }
-        await this.call('releaseAudioFocus',{token}).catch(()=>{});
+    }
+    async disconnect(){
+        clearInterval(this.timer);
+        await this.clearOutput();
+        const token=this.token;this.token=null;
+        if(token)await this.call('releaseAudioFocus',{token}).catch(()=>{});
     }
     release(){
         ++this.intent;clearInterval(this.timer);

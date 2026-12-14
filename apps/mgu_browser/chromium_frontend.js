@@ -130,7 +130,7 @@ mgu.run({async start(ctx){
             if(ui.hasFocus&&!ui.hasFocus('MAIN'))throw new Error('audio-focus-unavailable');
             visible();
         },
-        start:()=>movieAudioToken?browser.request('movieAudio',{token:movieAudioToken,enabled:true}):browser.request('audioRoute',{enabled:true}),
+        start:preferPath=>movieAudioToken?browser.request('movieAudio',{token:movieAudioToken,enabled:true,preferPath}):browser.request('audioRoute',{enabled:true,preferPath}),
         stop:()=>movieAudioToken?browser.request('movieAudio',{token:movieAudioToken,enabled:false}).catch(()=>{}):
             browser.child&&gate.check().allowed?browser.request('audioRoute',{enabled:false}):Promise.resolve(),
         onStatus:state=>{
@@ -140,6 +140,13 @@ mgu.run({async start(ctx){
         }
     };
     let vehicleAudio=new VehicleAudio(audioOptions);
+    function id8Player(){
+        if(!vehicleAudio.dynamic){
+            const DynamicAudio=require('./id8_vehicle_audio');
+            vehicleAudio=new DynamicAudio(audioOptions);
+        }
+        return vehicleAudio;
+    }
     function syncVehicleAudio(wanted){
         audioWanted=!!wanted;
         if(!audioWanted){
@@ -151,10 +158,7 @@ mgu.run({async start(ctx){
         const work=(async()=>{
             const status=await browser.request('audioStatus');
             if(audioSync!==work||!audioWanted||!gate.check().allowed)throw new Error('audio-not-visible');
-            if(status.route==='mgu-dynamic'&&!vehicleAudio.dynamic){
-                const DynamicAudio=require('./id8_vehicle_audio');
-                vehicleAudio=new DynamicAudio(audioOptions);
-            }
+            if(status.route==='mgu-dynamic')id8Player();
             if(status.route==='mgu-smartx'||status.route==='mgu-dynamic'){
                 if(status.bridgeReady!==true){await vehicleAudio.release();throw new Error('audio-output-unavailable');}
                 await vehicleAudio.acquire();
@@ -179,7 +183,7 @@ mgu.run({async start(ctx){
     })[error.message]||'Fahrzeug-Audio konnte nicht verbunden werden.';
     function audioLabel(audio){
         if(audio&&audio.route==='mgu-dynamic'){
-            if(vehicleAudioStatus.connected)return 'iDrive 8 empfängt Audio. Lautsprecher prüfen.';
+            if(vehicleAudioStatus.connected)return vehicleAudio.preferPath?'iDrive 8 liest lokales Audio. Lautsprecher prüfen.':'iDrive 8 empfängt Audio. Lautsprecher prüfen.';
             if(vehicleAudioStatus.reason==='connecting')return 'Fahrzeug-Audio wird verbunden ...';
             if(vehicleAudioStatus.reason!=='idle')return audioError({message:vehicleAudioStatus.reason});
             return audio.bridgeReady?'Fahrzeug-Audio bereit; startet bei Wiedergabe':'Fahrzeug-Audioausgabe nicht bereit.';
@@ -195,7 +199,7 @@ mgu.run({async start(ctx){
         return audio&&audio.routeAvailable?'Audio-Ausgang erkannt; Fahrzeugton unbestätigt':'Kein Audio-Ausgang erkannt';
     }
     const syncAudio=()=>{
-        if(movie||movieClosing)return;
+        if(movie||movieClosing||audioBusy==='file')return;
         clearTimeout(audioUnknownTimer);audioUnknownTimer=null;
         const now=Date.now();
         const measured=typeof media.pcmActive==='boolean',audible=measured?media.pcmActive:media.audible===true;
@@ -619,6 +623,16 @@ mgu.run({async start(ctx){
         panel='streaming';keyboard=null;webMode=false;reading=false;activity();
         mediaCaps=null;
         mediaCaps=await browser.request('mediaCapabilities');
+    }
+    async function testPlayerFile(){
+        if(audioBusy||audioWanted||movie||!gate.check().allowed)return;
+        audioBusy='file';
+        try{
+            await id8Player().testFile();
+            note('BMW-Dateitest beendet. War der Ton hörbar?');
+        }catch(e){
+            if(e.message!=='audio-not-visible')note(audioError(e));
+        }finally{audioBusy=false;syncAudio();}
     }
     async function testAudio(){
         if(audioBusy)return;audioBusy=true;
@@ -1069,7 +1083,7 @@ mgu.run({async start(ctx){
             c.text(audioLabel(mediaCaps.audio),65,295,18,C.muted);
         }
         [['YouTube','https://www.youtube.com/'],['Netflix','https://www.netflix.com/login'],['Disney+','https://www.disneyplus.com/'],['Prime Video','https://www.primevideo.com/'],['Paramount+','https://www.paramountplus.com/']].forEach((item,i)=>button(c,64+i*296,308,278,48,item[0],()=>browser.newTab(item[1]),'stream-'+i));
-        button(c,64,363,352,48,audioBusy?'Testton läuft ...':'Testton (1 s)',testAudio,'audio-test',{enabled:!audioBusy&&!!mediaCaps&&mediaCaps.mediaEnabled});
+        button(c,64,363,352,48,audioBusy===true?'Testton läuft ...':'Testton (1 s)',testAudio,'audio-test',{enabled:!audioBusy&&!!mediaCaps&&mediaCaps.mediaEnabled});
         button(c,450,363,352,48,'Wiedergabe / Pause',async()=>{await browser.mediaAction('toggle');panel=null;enterPage();},'media-toggle',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
         button(c,836,363,352,48,'Video-Vollbild',()=>browser.mediaAction('fullscreen'),'media-fullscreen',{enabled:!!mediaCaps&&mediaCaps.mediaEnabled});
         button(c,1222,363,312,48,ascii('Kombi: ')+ascii(clusterLabels[clusterSource]),()=>{
@@ -1080,8 +1094,15 @@ mgu.run({async start(ctx){
             panel='passenger-video';
             if(ctx.display)ctx.display.focusKey='tgt:passenger-video-back';
         },'passenger-video-settings');
-        if(process.env.MGU_EMULATOR_MODE==='1')button(c,644,bottom-52,250,42,mediaBusy?'Video wird erzeugt ...':'Vollbild testen',async()=>{mediaBusy=true;try{await browser.request('mediaDemo');}finally{mediaBusy=false;}},'media-demo',{enabled:!mediaBusy});
-        if(process.env.MGU_EMULATOR_MODE==='1')button(c,920,bottom-52,250,42,'Widevine-Test öffnen',()=>browser.newTab('https://shaka-player-demo.appspot.com/demo/'),'drm-demo');
+        const emulator=process.env.MGU_EMULATOR_MODE==='1';
+        if(mediaCaps&&mediaCaps.mediaEnabled&&mediaCaps.audio&&mediaCaps.audio.route==='mgu-dynamic'){
+            button(c,530,bottom-52,emulator?248:370,42,audioBusy==='file'?'Testton läuft ...':'BMW-Dateitest (M4A)',testPlayerFile,'audio-file-test',
+                {enabled:!audioBusy&&!audioWanted});
+        }
+        if(emulator){
+            button(c,790,bottom-52,235,42,mediaBusy?'Video wird erzeugt ...':'Vollbild testen',async()=>{mediaBusy=true;try{await browser.request('mediaDemo');}finally{mediaBusy=false;}},'media-demo',{enabled:!mediaBusy});
+            button(c,1036,bottom-52,240,42,'Widevine-Test öffnen',()=>browser.newTab('https://shaka-player-demo.appspot.com/demo/'),'drm-demo');
+        }
         button(c,1288,bottom-52,246,42,'Zurueck',()=>backFromPanel(mediaBack,'streaming'),'streaming-back');
     }
     function drawClusterSource(c,bottom){

@@ -69,7 +69,7 @@ const server=net.createServer(socket=>{
                 case 'clusterVideoFrame':return ch.clusterReply(m,await browser.clusterVideoFrame());
                 case 'audioTest':result=await browser.audioTest();break;
                 case 'audioStatus':result=browser.audioStatus();break;
-                case 'audioRoute':result=await browser.audioRoute(m.enabled);break;
+                case 'audioRoute':result=await browser.audioRoute(m.enabled,m.preferPath);break;
                 case 'privacyStatus':result=await browser.privacyStatus();break;
                 case 'privacyConfigure':result=await browser.privacyConfigure(m.prefs);break;
                 case 'vaultUnlock':try{result=await browser.vaultUnlock(m.password);}finally{m.password=null;}break;

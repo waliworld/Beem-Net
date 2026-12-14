@@ -5,12 +5,23 @@ const fs=require('fs'),path=require('path'),cp=require('child_process');
 class VehicleAudioBridge {
     constructor(options){this.options=options;this.child=null;this.ready=false;this.open=false;this.pcmActive=null;this.error='not-started';this.pending=null;this.closing=Promise.resolve();this.routeQueue=Promise.resolve();}
     status(enabled){
-        const dynamic=this.options.dynamic,connected=this.open&&(!dynamic||!!this.stream&&this.stream.connected());
+        const dynamic=this.options.dynamic,connected=this.open&&(!dynamic||this.playerReading===true||!!this.stream&&this.stream.connected());
         const reason=dynamic?(connected?'player-reading':'awaiting-player'):(this.open?'smartx-device-open':'awaiting-audio-route');
         return {enabled:enabled!==false,configured:true,route:dynamic?'mgu-dynamic':'mgu-smartx',routeAvailable:enabled!==false&&connected,prepared:this.ready,
-            bridgeReady:this.ready,pcmActive:this.pcmActive,reason:enabled===false?'media-disabled':this.error||reason,speakerVerified:false,testRequired:true};
+            bridgeReady:this.ready,pcmActive:this.pcmActive,reason:enabled===false?'media-disabled':this.error||reason,speakerVerified:false,testRequired:true,
+            transport:this.playerPath?'pipe':this.stream?'loopback':undefined};
     }
-    closeStream(){if(this.stream){this.stream.close();this.stream=null;}}
+    // Only the direct, authenticated route reply needs this capability.
+    routeReply(){
+        const state=this.status();
+        if(this.playerPath)state.playerPath=this.playerPath;
+        else if(this.stream)state.streamURL=this.stream.url;
+        return state;
+    }
+    closeStream(){
+        this.playerPath=null;this.playerReading=false;
+        if(this.stream){this.stream.close();this.stream=null;}
+    }
     async start(profile){
         await this.stop();this.error='audio-helper-starting';
         const dir=path.join(profile,'mgu-audio');
@@ -48,6 +59,8 @@ class VehicleAudioBridge {
         if(line==='READY'){this.ready=true;this.error='';}
         else if(line==='OPEN'){this.open=true;this.error='';}
         else if(line==='CLOSED'){this.open=false;}
+        else if(this.options.dynamic&&/^PLAYER \/dev\/shm\/beem-audio-[A-Za-z0-9]{6}\/[a-f0-9]{32}\.wav$/.test(line))this.playerPath=line.slice(7);
+        else if(this.options.dynamic&&(line==='READER 1'||line==='READER 0'))this.playerReading=!!this.playerPath&&line==='READER 1';
         else if(line==='ACTIVITY 0'||line==='ACTIVITY 1'){this.pcmActive=line==='ACTIVITY 1';}
         else if(/^ERROR [a-z0-9-]+$/.test(line)){this.fail(line.slice(6));return;}
         else if(/^STATS \d+ \d+ \d+$/.test(line)){const n=line.split(' ').slice(1).map(Number);this.stats={bytes:n[0],dropped:n[1],errors:n[2]};return;}
@@ -59,7 +72,7 @@ class VehicleAudioBridge {
         return new Promise((resolve,reject)=>{const pending={event,resolve,reject};this.pending=pending;pending.timer=setTimeout(()=>{if(this.pending===pending){this.pending=null;this.error='audio-helper-timeout';reject(new Error('Audioausgabe antwortet nicht'));this.stop();}},timeout);});
     }
     fail(code){this.closeStream();this.error=code;this.open=false;if(this.pending){const p=this.pending;this.pending=null;clearTimeout(p.timer);p.reject(new Error('Fahrzeug-Audio nicht verfügbar ('+code+')'));}}
-    route(enabled){
+    route(enabled,preferPath){
         const child=this.child;
         const work=this.routeQueue.catch(()=>{}).then(async()=>{
             if(!child||this.child!==child||!this.ready){
@@ -70,17 +83,18 @@ class VehicleAudioBridge {
                 return this.status();
             }
             if(!enabled)this.closeStream();
-            if(enabled===this.open)return this.stream?Object.assign(this.status(),{streamURL:this.stream.url}):this.status();
-            if(enabled&&this.options.dynamic){
+            if(enabled===this.open)return this.routeReply();
+            const local=this.options.dynamic&&preferPath===true;
+            if(enabled&&this.options.dynamic&&!local){
                 const PlayerStream=require('./id8_audio_stream');
                 const stream=this.stream=new PlayerStream();
                 try{await stream.listen();}catch(e){this.closeStream();throw e;}
                 if(this.child!==child||this.stream!==stream)throw new Error('audio-stream-closed');
             }
             const response=this.wait(enabled?'OPEN':'CLOSED',2500);
-            try{child.stdin.write(enabled?'1\n':'0\n');}catch(e){this.fail('audio-helper-pipe');}
+            try{child.stdin.write(enabled?(local?'p\n':'1\n'):'0\n');}catch(e){this.fail('audio-helper-pipe');}
             await response;
-            return this.stream?Object.assign(this.status(),{streamURL:this.stream.url}):this.status();
+            return this.routeReply();
         });
         this.routeQueue=work.catch(()=>{});return work;
     }
