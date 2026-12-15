@@ -10,7 +10,11 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.31** · [Preview a desktop tab](docs/tab-preview.md) on the
+**1.2.33 restores 1.2.31** after a reported startup crash in 1.2.32.
+Update Beem-Net and its service together in MGU Store. The higher package
+number lets the Store update existing 1.2.32 installations without uninstalling.
+
+**1.2.31** · [Preview a desktop tab](docs/tab-preview.md) on the
 cluster while parked. The [optional computer helper](https://github.com/waliworld/Beem-Net/releases/download/catalog/beem-tab-preview.zip)
 can share a browser tab such as an Android emulator. Android runs on the
 computer. Waze and vehicle GPS in the emulator remain unverified.
