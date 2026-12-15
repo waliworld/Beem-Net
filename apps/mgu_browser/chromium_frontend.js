@@ -25,9 +25,16 @@ mgu.run({async start(ctx){
     let park=null,background=false,clusterPin=null;
     function parkedState(){
         const state=emulator?{allowed:true,centerAllowed:true}:park?park.check(gate.check().allowed||background):{allowed:false,centerAllowed:false};
-        if(admin.until){
-            const testing=admin.cluster;
+        if(admin.pending&&(panel!=='admin'||phoneDisplay||closing))admin.clear();
+        if(admin.until||admin.pending){
+            const testing=admin.cluster,pending=admin.pending;
             admin.sync(state);
+            if(pending&&!admin.pending){
+                // The shortcut panel shows the live reason. Never leave a
+                // different, generic unlock action under the driver's finger.
+                panel=testPanel(pending);
+                if(ctx.display)ctx.display.focusKey='tgt:'+(pending==='cluster'?'source-back':'passenger-video-back');
+            }
             if(testing&&!admin.cluster)returnToMaps();
         }
         return state;
@@ -233,6 +240,42 @@ mgu.run({async start(ctx){
     function lockAdmin(){
         if(admin.cluster)returnToMaps();
         admin.lock();
+    }
+    const testPanel=name=>name==='cluster'?'cluster-source':'passenger-video';
+    function testFocus(name){
+        if(ctx.display)ctx.display.focusKey='tgt:test-'+name;
+    }
+    function testStatus(state){
+        const retry=admin.retry();
+        if(retry)return ascii('Erneut versuchen in')+' '+retry+' s';
+        const d=park?park.diagnostics():{};
+        if(emulator)return 'Keine Fahrzeugsignale im Emulator';
+        if(!d.speedLive)return 'Geschwindigkeitssignal offline';
+        if(!d.gearLive)return 'Getriebesignal offline';
+        if(state.conflict)return 'Widersprüchliche Gangsignale';
+        if(state.gear===false||state.speed>0)return 'Nur im Stand und in P';
+        if(state.speed==null)return 'Warte auf Fahrzeuggeschwindigkeit';
+        if(state.speedAge>1500)return 'Fahrzeugsignale nicht aktuell';
+        if(state.uncertain)return 'Gangsignal nicht eindeutig';
+        if(!admin.eligible(state))return 'Fünf Sekunden Stillstand bestätigen';
+        return state.gear==='P'?'Parken bestätigt':'Kein P-Signal. Stillstand bestätigt.';
+    }
+    function testButton(c,name,x,y,state){
+        const running=admin[name],cluster=name==='cluster';
+        const label=cluster?(running?'Kombi-Test beenden':'Kombi-Test starten'):
+            (running?'Mitfahrer-Test beenden':'Mitfahrer-Test starten');
+        button(c,x,y,332,42,label,()=>{
+            if(panel!==testPanel(name)||closing||phoneDisplay||!gate.check().allowed||nativePrompt())return;
+            const current=parkedState();
+            // A stale Stop target must never start another test after revocation.
+            if(running!==admin[name])return;
+            if(admin.until){
+                if(admin.toggle(name,current)&&cluster&&running)returnToMaps();
+            }else if(admin.requestTest(name,current)){
+                panel='admin';findBar=false;
+                if(ctx.display)ctx.display.focusKey='tgt:admin-digit-1';
+            }
+        },'test-'+name,{enabled:admin.eligible(state)&&!admin.retry(),primary:running});
     }
     const audioOptions={signals:ctx.signals,visible:()=>background||gate.check().allowed,
         reading:async()=>{const status=await browser.request('audioStatus');return status.route==='mgu-dynamic'&&status.routeAvailable;},
@@ -660,7 +703,7 @@ mgu.run({async start(ctx){
         if(phoneDisplay===active)return;
         releaseStream();phoneDisplay=active;frame=page=finger=null;lastWebDraw=lastMenuKey=null;
         browser.cancelController();clusterVideo.stop();
-        if(active){panel=keyboard=null;draft='';findBar=false;reading=false;}
+        if(active){lockAdmin();panel=keyboard=null;draft='';findBar=false;reading=false;}
         webMode=active||landing?false:'scroll';
         if(ctx.display)ctx.display.focusKey=active?'tgt:remote-display-return':null;
         if(renderLoop&&renderLoop.kick)renderLoop.kick();
@@ -1334,9 +1377,12 @@ mgu.run({async start(ctx){
     function drawAdmin(c,bottom){
         const state=parkedState(),focus=key=>{if(ctx.display)ctx.display.focusKey='tgt:'+key;};
         const active=()=>panel==='admin'&&!closing&&gate.check().allowed&&!nativePrompt();
-        c.text('Admin-Modus',64,114,34,C.text);
+        const pending=admin.pending;
+        c.text(pending?(pending==='cluster'?'Kombi-Test starten':'Mitfahrer-Test starten'):'Admin-Modus',64,114,34,C.text);
         button(c,64,bottom-65,305,50,'Zurueck',()=>{
-            admin.clear();panel='settings';focus('admin-settings');
+            admin.clear();
+            if(pending){panel=testPanel(pending);testFocus(pending);}
+            else {panel='settings';focus('admin-settings');}
         },'admin-back');
         if(!admin.until){
             const retry=admin.retry();
@@ -1354,9 +1400,13 @@ mgu.run({async start(ctx){
                     if(active()){admin.digit(String(n));if(admin.digits.length===4)focus('admin-unlock');}
                 },'admin-digit-'+n,{enabled:!retry,size:26});
             }
-            button(c,886,361,204,66,'Löschen',()=>admin.erase(),'admin-erase',{enabled:!retry});
+            button(c,886,361,204,66,'Löschen',()=>{if(active())admin.erase();},'admin-erase',{enabled:!retry});
             button(c,1322,361,204,66,'Entsperren',()=>{
-                if(active())focus(admin.unlock()?'admin-lock':'admin-digit-1');
+                const current=parkedState();
+                if(!active()||pending!==admin.pending)return;
+                if(!admin.unlock(current)){focus('admin-digit-1');return;}
+                if(pending&&admin[pending]){panel=testPanel(pending);testFocus(pending);}
+                else focus('admin-lock');
             },'admin-unlock',{enabled:!retry&&admin.digits.length===4,primary:true});
             return;
         }
@@ -1375,12 +1425,7 @@ mgu.run({async start(ctx){
         row(356,'Eingelegter Gang',reading(d.engaged));
         c.fillRect(812,140,1,234,C.line);
         c.text(ascii('TESTS IM STAND')+'    /    '+admin.remaining()+' s',854,159,17,C.accent,{literal:true});
-        const message=emulator?'Keine Fahrzeugsignale im Emulator':!d.speedLive?'Geschwindigkeitssignal offline':!d.gearLive?'Getriebesignal offline':
-            state.conflict?'Widersprüchliche Gangsignale':state.gear===false||speed>0?'Nur im Stand und in P':
-            speed==null?'Warte auf Fahrzeuggeschwindigkeit':state.speedAge>1500?'Fahrzeugsignale nicht aktuell':
-            state.uncertain?'Gangsignal nicht eindeutig':!eligible?'Fünf Sekunden Stillstand bestätigen':
-            state.gear==='P'?'Parken bestätigt':'Kein P-Signal. Stillstand bestätigt.';
-        c.text(message,854,198,21,eligible?C.success:C.warning);
+        c.text(testStatus(state),854,198,21,eligible?C.success:C.warning);
         for(const [name,label,x] of [['cluster','Kombi-Test',854],['passenger','Mitfahrer-Test',1200]]){
             button(c,x,222,332,62,(admin[name]?'[x] ':'[ ] ')+ascii(label),()=>{
                 if(!active()||!admin.toggle(name,parkedState()))return;
@@ -1564,7 +1609,9 @@ mgu.run({async start(ctx){
         if(status.detail)c.text(fit(c,status.detail,18,602),934,246,18,C.muted,{literal:true});
         c.text('In Maps zuerst Beem-Net Video wählen.',934,306,20,C.muted);
         c.text('YouTube im Vollbild starten.',934,341,20,C.muted);
-        c.text(admin.cluster?'Kombi-Test im Stand aktiv':'Video nur im Stand und in P.',934,376,20,admin.cluster?C.warning:C.muted);
+        const parking=parkedState();
+        c.text(admin.cluster?'Kombi-Test im Stand aktiv':testStatus(parking),934,376,20,admin.cluster?C.warning:C.muted);
+        testButton(c,'cluster',934,bottom-52,parking);
         button(c,1288,bottom-52,246,42,'Zurueck',back,'source-back');
     }
     function drawPassengerVideo(c,bottom){
@@ -1579,6 +1626,8 @@ mgu.run({async start(ctx){
             store.setPassengerVideo(!store.data.passengerVideo);
         },'passenger-video-ack',{enabled:acknowledged||parking.centerAllowed,primary:acknowledged,literal:true,tip:label});
         if(!acknowledged&&!parking.centerAllowed)c.text(parking.centerReason,64,339,20,C.muted);
+        testButton(c,'passenger',818,257,parking);
+        c.text(admin.passenger?'Mitfahrer-Test im Stand aktiv':testStatus(parking),818,339,20,admin.passenger?C.warning:C.muted);
         button(c,1288,bottom-52,246,42,'Zurueck',()=>{
             panel='streaming';
             if(ctx.display)ctx.display.focusKey='tgt:passenger-video-settings';

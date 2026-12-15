@@ -13,6 +13,7 @@ async function fixture(t){
     const browser=Object.assign(new EventEmitter(),{gate:{check:()=>({allowed})},requireAllowed(){assert(allowed);}});
     const remote=new RemoteControl({browser});
     remote.token='remote-token';
+    remote.lastUse=Date.now();
     const server=http.createServer((req,res)=>remote.handle(req,res));
     const url=await listen(server);
     t.after(()=>{remote.destroy();server.close();server.closeAllConnections();});

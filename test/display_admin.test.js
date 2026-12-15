@@ -47,6 +47,44 @@ test('Admin PIN is local, rate-limited, and clears on lock and expiry',async()=>
     assert(!admin.until&&!admin.cluster&&!admin.passenger);
     assert(pin(admin));admin.lock();assert(!admin.until);
 });
+test('Unlock resumes just the requested stationary test, once, with live eligibility',async()=>{
+    for(const name of ['cluster','passenger']){
+        const v=await vehicle(),a=v.admin;
+        assert(!a.requestTest(name,v.check()));
+        const state=v.stopped();
+        assert(!a.requestTest('until',state));
+        assert(a.requestTest(name,state));
+        for(const digit of '1111')a.digit(digit);
+        assert(!a.unlock(state));
+        assert(!a.cluster&&!a.passenger&&!a.until);
+        for(const digit of '2463')a.digit(digit);
+        assert(a.unlock(state));
+        assert.equal(a.cluster,name==='cluster');
+        assert.equal(a.passenger,name==='passenger');
+        assert.equal(a.pending,null);
+        assert(!a.requestTest(name,state));
+        a.lock();assert(pin(a));assert(!a.cluster&&!a.passenger);
+    }
+});
+test('Pending admin tests cannot survive cancellation, cooldown, a shift or stale readings',async()=>{
+    const v=await vehicle(),a=v.admin;
+    const type=()=>{for(const digit of '2463')a.digit(digit);};
+    for(const cancel of [()=>a.clear(),()=>a.lock(),()=>{v.tick(1501);v.check();},()=>{v.selection('D');v.check();v.selection('P');}]){
+        assert(a.requestTest('cluster',v.stopped()));type();cancel();
+        assert(!a.pending&&!a.digits&&!a.unlock(v.stopped()));
+    }
+    const state=v.stopped();
+    assert(a.requestTest('passenger',state));type();
+    assert(!a.unlock(Object.assign({},state,{signalsLive:false})));
+    assert(!a.until&&!a.pending&&!a.passenger);
+    assert(a.requestTest('passenger',state));
+    for(let i=0;i<3;i++){
+        for(const digit of '0000')a.digit(digit);
+        assert(!a.unlock(state));
+    }
+    assert(!a.pending&&!a.requestTest('cluster',state));
+    v.tick(30000);assert(pin(a));assert(!a.passenger);
+});
 test('A stationary test needs repeated zeros across five seconds and never grants normal Park',async()=>{
     const v=await vehicle(),admin=v.admin;
     assert(pin(admin));v.sample(0);v.tick(5000);v.sample(0);

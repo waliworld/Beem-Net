@@ -15,6 +15,8 @@ const HTML=`<!doctype html>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
 main{max-width:720px;margin:0 auto;padding:12px 14px calc(24px + env(safe-area-inset-bottom))}
+main[inert]{visibility:hidden}
+#pairing{position:fixed;top:40%;width:100%;text-align:center;padding:18px}
 header{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:4px 0 12px}
 header h1{font-size:18px;margin:0;flex:1}
 #phone-display{margin-left:auto}
@@ -50,7 +52,7 @@ label.check{display:flex;min-height:36px;align-items:center;gap:8px;color:var(--
   .screen-nav{flex-wrap:nowrap}
 }
 @media(prefers-reduced-motion:reduce){.ripple{animation:none}#toast{transition:none}}
-</style></head><body><main>
+</style></head><body><div id="pairing" role="status">${markup("Connecting…","Verbinde …")}</div><main inert>
 <header><span id="dot" class="dot"></span><h1>Beem-Net</h1><span id="status" class="small" style="margin:0">${markup("Connecting…","Verbinde …")}</span><button id="phone-display" class="primary" disabled>${markup("Use phone display","Handybildschirm nutzen")}</button></header>
 
 <section class="card" id="screen-panel"><h2>${markup("Screen","Bildschirm")}</h2>
@@ -106,18 +108,44 @@ var token=location.pathname.split('/')[2]||'',state={},tabsKey='',pageKey='',sho
 var $=function(id){return document.getElementById(id)};
 function modifiers(ev){return ev?{ctrl:!!ev.ctrlKey,alt:!!ev.altKey,meta:!!ev.metaKey,shift:!!ev.shiftKey}:{ctrl:$('mod-ctrl').checked,alt:$('mod-alt').checked,meta:$('mod-meta').checked,shift:$('mod-shift').checked}}
 function toast(t){var e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(function(){e.classList.remove('show')},2600)}
-function api(path,body){
-  return fetch(path,{method:body?'POST':'GET',headers:Object.assign({'X-Remote-Token':token},body?{'Content-Type':'application/json'}:{}),body:body?JSON.stringify(body):undefined,cache:'no-store'})
-  .then(function(r){if(r.status===401){stop(${literal("Connection expired. Open a new QR code in Beem-Net.","Verbindung abgelaufen – am Browser einen neuen QR-Code anzeigen.")});throw new Error('expired')}return r.json().then(function(j){if(!r.ok)throw new Error(j.error||${literal("Request failed","Fehler")});return j})})
+var stopped=false,paused=true,verified=false,cycle=0,pollTimer=null;
+var main=document.querySelector('main'),expired=${literal("Connection expired. Open a new QR code in Beem-Net.","Verbindung abgelaufen – am Browser einen neuen QR-Code anzeigen.")};
+function current(id){return !stopped&&!paused&&!document.hidden&&id===cycle}
+function request(path,options,checking){
+  var id=cycle;
+  if(!current(id)||!verified&&!checking)return Promise.reject(new Error('inactive'));
+  options=options||{};options.headers=Object.assign({'X-Remote-Token':token},options.headers||{});options.cache='no-store';
+  return fetch(path,options).then(function(r){
+    if(!current(id))throw new Error('inactive');
+    if(r.status===401||r.status===404){stop(expired);throw new Error('expired')}
+    return r.json().then(function(j){
+      if(!current(id))throw new Error('inactive');
+      if(!r.ok)throw new Error(j.error||${literal("Request failed","Fehler")});
+      return j
+    })
+  })
 }
-var stopped=false;
+window.mguRemoteRequest=request;
+function api(path,body){return request(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:undefined)}
 function clearFrame(){
   if(shotURL){$('shot').removeAttribute('src');URL.revokeObjectURL(shotURL);shotURL=null}
   frameETag='';$('hint').style.display='flex'
 }
-function stop(t){stopped=true;clearTimeout(frameTimer);clearFrame();$('phone-display').disabled=true;$('dot').className='dot off';$('status').textContent=${literal("Disconnected","Getrennt")};toast(t)}
-function act(m,ok){if(stopped)return Promise.resolve();return api('/api/action',m).then(function(j){if(j.state)render(j.state);if(ok)toast(ok);refreshFrame();return j}).catch(function(e){if(e.message!=='expired')toast(e.message);return {ok:false}})}
+function pauseRemote(){
+  if(paused)return;
+  paused=true;verified=false;cycle++;
+  clearTimeout(frameTimer);clearTimeout(pollTimer);clearTimeout(screen.hoverTimer);
+  frameBusy=false;displayBusy=false;start=null;lastPoint=null;scrollPending=null;
+  main.setAttribute('inert','');clearFrame();$('secret').value='';
+  if($('web-auth-password'))$('web-auth-password').value='';
+  $('phone-display').disabled=true;$('toast').classList.remove('show');
+  $('pairing').textContent=${literal("Checking connection…","Verbindung wird geprüft …")};$('pairing').hidden=false;
+}
+function resumeRemote(){if(paused&&!stopped&&!document.hidden){paused=false;poll()}}
+function stop(t){pauseRemote();stopped=true;$('pairing').textContent=t;$('dot').className='dot off';$('status').textContent=${literal("Disconnected","Getrennt")}}
+function act(m,ok){if(!verified)return Promise.resolve();return api('/api/action',m).then(function(j){if(j.state)render(j.state);if(ok)toast(ok);refreshFrame();return j}).catch(function(e){if(e.message!=='expired'&&e.message!=='inactive')toast(e.message);return {ok:false}})}
 function render(s){
+  if(!verified||!current(cycle))return;
   if((s.displayRevision||0)<(state.displayRevision||0))s=Object.assign({},s,{displayRevision:state.displayRevision,phoneDisplay:state.phoneDisplay});
   state=s;var on=s.running&&s.foreground;
   $('dot').className='dot '+(on?'on':'off');
@@ -142,17 +170,32 @@ function render(s){
   var list=$('tabs');list.innerHTML='';(s.tabs||[]).forEach(function(t){var e=document.createElement('button');e.className='tab'+(t.active?' active':'');e.textContent=(t.title||t.url||${literal("New tab","Neuer Tab")});e.onclick=function(){act({op:'selectTab',id:t.id})};list.appendChild(e)});
   if(!(s.tabs||[]).length){var p=document.createElement('p');p.className='small';p.textContent=${literal("No open tabs.","Keine offenen Tabs.")};list.appendChild(p)}
 }
-function poll(){if(stopped)return;api('/api/state').then(render).catch(function(){}).then(function(){setTimeout(poll,1500)})}
+function poll(){
+  var id=cycle;
+  if(!current(id))return;
+  request('/api/state',null,true).then(function(s){
+    if(!current(id))return;
+    var opening=!verified;
+    verified=true;render(s);
+    if(opening){main.removeAttribute('inert');$('pairing').hidden=true;refreshFrame()}
+  }).catch(function(){
+    if(current(id)&&!verified)$('pairing').textContent=${literal("Cannot reach Beem-Net. Check Wi-Fi and open phone control on iDrive.","Beem-Net nicht erreichbar. WLAN prüfen und Handy-Steuerung in iDrive öffnen.")}
+  }).then(function(){if(current(id))pollTimer=setTimeout(poll,1500)})
+}
 function refreshFrame(){
-  if(stopped||document.hidden||frameBusy)return;clearTimeout(frameTimer);frameBusy=true;
+  var id=cycle;
+  if(!verified||!current(id)||frameBusy)return;clearTimeout(frameTimer);frameBusy=true;
   var headers={'X-Remote-Token':token,'X-Remote-Visible':'1'};if(frameETag)headers['If-None-Match']=frameETag;
   fetch('/api/frame',{headers:headers,cache:'no-store'}).then(function(r){
-    if(r.status===200)return r.blob().then(function(b){if(stopped)return;frameETag=r.headers.get('ETag')||'';var u=URL.createObjectURL(b);$('shot').src=u;if(shotURL)URL.revokeObjectURL(shotURL);shotURL=u;$('hint').style.display='none'});
+    if(!current(id))return;
+    if(r.status===200)return r.blob().then(function(b){if(!current(id))return;frameETag=r.headers.get('ETag')||'';var u=URL.createObjectURL(b);$('shot').src=u;if(shotURL)URL.revokeObjectURL(shotURL);shotURL=u;$('hint').style.display='none'});
     if(r.status===204)clearFrame();
-    if(r.status===401||r.status===404)stop(${literal("Connection expired. Open a new QR code in Beem-Net.","Verbindung abgelaufen – am Browser einen neuen QR-Code anzeigen.")});
-  }).catch(function(){}).then(function(){frameBusy=false;if(!stopped&&!document.hidden)frameTimer=setTimeout(refreshFrame,state.phoneDisplay?70:130)});
+    if(r.status===401||r.status===404)stop(expired);
+  }).catch(function(){}).then(function(){if(!current(id))return;frameBusy=false;frameTimer=setTimeout(refreshFrame,state.phoneDisplay?70:130)});
 }
-document.addEventListener('visibilitychange',function(){if(document.hidden)clearTimeout(frameTimer);else{api('/api/state').then(render).catch(function(){});refreshFrame()}});
+document.addEventListener('visibilitychange',function(){if(document.hidden)pauseRemote();else resumeRemote()});
+window.addEventListener('pagehide',pauseRemote);
+window.addEventListener('pageshow',resumeRemote);
 $('phone-display').onclick=function(){
   if(displayBusy||!state.running||!state.foreground)return;
   displayBusy=true;$('phone-display').disabled=true;
@@ -195,7 +238,8 @@ screen.addEventListener('pointerup',function(ev){if(!start||start.id!==ev.pointe
   if(s.mode==='drag'&&s.moved){s.points.push(clamped(p));act({op:'drag',points:s.points,options:{modifiers:modifiers()}});return}
   if(s.mode==='scroll'&&s.moved){var vh=(state.viewport&&state.viewport.height)||384,dy=Math.round((s.last-p.py)*vh/p.h),dx=Math.round((s.lastX-p.px)*vh/p.h);if(dx||dy)queueScroll({op:'scroll',delta:dy,deltaX:dx,x:lastPoint.x,y:lastPoint.y,modifiers:modifiers()});return}
   if(!s.moved&&inside(p)){var d=document.createElement('div');d.className='ripple';d.style.left=p.px+'px';d.style.top=p.py+'px';screen.appendChild(d);setTimeout(function(){d.remove()},500);
-    Promise.resolve(scrollWork).then(function(){return act({op:'tap',x:p.x,y:p.y,options:{button:s.mode==='context'?'right':'left',clickCount:s.mode==='double'?2:1,modifiers:modifiers()}})}).then(function(){setTimeout(function(){api('/api/state').then(render).catch(function(){})},180)})}});
+    var id=cycle;
+    Promise.resolve(scrollWork).then(function(){if(current(id))return act({op:'tap',x:p.x,y:p.y,options:{button:s.mode==='context'?'right':'left',clickCount:s.mode==='double'?2:1,modifiers:modifiers()}})}).then(function(){setTimeout(function(){if(current(id))api('/api/state').then(render).catch(function(){})},180)})}});
 screen.addEventListener('pointercancel',function(ev){if(start&&start.id===ev.pointerId)start=null});
 window.addEventListener('resize',function(){start=null});
 screen.addEventListener('wheel',function(ev){
@@ -233,7 +277,7 @@ Array.prototype.forEach.call(document.querySelectorAll('[data-op]'),function(b){
 Array.prototype.forEach.call(document.querySelectorAll('[data-key]'),function(b){b.onclick=function(){act({op:'key',key:b.getAttribute('data-key'),modifiers:modifiers()})}});
 Array.prototype.forEach.call(document.querySelectorAll('[data-shortcut]'),function(b){b.onclick=function(){act({op:'key',key:b.getAttribute('data-shortcut'),modifiers:{ctrl:true}})}});
 Array.prototype.forEach.call(document.querySelectorAll('[data-scroll],[data-scroll-x]'),function(b){b.onclick=function(){var m={op:'scroll',delta:Number(b.getAttribute('data-scroll')||0),deltaX:Number(b.getAttribute('data-scroll-x')||0),modifiers:modifiers()};if(lastPoint){m.x=lastPoint.x;m.y=lastPoint.y}queueScroll(m)}});
-poll();refreshFrame();
+resumeRemote();
 })();
 </script></body></html>`;
 return require('./remote_features').inject(HTML,markup,literal);

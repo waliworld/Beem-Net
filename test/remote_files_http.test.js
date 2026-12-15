@@ -76,6 +76,28 @@ test('Revoking the phone session aborts a partial upload before bytes become ava
     }finally{await f.close();}
 });
 
+test('A paired phone cannot read hidden app content, use admin controls or renew an expired session',async()=>{
+    const f=await fixture();
+    try{
+        f.remote.view.title='Private page';
+        f.remote.view.url='https://private.example/';
+        f.remote.view.tabs=[{id:'one',title:'Private tab'}];
+        const state=()=>f.request('GET','/api/state',undefined,f.headers);
+        assert.equal(JSON.parse((await state()).body).title,'Private page');
+        for(const op of ['admin','adminUnlock','test-cluster','test-passenger']){
+            assert.equal((await f.request('POST','/api/action',{op},f.headers)).status,409);
+        }
+        f.setAllowed(false);
+        assert.deepEqual(JSON.parse((await state()).body),{running:false,foreground:false,phoneDisplay:false,displayRevision:0,tabs:[],frame:0});
+        assert.equal((await f.request('POST','/api/action',{op:'text',text:'hidden'},f.headers)).status,409);
+        assert(!f.calls.some(call=>call.method==='text'),'No input was dispatched to the hidden browser');
+        f.setAllowed(true);
+        f.remote.lastUse=Date.now()-31*60000;
+        assert.equal((await state()).status,404);
+        assert.equal(f.remote.token,null);
+    }finally{await f.close();}
+});
+
 test('Phone display is opt-in and returns to iDrive on request, expiry or revocation',async()=>{
     const f=await fixture(),modes=[];
     f.remote.on('remote',value=>{if(value.event==='display')modes.push(value.phoneDisplay);});

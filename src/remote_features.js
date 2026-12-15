@@ -19,7 +19,7 @@ var $=function(id){return document.getElementById(id)},names={geolocation:${lite
 var downloadStates={downloading:${literal('Downloading','Wird geladen')},completed:${literal('Completed','Abgeschlossen')},cancelled:${literal('Cancelled','Abgebrochen')},failed:${literal('Failed','Fehlgeschlagen')}};
 var permissionStates={granted:${literal('Allowed','Erlaubt')},denied:${literal('Blocked','Blockiert')},prompt:${literal('Ask','Fragen')},unsupported:${literal('Unavailable','Nicht verfügbar')}};
 function note(value){$('web-features-note').textContent=value||''}
-function request(path,options){options=options||{};options.headers=Object.assign({'X-Remote-Token':token},options.headers||{});options.cache='no-store';return fetch(path,options).then(function(response){return response.json().then(function(data){if(!response.ok)throw new Error(data.error||${literal("Action failed","Aktion fehlgeschlagen")});return data})})}
+var request=window.mguRemoteRequest;
 function refresh(){return request('/api/state').then(render)}
 function action(message){return request('/api/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message)}).then(function(result){note('');if(result.state)render(result.state);return result}).catch(function(error){note(error.message);throw error})}
 function run(message){action(message).catch(function(){})}
@@ -64,7 +64,6 @@ $('web-upload-stage').onclick=function(){
   files.reduce(function(previous,file){return previous.then(function(){if(!current.files||!current.files.chooser||current.files.chooser.id!==id)throw new Error(${literal("File selection expired","Dateiauswahl ist abgelaufen")});return request('/api/upload?chooser='+encodeURIComponent(id),{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream','X-File-Name':encodeURIComponent(file.name)},body:file}).then(function(result){if(result.state)render(result.state)})})},Promise.resolve()).then(function(){note(${literal("Files uploaded. Send the selection to the website.","Dateien uebertragen. Jetzt die Auswahl an die Webseite senden.")});$('web-upload').value=''},function(error){note(error.message)}).then(function(){uploading=false;$('web-upload-stage').disabled=false;refresh().catch(function(){})})
 };
 window.mguFeaturesRender=render;
-refresh().catch(function(error){note(error.message)});
 })();
 </script>`;
     if(!html.includes('</main>')||!html.includes('</body>')||!html.includes('state=s;'))throw new Error('Phone template integration changed');
