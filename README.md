@@ -10,7 +10,12 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.30** · [Maps & traffic](docs/navigation.md) opens regional web maps
+**New in 1.2.31** · [Preview a desktop tab](docs/tab-preview.md) on the
+cluster while parked. The [optional computer helper](https://github.com/waliworld/Beem-Net/releases/download/catalog/beem-tab-preview.zip)
+can share a browser tab such as an Android emulator. Android runs on the
+computer. Waze and vehicle GPS in the emulator remain unverified.
+
+**1.2.30** · [Maps & traffic](docs/navigation.md) opens regional web maps
 and hands routes to Waze or Google Maps on a phone. Waze provides its own
 police alerts where available. There is no separate police feed for the cluster.
 **Media & Streaming** shows the renderer's latest timings on supported units.

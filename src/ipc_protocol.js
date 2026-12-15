@@ -33,9 +33,10 @@ class Channel extends EventEmitter {
         const id=message.id;
         const binary=message.binary===true&&id>0&&id<=0xffffffff;
         if(binary&&result&&result.atlas){
-            const pixels=Buffer.from(result.atlas,'base64');
+            const raw=Buffer.isBuffer(result.atlas);
+            const pixels=raw?result.atlas:Buffer.from(result.atlas,'base64');
             // Base64 for a complete YUV atlas has no padding.
-            if(pixels.length*4!==result.atlas.length*3)return this.json({id,result:{}});
+            if(!raw&&pixels.length*4!==result.atlas.length*3)return this.json({id,result:{}});
             const head=Buffer.alloc(4);head.writeUInt32LE(id,0);
             return this.sendParts(3,[head,pixels]);
         }

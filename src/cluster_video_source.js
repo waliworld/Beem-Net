@@ -155,4 +155,4 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
     };
 })()))()`;
 
-module.exports={WIDTH,HEIGHT,FPS,ATLAS_BYTES,captureScript,captureCall,pinnedCall,youtubeVideoURL};
+module.exports={WIDTH,HEIGHT,FPS,ATLAS_BYTES,videoAtlas,captureScript,captureCall,pinnedCall,youtubeVideoURL};

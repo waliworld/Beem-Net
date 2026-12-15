@@ -496,6 +496,27 @@ function checkMovieRenderer() {
     const Cluster=require(path.join(stage,'source','javascript','cluster_video'));
     let feed;
     Cluster.prototype.connect=function(){feed=this;};
+    const normalRequest=browser.request;
+    let revoked=false;
+    browser.request=async function(op){
+        if(op==='remoteStatus')return {active:true,url:'http://192.168.1.2:39123/r/test',address:'192.168.1.2'};
+        if(op==='remotePreviewStart')return {key:'12345678901234567890'};
+        if(op==='remotePreviewStop'){revoked=true;return {};}
+        return normalRequest.apply(this,arguments);
+    };
+    await press('settings');await press('remote-settings');await press('remote-preview');
+    browser.emit('remote',{event:'preview',key:'12345678901234567890'});
+    assert(feed&&feed.options.allowed());
+    gearNow.DataPowerTrain2({statusGearSelectionDrive:5});
+    assert(!feed.options.allowed(),'An external tab loses permission immediately on shift');
+    await sleep(160);await draw();
+    assert(revoked&&!target('remote-preview'),'Drive revokes the code and blocks another preview');
+    await press('remote-back');await press('settings-done');
+    browser.request=normalRequest;
+    console.log('ok   desktop tab stops on Drive and cannot resume with the old code');
+    gearNow.DataPowerTrain2({statusGearSelectionDrive:3});
+    for(let i=0;i<3;i++){zero();await sleep(1020);}
+    zero();feed=null;
     const watchURL='https://www.youtube.com/watch?v=parked';
     browser.emit('tabs',[{id:'watch',url:watchURL,title:'Video',active:true}]);
     browser.emit('navigation',watchURL);

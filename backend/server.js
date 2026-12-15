@@ -236,6 +236,12 @@ const server=net.createServer(socket=>{
                 case 'wifiConnect':result=await wifi({op:'connect',ssid:message.ssid,password:message.password});message.password=null;break;
                 case 'wifiReconnect':result=await wifi({op:'reconnect'});break;
                 case 'wifiScan':result=await wifi({op:'scan'});break;
+                case 'remotePreviewStart':
+                    if(movie.active)throw Error('Close the native movie first');
+                    result=remote.startPreview();break;
+                case 'remotePreviewStop':remote.endPreview();break;
+                case 'remotePreviewFrame':
+                    return channel.clusterReply(message,remote.previewFrame(message.key));
                 case 'remoteStart':
                     browser.requireAllowed();
                     if(movie.active)throw new Error('Close the native movie first');

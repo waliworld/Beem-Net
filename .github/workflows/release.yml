@@ -17,6 +17,7 @@ on:
       - 'release/native_build.py'
       - 'release/build.py'
       - 'tools/**'
+      - 'dev/tab-preview.js'
       - 'assets/**'
       - 'test/id8/**'
       - '.github/workflows/release.yml'
@@ -122,6 +123,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - 1.2.31 adds a parked desktop tab preview under **Control with phone → PC tab**. [Download the computer helper](https://github.com/waliworld/Beem-Net/releases/download/catalog/beem-tab-preview.zip) and read the [setup guide](https://github.com/waliworld/Beem-Net/blob/main/docs/tab-preview.md). The preview shares pictures only. Waze, GPS in WasmDroid and physical cluster playback are unverified.
           - 1.2.30 adds **Maps & traffic** to the start page and phone remote. Choose an area before opening a web map or starting a phone route. Police alerts remain in Waze where supported. There is no independent police widget. **Media & Streaming** shows available renderer statistics. The browser skips redundant fullscreen conversions and hidden center image uploads during phone control.
           - 1.2.29 adds **50%**, **75%** and **Fit** beside **Play on cluster**. Resize without restarting playback. Compatible renderers also offer live zoom. The cluster feed picks up new frames during transfers and resumes sooner when the renderer catches up.
           - 1.2.28 sends compatible fullscreen web video to the native display layer and falls back to regular browser rendering when needed. YouTube controller focus can prepare the watch page. A plain MP4 stream can recover once from a network error. Netflix and Widevine stay on the regular browser path.
@@ -171,7 +173,9 @@ jobs:
           if ! gh release view catalog >/dev/null 2>&1; then
             gh release create catalog --target "$GITHUB_SHA" --title "$title" --notes-file "$RUNNER_TEMP/beem-release-notes.md" --latest
           fi
-          for asset in dist/release/*.tgz dist/release/beem_net.png; do
+          git archive --format=zip --output=dist/release/beem-tab-preview.zip HEAD -- \
+            dev/tab-preview.js src/cluster_video_source.js docs/tab-preview.md LICENSE
+          for asset in dist/release/*.tgz dist/release/beem_net.png dist/release/beem-tab-preview.zip; do
             name="${asset##*/}"
             checksum=$(sha256sum "$asset")
             remote=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/catalog" \

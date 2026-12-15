@@ -42,7 +42,10 @@ class FakeBrowser extends EventEmitter{
         if(op==='privacyConfigure'){this.privacy=Object.assign(await this.request('privacyStatus'),args.prefs);return this.privacy;}
         if(op==='vaultList')return [];
         if(op==='remoteStatus')return this.remote||{active:false};
-        if(op==='remoteStart'){this.remote={active:true,url:'http://172.20.10.3:39123/r/AbCdEfGhIjKlMnOpQrStUv',phoneConnected:false};return this.remote;}
+        if(op==='remoteStart'){this.remote={active:true,address:'172.20.10.3',url:'http://172.20.10.3:39123/r/AbCdEfGhIjKlMnOpQrStUv',phoneConnected:false};return this.remote;}
+        if(op==='remotePreviewStart')return {key:'12345678901234567890'};
+        if(op==='remotePreviewStop'){this.calls.push(op);return {};}
+        if(op==='remotePreviewFrame'){assert.equal(args.key,'12345678901234567890');return {atlas:Buffer.alloc(86400)};}
         if(op==='remoteStop'){this.remote={active:false};return this.remote;}
         if(op==='remoteDisplayReturn'){this.emit('remote',{event:'display',phoneDisplay:false});return this.remote;}
         if(op==='contentBlocking'){this.calls.push('block-'+args.enabled);return {enabled:args.enabled};}
@@ -131,7 +134,19 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
         const yes=browser.locale.toLowerCase().startsWith('de')?'Ja':'Yes';
         assert(frame.textCalls.some(t=>t.label==='H.264: '+yes+'   VP9: '+yes),'Codec support follows the active language');
         await press('streaming-back');assert.equal(display.focusKey,'tgt:home-media');
-        await press('home-remote');await press('remote-back');assert.equal(display.focusKey,'tgt:home-remote');
+        await press('home-remote');await press('remote-preview');
+        assert(frame.textCalls.some(t=>t.label.includes('172.20.10.3')&&!t.label.includes('/r/')));
+        assert(!clusterVideo.options.allowed(),'No map hold before a frame arrives');
+        const previewConnect=clusterVideo.connect;
+        clusterVideo.connect=()=>{};
+        browser.emit('remote',{event:'preview',key:'wrong'});assert(!clusterVideo.options.allowed());
+        browser.emit('remote',{event:'preview',key:'12345678901234567890'});
+        assert(clusterVideo.options.allowed()&&clusterVideo.options.followMaps());
+        assert.equal((await clusterVideo.options.capture()).length,86400);
+        await press('remote-preview-stop');assert(!clusterVideo.options.allowed());
+        clusterVideo.connect=previewConnect;
+        assert(browser.calls.includes('remotePreviewStop'));
+        await press('remote-back');assert.equal(display.focusKey,'tgt:home-remote');
         await press('settings');snapshot('settings-'+width);
         await press('admin-settings');snapshot('admin-pin-'+width);
         for(const digit of '1234')await press('admin-digit-'+digit);

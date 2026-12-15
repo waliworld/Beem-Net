@@ -1,6 +1,11 @@
 'use strict';
 // Language comes from the same CurrentVehicleUnits object the BMW SDK uses.
 const en={
+ 'PC-Tab · Nur in P':'PC tab · Park only',
+ 'Tab-Vorschau im Kombi · Nur in P':'Cluster tab preview · Park only',
+ 'Auf dem Computer im selben privaten WLAN starten':'On a computer on the same private Wi-Fi, run',
+ 'Code zwei Minuten gültig. Nur den gewünschten Tab teilen.':'Code valid for two minutes. Share only the intended tab.',
+ 'Vorschau beenden':'End preview',
  'Admin-Modus':'Admin mode','Admin-Modus aktiv':'Admin mode active',
  'Vierstellige Test-PIN eingeben':'Enter the four-digit test PIN',
  'Nur für Tests am stehenden Fahrzeug.':'For stationary vehicle tests only.',

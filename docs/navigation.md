@@ -26,6 +26,12 @@ the provider's internal requests. An opened website can retain history under
 the browser's normal settings. A route QR contains the destination and can be
 read by anyone who sees it. Use **Clear** to remove it.
 
+## Parked desktop test
+
+[PC tab preview](tab-preview.md) lets a computer send a selected tab to the
+MGU Maps video window. This can test an emulator screen in Park. The preview
+does not supply navigation data to MGU Maps.
+
 ## Why there is no separate police widget
 
 The Waze app can show and announce police sightings. A free app download does

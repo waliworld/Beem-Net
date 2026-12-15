@@ -201,7 +201,7 @@ class BrowserClient extends EventEmitter {
         if(op!=='stop'&&!backgroundFrame&&(this.clusterOnly||!this.gate.check().allowed))return Promise.reject(new Error(this.gate.check().reason||'Browser nicht freigegeben'));
         // The regular heartbeat maintains the backend lease. Sending a state
         // packet before every wheel or cluster frame doubles the request count.
-        const continuous=op==='scroll'||op==='clusterVideoFrame'||op==='pageFocus'||op==='mediaFocus';
+        const continuous=op==='scroll'||op==='clusterVideoFrame'||op==='remotePreviewFrame'||op==='pageFocus'||op==='mediaFocus';
         if(!continuous||!this.lastAllowed)this.state();
         const id=++this.next;
         const viewInput=['scroll','pageFocus','pageSelect','pagePress','mediaFocus','mediaPress'].includes(op);

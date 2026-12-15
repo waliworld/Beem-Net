@@ -297,7 +297,8 @@ class ClusterVideo {
         if(!this.targets||this.inFlight||this.timer||
             (needMapWindow?this.hold:!placement)||
             (this.hold&&(!this.hold.status||this.hold.sentAt!==null&&!this.hold.held)))return;
-        const interval=1000/this.fps;
+        const cap=this.options.frameLimit&&this.options.frameLimit();
+        const interval=1000/(cap?Math.min(cap,this.fps):this.fps);
         // Drain wakes us as soon as the transport catches up. Keep the
         // original deadline and still enforce the renderer's frame cap.
         this.blocked=socket.bufferSize>0;

@@ -14,6 +14,7 @@
 const http=require('http'),fs=require('fs'),crypto=require('crypto'),os=require('os'),EventEmitter=require('events');
 const URLPolicy=require('./url_policy'),{inputURL}=require('./browser_state'),Metadata=require('./browser_metadata');
 const page=require('./remote_page');
+const {ATLAS_BYTES}=require('./cluster_video_source');
 const {phoneLanguage,phoneMessage}=require('./remote_language');
 const PORT=39123,IDLE_MS=30*60*1000,CLIENT_MS=8000,BODY_LIMIT=512*1024;
 const KEYS=['Enter','Tab','Backspace','Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Delete','Home','End','PageUp','PageDown','Insert',' '];
@@ -83,11 +84,64 @@ class RemoteControl extends EventEmitter{
             if(!this.token||!this.browser.child)throw Error('Öffne zuerst eine Seite in Beem-Net');
             this.displaySeen=Date.now();
         }
+        if(enabled)this.endPreview();
         if(this.phoneDisplay===enabled)return;
         this.phoneDisplay=enabled;this.displayRevision++;
         this.emit('remote',{event:'display',phoneDisplay:enabled});
     }
+    // The desktop gets a frame-only code, never the phone remote credential.
+    // Only local frontend IPC can arm the receiver or consume a picture.
+    startPreview(){
+        this.browser.requireAllowed();
+        if(!this.token||this.phoneDisplay)throw Error('Remote unavailable');
+        this.endPreview();
+        const key=crypto.randomBytes(10).toString('hex');
+        this.preview={key,until:process.uptime()+120,frame:null,receiving:false,last:0};
+        return {key};
+    }
+    endPreview(){
+        const p=this.preview;
+        this.preview=null;
+        if(p&&p.receiving)p.receiving.destroy();
+    }
+    livePreview(){
+        const p=this.preview;
+        if(p&&(process.uptime()>=p.until||!this.token||this.phoneDisplay||!this.browser.gate.check().allowed))this.endPreview();
+        return this.preview;
+    }
+    previewFrame(key){
+        const p=this.livePreview();
+        if(!p||p.key!==key)throw Error('Preview ended');
+        const atlas=p.frame;
+        p.frame=null;
+        return atlas?{atlas}:{waiting:true};
+    }
+    receivePreview(req,res){
+        const p=this.livePreview();
+        const reply=status=>this.send(res,status,'');
+        if(!p||req.headers.origin||!same(req.headers['x-preview-key'],p.key))return reply(403);
+        if(req.headers['content-type']!=='application/octet-stream'||Number(req.headers['content-length'])!==ATLAS_BYTES)return reply(400);
+        if(p.receiving||p.last&&process.uptime()-p.last<0.05)return reply(429);
+        const picture=Buffer.allocUnsafe(ATLAS_BYTES);
+        let at=0;
+        p.receiving=req;
+        const clear=()=>{if(p.receiving===req)p.receiving=null;};
+        req.once('aborted',clear);
+        req.once('error',clear);
+        req.on('data',chunk=>{at+=chunk.copy(picture,at);});
+        req.once('end',()=>{
+            clear();
+            if(p!==this.livePreview()||at!==ATLAS_BYTES)return reply(403);
+            const first=!p.last;
+            p.last=process.uptime();
+            p.until=p.last+1;
+            p.frame=picture;
+            if(first)this.emit('remote',{event:'preview',key:p.key});
+            reply(204);
+        });
+    }
     expire(){
+        this.livePreview();
         const now=Date.now();
         if(this.token&&now-this.lastUse>IDLE_MS)this.stop('idle');
         if(this.phoneDisplay&&(now-this.displaySeen>=CLIENT_MS||!this.browser.gate.check().allowed))this.setPhoneDisplay(false);
@@ -106,6 +160,7 @@ class RemoteControl extends EventEmitter{
             this.timer=setInterval(()=>this.expire(),1000);
             if(this.timer.unref)this.timer.unref();
         }
+        this.endPreview();
         this.setPhoneDisplay(false);
         this.revokeTransfers();
         this.token=crypto.randomBytes(16).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -113,6 +168,7 @@ class RemoteControl extends EventEmitter{
         return this.status();
     }
     stop(reason){
+        this.endPreview();
         this.revision++;clearInterval(this.timer);this.timer=null;
         const was=!!this.token;this.token=null;this.clientSeen=0;
         this.setPhoneDisplay(false);
@@ -158,6 +214,7 @@ class RemoteControl extends EventEmitter{
             this.touch();
             return this.send(res,200,page.html(language),'text/html; charset=utf-8',{'Content-Language':language,Vary:'Accept-Language','Content-Security-Policy':"default-src 'none'; img-src 'self' blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'"});
         }
+        if(req.method==='POST'&&url.pathname==='/api/preview')return this.receivePreview(req,res);
         if(!this.authorized(req,url))return sendError(401,'Verbindung abgelaufen');
         const pairedToken=this.token,paired=()=>!!pairedToken&&this.token===pairedToken;
         if(req.headers.origin){let origin;try{origin=new (require('url').URL)(req.headers.origin);}catch(e){return sendError(403,'Fremder Ursprung');}if(origin.protocol!=='http:'||origin.host!==req.headers.host)return sendError(403,'Fremder Ursprung');}

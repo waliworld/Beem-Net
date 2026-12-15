@@ -140,7 +140,34 @@ mgu.run({async start(ctx){
     const canContinue=()=>!!(clusterPin&&clusterSource!=='maps'&&!closing&&!movie&&!phoneDisplay&&
         !admin.cluster&&parkedState().allowed&&!sourcePaused()&&
         (background||clusterVideo.layer)&&process.uptime()-clusterPin.last<2);
+    // A desktop picture is arbitrary content. It gets neither the passenger
+    // permission nor a background pin, even when the desktop runs a map.
+    let preview=null;
+    const previewAllowed=()=>panel==='remote'&&remoteState&&remoteState.active&&remoteState.address&&
+        !closing&&!movie&&!phoneDisplay&&!background&&!clusterStarting&&!clusterPin&&
+        clusterSource==='maps'&&gate.check().allowed&&parkedState().allowed;
+    function endPreview(){
+        if(!preview)return;
+        preview=null;
+        clusterVideo.stop();
+        browser.request('remotePreviewStop').catch(()=>{});
+    }
+    async function startPreview(){
+        if(preview||!previewAllowed()||clusterVideo.retiring)return;
+        const session=preview={until:process.uptime()+120};
+        clusterVideo.reset();
+        try{
+            const result=await browser.request('remotePreviewStart');
+            if(preview!==session)return;
+            if(!previewAllowed())return endPreview();
+            session.key=result.key;
+        }catch(error){endPreview();throw error;}
+    }
     async function captureCluster(){
+        if(preview){
+            const result=await browser.request('remotePreviewFrame',{binary:true,key:preview.key});
+            return result.waiting?'waiting':result.atlas;
+        }
         const pin=clusterPin,tab=activeTab,id=watchVideo(),socket=clusterVideo.socket;
         const atlas=await browser.clusterVideoFrame(pin?pin.tab:undefined);
         if(socket!==clusterVideo.socket||clusterPin!==pin)return;
@@ -154,13 +181,14 @@ mgu.run({async start(ctx){
         return atlas;
     }
     const clusterVideo=new ClusterVideo({
-        followMaps:()=>clusterSource==='follow',
+        followMaps:()=>!!preview||clusterSource==='follow',
+        frameLimit:()=>preview?12:0,
         standalone:()=>clusterSource==='slot',
-        allowed:()=>clusterSource!=='maps'&&!phoneDisplay&&!closing&&!movie&&(background||gate.check().allowed)&&clusterAllowed()&&
+        allowed:()=>preview?preview.ready&&previewAllowed():clusterSource!=='maps'&&!phoneDisplay&&!closing&&!movie&&(background||gate.check().allowed)&&clusterAllowed()&&
             (clusterPin?!sourcePaused():!background&&!panel&&!nativePrompt()&&media.fullscreen&&!media.paused&&!!watchVideo()),
         capture:captureCluster,
         failed:reason=>{
-            releasePin();clusterSource='maps';note(clusterReasonText(reason));
+            endPreview();releasePin();clusterSource='maps';note(clusterReasonText(reason));
         }
     });
     clusterVideo.setSize(store.data.clusterSize);
@@ -169,7 +197,7 @@ mgu.run({async start(ctx){
         clusterPin=null;
         if(!background&&browser.child)browser.request('releaseClusterSource').catch(()=>{});
     }
-    function returnToMaps(reason){releasePin();clusterSource='maps';clusterVideo.stop(reason);}
+    function returnToMaps(reason){endPreview();releasePin();clusterSource='maps';clusterVideo.stop(reason);}
     async function quickCluster(){
         if(clusterStarting)return;
         if(clusterPin||clusterSource!=='maps'&&(media.fullscreen||playbackIssues[media.issue])){returnToMaps();showMedia();return;}
@@ -584,6 +612,13 @@ mgu.run({async start(ctx){
         if(clusterSource!=='maps'&&(!v&&!background||!clusterAllowed())){
             returnToMaps(v?'park-required':'app-hidden');
         }
+        if(preview){
+            const failure=clusterVideo.lastStop;
+            if(!previewAllowed()||failure||!preview.ready&&process.uptime()>=preview.until){
+                endPreview();
+                if(failure)note(clusterReasonText(failure.reason));
+            }
+        }
         clusterVideo.update();
         if(movie&&(!picture||!nativeBridge.movieSupported(ctx.display)))closeMovie();
         if(!picture&&hadPicturePermission){page=null;finger=null;browser.cancelController();}
@@ -608,6 +643,14 @@ mgu.run({async start(ctx){
     browser.on('started',()=>{landing=!currentURL;resized='';activity();safe(()=>syncPreferences(locale.language));safe(async()=>setPrivacyState(await browser.request('privacyStatus')));});
     browser.on('remote',v=>{
         if(!v)return;
+        if(v.event==='preview'){
+            if(preview&&preview.key&&preview.key===v.key&&previewAllowed()){
+                preview.ready=true;
+                clusterVideo.update();
+            }
+            return;
+        }
+        if(v.event==='connected'||v.event==='opened'||v.event==='display'||v.event==='stopped')endPreview();
         if(v.event==='connected'){if(remoteState)remoteState.phoneConnected=true;note('Handy verbunden');if(panel==='remote'){panel=null;landing=landing&&!currentURL;}}
         else if(v.event==='opened'){note('Link vom Handy geöffnet');if(panel==='remote'||panel==='maps'){panel=null;keyboard=null;draft='';}}
         else if(v.event==='display')setPhoneDisplay(v.phoneDisplay===true);
@@ -681,7 +724,7 @@ mgu.run({async start(ctx){
         releaseStream(false);
         resumeAtSecond=0;
         if(onSource())returnToMaps();
-        else if(!clusterPin)clusterVideo.stop();
+        else if(!clusterPin&&!preview)clusterVideo.stop();
         resetVideoPressure();failedSize='';resizeRetry=resizeFailures=0;currentURL=url;landing=false;store.visit(url,'');
         if(!keyboard&&!panel&&!nativePrompt()&&!findBar){
             webMode='scroll';editable=false;
@@ -912,6 +955,17 @@ mgu.run({async start(ctx){
             c.text(s.error||'Die Handy-Steuerung ist ausgeschaltet.',65,170,22,C.warning);
             c.text('Handy und BMW müssen im selben WLAN sein, z. B. über den Hotspot des Handys.',65,206,19,C.muted);
             button(c,64,240,320,44,'Erneut versuchen',()=>openRemote(true),'remote-retry',{primary:true});
+        }else if(preview){
+            c.text('Tab-Vorschau im Kombi · Nur in P',64,178,28,C.text);
+            if(preview.ready){
+                c.text(clusterReasonText(clusterVideo.status().reason),64,240,24,C.accent);
+            }else if(preview.key){
+                c.text('Auf dem Computer im selben privaten WLAN starten',64,226,21,C.muted);
+                c.text('node dev/tab-preview.js '+s.address,64,270,25,C.text,{literal:true});
+                c.text(preview.key.match(/.{4}/g).join('  '),64,330,34,C.accent,{literal:true});
+                c.text('Code zwei Minuten gültig. Nur den gewünschten Tab teilen.',64,370,19,C.muted);
+            }
+            button(c,64,bottom-60,328,42,'Vorschau beenden',endPreview,'remote-preview-stop',{primary:true});
         }else{
             const side=300,x=64,y=140;
             c.roundRect(x-8,y-8,side+16,side+16,12,'#ffffff');
@@ -926,8 +980,9 @@ mgu.run({async start(ctx){
             c.text('Endet nach 30 Minuten ohne Nutzung. Ein neuer Code macht den alten ungültig.',tx,386,17,C.muted);
             button(c,tx,bottom-60,280,42,'Neuer Code',()=>openRemote(true),'remote-new');
             button(c,tx+296,bottom-60,300,42,'Verbindung beenden',stopRemote,'remote-stop');
+            button(c,tx+610,bottom-60,242,42,'PC-Tab · Nur in P',startPreview,'remote-preview',{enabled:!!previewAllowed()&&!clusterVideo.retiring,size:18});
         }
-        button(c,1288,bottom-60,246,42,'Zurueck',()=>backFromPanel(remoteBack,'remote'),'remote-back');
+        button(c,1288,bottom-60,246,42,'Zurueck',()=>{endPreview();backFromPanel(remoteBack,'remote');},'remote-back');
     }
     async function openPrivacy(){panel='privacy';keyboard=null;webMode=false;reading=false;privacyBusy=true;activity();try{setPrivacyState(await browser.request('privacyStatus'));}finally{privacyBusy=false;}}
     async function changePrivacy(name){privacyBusy=true;try{const prefs={};prefs[name]=!privacyState[name];setPrivacyState(await browser.request('privacyConfigure',{prefs}));}finally{privacyBusy=false;}}
