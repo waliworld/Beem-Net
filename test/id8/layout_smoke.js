@@ -244,33 +244,6 @@ function checkMovieRenderer() {
     for(let i=0;i<6;i++){stopped();if(i<5)await sleep(1020);}
     await hu.loopFn();
     assert(!target('admin-source'),'PIN and zero speed alone cannot select a cluster source');
-    await press('admin-lock');await press('admin-back');
-    const beforeTestRequest=browser.request;
-    browser.request=function(op){
-        return op==='mediaCapabilities'?Promise.resolve({mediaEnabled:true}):beforeTestRequest.apply(this,arguments);
-    };
-    await press('streaming-settings');await press('cluster-video-toggle');
-    assert(!target('source-follow'));
-    await press('test-cluster');await press('admin-digit-2');await press('admin-back');
-    assert(target('source-maps')&&!target('source-follow'),'Cancelling the PIN returns without starting the test');
-    stopped();await press('test-cluster');
-    for(const digit of '1111')await press('admin-digit-'+digit);
-    await press('admin-unlock');assert(target('admin-digit-1')&&!target('source-follow'));
-    await unlock();
-    assert(target('source-follow')&&disp.focusKey==='tgt:test-cluster','Unlock returns to the requested cluster test');
-    await press('test-cluster');assert(!target('source-follow'),'End test immediately removes video sources');
-    await press('source-back');await press('streaming-back');await press('admin-settings');
-    await press('admin-lock');await press('admin-back');
-    stopped();await press('streaming-settings');await press('passenger-video-settings');
-    await press('test-passenger');await unlock();
-    assert(target('test-passenger')&&!target('passenger-video-ack'),'The test never grants the persistent passenger setting');
-    await press('passenger-video-back');await press('streaming-back');await press('settings-done');
-    assert(displayedPicture(),'The requested passenger test resumed');
-    stopped();await press('settings');await press('admin-settings');
-    assert(!target('admin-source'),'Passenger test did not enable cluster output');
-    await press('admin-passenger');
-    browser.request=beforeTestRequest;
-    console.log('ok   local PIN resumes only the requested test and respects cancellation');
     await press('admin-cluster');await press('admin-source');
     await press('source-follow');await press('admin-passenger');
     await press('admin-back');await press('settings-done');
@@ -469,7 +442,6 @@ function checkMovieRenderer() {
     await press('streaming-settings');
     await press('cluster-video-toggle');
     assert(target('source-maps'),'navigation can be selected outside Park');
-    assert(!target('test-cluster'),'Drive prevents starting the cluster test');
     assert.equal(target('source-follow'),undefined);
     assert.equal(target('source-host'),undefined);
     assert.equal(target('source-slot'),undefined);
@@ -482,7 +454,6 @@ function checkMovieRenderer() {
     await press('settings-done');
     await leavePark();
     await passengerSettings();
-    assert(!target('test-passenger'),'Drive prevents starting the passenger test');
     assert.equal(target('passenger-video-ack'), undefined, 'the acknowledgement can only be enabled in Park');
     await confirmPark(true);
     await press('passenger-video-ack');
@@ -543,18 +514,6 @@ function checkMovieRenderer() {
     await press('remote-back');await press('settings-done');
     browser.request=normalRequest;
     console.log('ok   desktop tab stops on Drive and cannot resume with the old code');
-    // Keep an old Unlock callback to model a tap in flight across a gear change.
-    gearNow.DataPowerTrain2({statusGearSelectionDrive:3});
-    for(let i=0;i<5;i++){zero();await sleep(1020);}
-    zero();await passengerSettings();await press('test-passenger');
-    for(const digit of '2463')await press('admin-digit-'+digit);
-    const staleUnlock=target('admin-unlock');
-    gearNow.DataPowerTrain2({statusGearSelectionDrive:5});
-    await staleUnlock.run();await draw();
-    assert(target('passenger-video-back')&&!target('test-passenger')&&!target('admin-lock'));
-    await press('passenger-video-back');await press('streaming-back');await press('admin-settings');
-    assert(target('admin-digit-1')&&!target('admin-unlock'),'A queued PIN submission cannot outlive the request');
-    await press('admin-back');await press('settings-done');
     gearNow.DataPowerTrain2({statusGearSelectionDrive:3});
     for(let i=0;i<3;i++){zero();await sleep(1020);}
     zero();feed=null;

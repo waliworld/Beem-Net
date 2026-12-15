@@ -206,8 +206,6 @@ class RemoteControl extends EventEmitter{
         const sendError=(status,message,extra)=>this.send(res,status,Object.assign({error:localize(message)},extra));
         let url;try{url=new (require('url').URL)(req.url,'http://remote.invalid');}catch(e){return sendError(400,'bad request');}
         if(!privateAddress(req.socket.remoteAddress))return sendError(403,'forbidden');
-        // A returning phone must not renew an expired pairing between timer ticks.
-        if(this.token&&Date.now()-this.lastUse>IDLE_MS)this.stop('idle');
         if(!this.token)return this.send(res,404,localize('Diese Verbindung ist beendet. Am Browser einen neuen QR-Code anzeigen.'),'text/plain; charset=utf-8');
         if(req.method==='GET'&&url.pathname==='/favicon.ico')return this.send(res,204,'');
         const parts=url.pathname.split('/');
@@ -270,7 +268,6 @@ class RemoteControl extends EventEmitter{
     }
     state(language='en'){
         const b=this.browser,allowed=!!(b.gate&&b.gate.check().allowed);
-        if(!allowed)return {running:false,foreground:false,phoneDisplay:false,displayRevision:this.displayRevision,tabs:[],frame:0};
         if(typeof b.fileStatus==='function')this.view.files=b.fileStatus();
         const files=this.view.files;
         const view=Object.assign({},this.view);
@@ -281,7 +278,6 @@ class RemoteControl extends EventEmitter{
     async action(m){
         if(!m||typeof m!=='object'||typeof m.op!=='string')throw new Error('Ungültige Aktion');
         const b=this.browser;
-        b.requireAllowed();
         switch(m.op){
             case 'phoneDisplay':
                 if(typeof m.enabled!=='boolean')throw Error('Ungültige Aktion');

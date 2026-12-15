@@ -10,13 +10,7 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.32** · Start a [stationary cluster or passenger test](docs/cluster-media-handoff.md#admin-mode)
-directly from **Media & Streaming**. Enter the development PIN on iDrive and
-Beem-Net returns to the selected test if vehicle readings still allow it.
-The phone remote pauses while hidden and verifies the pairing before showing
-the picture again.
-
-**1.2.31** · [Preview a desktop tab](docs/tab-preview.md) on the
+**New in 1.2.31** · [Preview a desktop tab](docs/tab-preview.md) on the
 cluster while parked. The [optional computer helper](https://github.com/waliworld/Beem-Net/releases/download/catalog/beem-tab-preview.zip)
 can share a browser tab such as an Android emulator. Android runs on the
 computer. Waze and vehicle GPS in the emulator remain unverified.
@@ -162,11 +156,6 @@ Beem-Net 1.2.5 loads saved background tabs on demand, avoids repeated renderer s
 The QR phone remote supports English and German and uses the phone browser’s language preference.
 
 Rotate the phone for a wider live preview. **Use phone display** pauses the picture on iDrive while you control the same browser session from the phone. Select **Show on iDrive** on either screen to return to the current page. Phone display starts off and ends when the phone disconnects.
-
-When the phone browser reports that the page is hidden, Beem-Net stops polling,
-clears the live preview and clears typed password fields. Return to the page
-after unlocking your phone. If the pairing expired or you requested another
-code, scan a new QR on iDrive. Phone takeover ends the local admin session.
 
 Beem-Net shows the browser picture in Park by default. Version 1.2.3 keeps the center picture available
 when the car confirms Park and the live speed signal stays at zero without repeating the reading. For passengers, open **Settings → Media &

@@ -261,16 +261,11 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     browser.emit('remote',{event:'connected'});tick();assert(!frame.targets.some(t=>t.key==='remote-stop'),'panel closes when the phone connects');
     const remotePage={width:32,height:16,rgba:Buffer.alloc(32*16*4,128)};
     browser.emit('frame',remotePage);tick();assert(frame.images.has(700));
-    await press('settings');await press('admin-settings');
-    for(const digit of '2463')await press('admin-digit-'+digit);
-    await press('admin-unlock');assert(frame.targets.some(t=>t.key==='admin-lock'));
     browser.emit('remote',{event:'display',phoneDisplay:true});tick();
     assert.deepEqual(frame.targets.map(t=>t.key),['remote-display-return'],'iDrive keeps an escape control while the phone owns the display');
     browser.emit('frame',remotePage);tick();assert(!frame.images.has(700),'An in-flight picture cannot show during takeover');
     await press('remote-display-return');browser.emit('frame',remotePage);tick();assert(frame.images.has(700),'Returning to iDrive restores the browser picture');
-    await press('settings');await press('admin-settings');
-    assert(frame.targets.some(t=>t.key==='admin-digit-1'),'Phone takeover clears the local admin session');
-    await press('admin-back');await press('remote-settings');await new Promise(r=>setImmediate(r));tick();await press('remote-stop');assert.equal(browser.remote.active,false);
+    await press('settings');await press('remote-settings');await new Promise(r=>setImmediate(r));tick();await press('remote-stop');assert.equal(browser.remote.active,false);
     await press('block-ads');assert.equal(browser.calls[browser.calls.length-1],'block-true');await press('block-ads');assert.equal(browser.calls[browser.calls.length-1],'block-false');await press('settings-done');
     await press('settings');await press('streaming-settings');
     checkTargets();

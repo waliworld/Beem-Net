@@ -8,7 +8,7 @@ class DisplayAdmin {
         this.clock=clock||(()=>process.uptime()*1000);
         this.failures=0;this.retryAt=0;this.lock();
     }
-    clear(){this.digits='';this.wrong=false;this.pending=null;}
+    clear(){this.digits='';this.wrong=false;}
     lock(){
         this.clear();this.until=0;this.cluster=false;this.passenger=false;
     }
@@ -19,35 +19,22 @@ class DisplayAdmin {
         this.wrong=false;this.digits+=value;
     }
     erase(){this.wrong=false;this.digits=this.digits.slice(0,-1);}
-    // Remember only an explicit local request to start one stationary test.
-    // An ordinary settings unlock has no implied action.
-    requestTest(name,s){
-        if(this.until||this.retry()||!this.eligible(s)||(name!=='cluster'&&name!=='passenger'))return false;
-        this.clear();
-        this.pending=name;
-        return true;
-    }
-    unlock(s){
+    unlock(){
         if(this.retry()||this.until||this.digits.length!==4)return false;
-        const pending=this.pending;
-        if(pending&&(!s||!this.eligible(s))){this.clear();return false;}
         const ok=this.digits==='2463';
-        this.digits='';
+        this.clear();
         if(!ok){
             this.wrong=true;
-            if(++this.failures>=3){this.retryAt=this.clock()+RETRY_MS;this.failures=0;this.pending=null;}
+            if(++this.failures>=3){this.retryAt=this.clock()+RETRY_MS;this.failures=0;}
             return false;
         }
-        this.clear();
         this.failures=0;this.until=this.clock()+SESSION_MS;
-        if(pending)this[pending]=true;
         return true;
     }
     eligible(s){
         return s.signalsLive===true&&s.stationary===true&&s.speed===0&&s.gear!==false&&!s.conflict&&!s.uncertain;
     }
     sync(s){
-        if(this.pending&&!this.eligible(s))this.clear();
         if(!this.until)return;
         if(this.clock()>=this.until||((this.cluster||this.passenger)&&!this.eligible(s)))this.lock();
     }

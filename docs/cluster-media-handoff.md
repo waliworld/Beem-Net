@@ -101,23 +101,6 @@ reading age, model and iDrive version before leaving the screen.
 
 ## Admin mode
 
-### Start one test from the media controls
-
-With the car secured and stationary, open **Settings → Media & Streaming**.
-Choose **Cluster → Start cluster test** or **Passenger video → Start passenger
-test**. The panel shows the reason if the vehicle readings prevent a test.
-If prompted, enter the local development PIN and select **Unlock**. Beem-Net
-checks the vehicle readings again, enables only the selected test and returns
-to that panel. Choose a cluster layout separately. The passenger test leaves
-the saved passenger acknowledgement unchanged.
-
-**Back** cancels a pending request. A change in speed, incompatible gear or loss
-of a required signal cancels the request even if you already typed the PIN.
-The test cannot restart when signals recover. Select **End cluster test** or
-**End passenger test** to stop just that test. **Lock now** ends both.
-
-### Review signals and manage both tests
-
 In Settings, **Admin mode** is immediately to the left of **Done**.
 See the [iDrive 7 settings screen](media/admin-settings.png) and the
 [iDrive 8 PIN keypad](media/admin-pin.png) rendered by the head-unit simulator.
@@ -133,32 +116,9 @@ See the [iDrive 7 settings screen](media/admin-settings.png) and the
    For the cluster, select the layout using the cluster button, then return to playback.
    The existing Maps handoff and video compatibility requirements still apply.
 4. Select **Lock now** to end the session. It also ends after five minutes or when the
-   app leaves the foreground or transfers control to the phone. Motion, a non-Park gear or loss of valid readings cancels
+   app leaves the foreground. Motion, a non-Park gear or loss of valid readings cancels
    active tests. The app discards test permissions and releases the test's cluster source.
    The saved passenger acknowledgement stays unchanged.
-
-### What each unlock controls
-
-The shared development PIN is visible in the source. It prevents accidental
-activation and does not establish a person's identity or an enrolled device
-role. No device enrollment is needed for the two local tests.
-
-| Action | Requirement and behavior |
-| --- | --- |
-| Start a test from the paired phone | Admin actions are local to iDrive. The phone API has no admin command. |
-| Resume the phone remote after unlocking | The browser must make the page visible and the server must accept the existing pairing. A hidden page stops requesting frames and session updates. A new QR invalidates the old link. |
-| Present a system unlock dialog or place controls on an OS lock screen | The [pinned app kit](https://github.com/cauliflowermossgrape/idrive7-apps/blob/f54fc279d309ca12eba129b676d755c6f02f5a06/kit/runtime/mgu.js#L364) exposes app visibility and focus. The kit and [app manifest](../apps/mgu_browser/app.json) provide no OS unlock, managed-role enrollment or lock-screen control interface for Beem-Net. A supported interface from the platform would be required. |
-| Keep playback after hiding Beem-Net | The backend permits an already established parked video source to continue on its original tab. It ends phone control and rejects general browser commands in this state. Admin tests and PC tab previews require the foreground. |
-| Show unrestricted entertainment on the cluster or HUD in motion | Beem-Net checks vehicle eligibility independently of the PIN in [DisplayAdmin](../src/display_admin.js), [ParkGate](../src/park_gate.js) and the [frontend](../apps/mgu_browser/chromium_frontend.js). Unlocking does not grant moving-video permission. The iDrive 8 renderer path accepts only the advertised map slot. |
-| Return to navigation | **Waze / Navigation** releases the Beem-Net video output. MGU Maps and a compatible phone projection service supply the map independently. |
-
-Phone page visibility can change when switching tabs or locking the phone.
-The web remote cannot determine which occurred. It clears the image and
-password inputs and checks the connection again on return. If the phone
-stops requesting visible frames for eight seconds, takeover expires. After
-30 minutes without requests the pairing expires. Hardware validation should
-include a phone lock and unlock, an expired pairing, and focus changes on
-both iDrive versions.
 
 [Map-side contract](https://github.com/waliworld/Faster-ida/blob/05655f0ecb07ad97f2ed490051e0930aa8af4dd9/docs/beem-net-media.md) · [Renderer protocol](https://github.com/waliworld/Faster-ida/blob/05655f0ecb07ad97f2ed490051e0930aa8af4dd9/native/cluster-render/PROTOCOL.md)
 

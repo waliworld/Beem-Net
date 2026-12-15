@@ -8,16 +8,9 @@ const state={running:true,foreground:true,phoneDisplay:false,displayRevision:0,e
 let scrollInFlight=0,maxScrollInFlight=0;
 function remove(dir){for(const n of fs.readdirSync(dir)){const f=path.join(dir,n),s=fs.lstatSync(f);if(s.isDirectory()&&!s.isSymbolicLink())remove(f);else fs.unlinkSync(f);}fs.rmdirSync(dir);}
 function image(){const chunk=(name,data)=>{const type=Buffer.from(name),head=Buffer.alloc(4),tail=Buffer.alloc(4);head.writeUInt32BE(data.length);tail.writeUInt32BE(PNG.crc(Buffer.concat([type,data])));return Buffer.concat([head,type,data,tail]);};const h=Buffer.alloc(13);h.writeUInt32BE(960);h.writeUInt32BE(288,4);h[8]=8;h[9]=2;const rows=Buffer.alloc((960*3+1)*288,42);for(let y=0;y<288;y++)rows[y*(960*3+1)]=0;return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',zlib.deflateSync(rows)),chunk('IEND',Buffer.alloc(0))]);}
-let stateRequests=0,holdState=false,releaseState=null,expired=false;
 const png=image(),server=http.createServer((req,res)=>{
  if(req.url==='/r/audit-token'){res.writeHead(200,{'Content-Type':'text/html'});res.end(Page.html());return;}
- if(req.url==='/api/state'){
-    stateRequests++;
-    assert.equal(req.headers['x-remote-token'],'audit-token');
-    const send=()=>{res.writeHead(expired?401:200,{'Content-Type':'application/json'});res.end(JSON.stringify(expired?{}:state));};
-    if(holdState)releaseState=send;else send();
-    return;
- }
+ if(req.url==='/api/state'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify(state));return;}
  if(req.url==='/api/frame'){frameRequests++;if(req.headers['if-none-match']==='"fixture1"'){conditionalFrames++;res.writeHead(304,{ETag:'"fixture1"'});res.end();}else{res.writeHead(200,{'Content-Type':'image/png',ETag:'"fixture1"'});res.end(png);}return;}
  if(req.url==='/api/action'){let body='';req.on('data',x=>body+=x);req.on('end',()=>{
     const m=JSON.parse(body);assert.equal(req.headers['x-remote-token'],'audit-token');actions.push(m);
@@ -82,26 +75,5 @@ async function click(selector){const r=await rect(selector);await b.tap(r.x+r.w/
  await until(()=>conditionalFrames>0,'Phone preview did not reuse ETag for an unchanged frame');assert.equal(errors.length,0,'Phone UI must have no uncaught JavaScript errors');assert(await value('document.documentElement.scrollWidth<=innerWidth'),'Phone controls must fit the mobile width');
  await value('document.querySelector("#texttitle").scrollIntoView({block:"start"});true');const fields=await b.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(process.env.MGU_PHONE_FIELDS_SCREENSHOT||'/tmp/mgu-remote-input-fields.png',Buffer.from(fields.data,'base64'));
  await value('scrollTo(0,0);true');const shot=await b.send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(process.env.MGU_PHONE_SCREENSHOT||'/tmp/mgu-remote-input-mobile.png',Buffer.from(shot.data,'base64'));
- // Simulate the page lifecycle independently of the test machine's window manager.
- const hidden=flag=>value('(()=>{Object.defineProperty(document,"hidden",{value:'+flag+',configurable:true});document.dispatchEvent(new Event("visibilitychange"));return true;})()');
- await value('document.querySelector("#secret").value="fixture";document.querySelector("#web-auth-password").value="fixture";true');
- await hidden(true);
- assert(await value('document.querySelector("main").inert&&!document.querySelector("#shot").hasAttribute("src")&&!document.querySelector("#secret").value&&!document.querySelector("#web-auth-password").value'));
- await pause(180);
- const before=[stateRequests,frameRequests,actions.length];
- await value('document.querySelector("#open").click();document.querySelector("#web-find-next").click();true');
- await pause(1600);
- assert.deepEqual([stateRequests,frameRequests,actions.length],before,'Hidden phone does not poll or issue commands');
- holdState=true;await hidden(false);
- await until(()=>!!releaseState,'No session check on return');
- assert.equal(frameRequests,before[1],'No preview until the pairing is checked');
- await hidden(true);holdState=false;releaseState();await pause(180);
- assert.equal(frameRequests,before[1],'Late state reply cannot reopen a hidden phone');
- await hidden(false);
- await until(()=>value('!document.querySelector("main").inert&&document.querySelector("#shot").naturalWidth===960'),'Verified phone did not resume');
- await hidden(true);expired=true;await hidden(false);
- await until(()=>value('document.querySelector("#pairing").textContent.includes("new QR code")'),'Expired QR did not require a fresh pairing');
- assert(await value('document.querySelector("main").inert&&!document.querySelector("#shot").hasAttribute("src")'));
- assert.equal(errors.length,0);
  console.log('REMOTE_INPUT_PAGE_RESULT '+JSON.stringify({success:true,viewport:{width:414,height:700},actions:actions.map(a=>a.op),frameRequests,conditionalFrames,scriptErrors:errors.length,codec:b.performance.codec}));
 }finally{if(phoneTarget&&engine.pipe&&!engine.pipe.closed)await engine.pipe.send('Target.closeTarget',{targetId:phoneTarget}).catch(()=>{});engine.destroy();await engine.closing;for(const s of sockets)s.destroy();if(server.listening)await new Promise(r=>server.close(r));remove(root);}})().catch(e=>{console.error(e.stack);process.exitCode=1;});
