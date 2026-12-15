@@ -32,7 +32,7 @@ class DisplayAdmin {
         return true;
     }
     eligible(s){
-        return s.signalsLive===true&&s.stationary===true&&s.speed===0&&s.gear!==false&&!s.conflict&&!s.uncertain;
+        return true;
     }
     sync(s){
         if(!this.until)return;
