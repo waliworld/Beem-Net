@@ -28,6 +28,10 @@ class WebVideo {
         const s=this.active;
         if(!s)return false;
         try{
+            // The renderer keeps displaying the last complete surface.
+            // Identical browser paints need neither JPEG conversion nor a
+            // shared-memory write. A reopened layer has no previous frame.
+            if(s.jpeg&&s.jpeg.equals(jpeg))return true;
             // Allocate only on entry. Subsequent frames reuse the same planes.
             if(!s.buffer)s.buffer=Buffer.allocUnsafe(1280*720*3/2);
             const shape=this.codec.decode(jpeg,s.buffer);
@@ -40,6 +44,7 @@ class WebVideo {
                 s.pixels=s.buffer.slice(0,s.writer.frameSize);
             }
             s.writer.write(s.pixels);
+            if(Buffer.isBuffer(jpeg))s.jpeg=jpeg;
             if(first)this.notify({token:s.token,ready:true});
             return true;
         }catch(ignore){

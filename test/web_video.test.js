@@ -66,3 +66,14 @@ test('A direct MP4 can restore its playhead once after a network error without t
         assert.equal(check(v,true,false),'network');assert.equal(loads,1);
     }
 });
+
+test('A repeated fullscreen JPEG keeps the published slot and skips redundant conversions',()=>{
+    const surface=createSurface();let reads=0;
+    const layer=new WebVideo(process.getuid(),()=>{},{decode(jpeg,out){reads++;out.fill(42);return 64<<16|48;}});
+    try{
+        layer.open(surface.token);
+        for(const id of [1,1,1,2,2])assert(layer.write(Buffer.from([id])));
+        assert.equal(reads,2);
+        assert.equal(fs.readFileSync(surface.path).readUInt32LE(16),2);
+    }finally{layer.close();surface.remove();}
+});

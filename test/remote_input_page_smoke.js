@@ -37,6 +37,10 @@ async function click(selector){const r=await rect(selector);await b.tap(r.x+r.w/
  await until(()=>value('document.querySelector("#status")&&document.querySelector("#status").textContent==="Connected"&&document.querySelector("#shot").naturalWidth===960'),'Phone UI did not render its active preview');assert.equal(await value('document.title'),'Beem-Net phone remote');
  await b.send('Emulation.setDeviceMetricsOverride',{width:844,height:390,deviceScaleFactor:1,mobile:true,screenOrientation:{type:'landscapePrimary',angle:90}});
  b.viewport={width:844,height:390};
+ assert(await value('document.getElementById("drive-waze").disabled'));
+ await value('(()=>{const q=document.getElementById("area");q.value="Paris, France";q.dispatchEvent(new Event("input"));document.getElementById("car-waze").click();return true;})()');
+ await until(()=>actions.some(a=>a.op==='open'),'Phone did not send the selected area');
+ assert.deepEqual(actions.find(a=>a.op==='open'),{op:'open',url:'https://www.waze.com/live-map/directions?q=Paris%2C%20France',newTab:true});
  const landscape=await value('(()=>{const r=document.querySelector("#screen").getBoundingClientRect();return {w:r.width,h:r.height,y:r.y};})()');
  assert(landscape.w>=800&&landscape.y<100&&landscape.y+landscape.h<=390,'Landscape makes the preview the main, fully visible part of the layout');
  assert(await value('document.documentElement.scrollWidth<=innerWidth'),'Landscape fits without sideways scrolling');

@@ -43,6 +43,10 @@ const vehicleAudio=dynamic||Number.isInteger(audioGid)&&audioGid>0&&audioGid<=65
 // A paired phone also consumes the screencast while menus cover the page.
 const browser=new Browser({gate,
     videoOutput:jpeg=>!!(webVideo.active&&owner&&!owner.holdFrames&&!clusterOnly&&gate.check().allowed&&webVideo.write(jpeg)),frameReady:()=>frameSender.canSend()&&(!owner.holdFrames||!!remote.token),mediaDisabled:false,
+    // A paired phone consumes compressed images. A covered or busy
+    // center display does not need a second decode and pixel upload.
+    previewOnly:()=>!!(owner&&owner.holdFrames&&remote.token&&!clusterOnly),
+    frameHeld:()=>!!(owner&&(owner.holdFrames||clusterOnly)),
     keepFrameCurrent:()=>!!(owner&&owner.holdFrames&&!clusterOnly),
     cdmConfig:'/var/opt/mgu-browser/cdm.json',cdmBundledDirectory:path.join(__dirname,'..','WidevineCdm'),
     cdmStoreRoot:'/var/opt/beem-net-cdm',cdmPackageRoot:'/var/opt/beem-net-widevine',
@@ -60,6 +64,7 @@ const movie=new NativeMovie({uid:APP_UID,decoders:'/var/opt/mgu-browser/native-c
     ended:value=>{if(phase==='movie'){phase='idle';status();}if(owner)owner.json({event:'movieEnded',value});}});
 remote.on('remote',value=>{
     if(owner)owner.json({event:'remote',value});
+    if(value.event==='connected')browser.frontendDrained();
     if(value.event==='display'){frameSender.reset();browser.setPhoneDisplay(value.phoneDisplay);}
 });
 browser.on('media',m=>{

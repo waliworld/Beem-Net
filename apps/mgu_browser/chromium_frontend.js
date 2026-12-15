@@ -8,14 +8,14 @@ const {BrowserState,inputURL,ZOOMS}=require('./browser_state'),icon=require('./b
 const {BrowserLocale}=require('./browser_locale');
 const VehicleAudio=require('./browser_vehicle_audio');
 const shutdown=require('./browser_shutdown');
-const QR=require('./qr_code');
+const QR=require('./qr_code'),mapLinks=require('./map_links');
 const BrowserChrome=require('./browser_chrome');
 const {createSurface}=require('./movie_surface');
 const ClusterVideo=require('./cluster_video'),{youtubeVideoURL}=require('./cluster_video_source');
 const {URL}=require('url');
 // W: the page's logical width - 1600 as the browser was laid out; wider where the screen is (iDrive 8: 1960),
 // set from the layout before each frame, so the bar, the tabs and the page reach from edge to edge
-let W=1600;const H=520,IMAGE=700,QR_IMAGE=701,BAR=68,TABS=50,SIDE=600,TOOL=52;
+let W=1600;const H=520,IMAGE=700,QR_IMAGE=701,ROUTE_IMAGE=702,BAR=68,TABS=50,SIDE=600,TOOL=52;
 const {colors:C,surfaces,fit}=require('./browser_theme');
 const displayURL=value=>String(value||'').replace(/^https:\/\//,'').split(/[?#]/)[0];
 mgu.run({async start(ctx){
@@ -92,6 +92,7 @@ mgu.run({async start(ctx){
         unavailable:'Die Verbindung zu Maps on Cluster ist nicht verfügbar.'
     };
     const clusterReasonText=reason=>clusterReasons[reason]||'Kombi-Video ist hier nicht verfügbar.';
+    let rendererSnapshot=null;
     let mediaCaps=null,mediaBusy=false,audioBusy=false;
     let vehicleAudioStatus={reason:'idle'},audioWanted=false,audioSync=null,audioNote='',audioRetries=0,audioRetryTimer=null,audioKnownUntil=0,audioUnknownTimer=null;
     let wifiNetworks=[],wifiScanning=false,wifiScanError='',wifiOffset=0,wifiStatusWork=null,wifiRevision=0;
@@ -384,7 +385,12 @@ mgu.run({async start(ctx){
         keyboard=structured?'structured':'text';if(structured){draft='';replaceDraft=false;}panel=null;keyMode=structured?'123':'abc';webMode=false;reading=false;activity();
         if(ctx.display)ctx.display.focusKey='tgt:key-0-0';
     }
-    function dismissKeyboard(){browser.cancelController();if(keyboard==='wifi-password'||String(keyboard).indexOf('vault-')===0||String(keyboard).indexOf('browser-auth-')===0){draft='';vaultSetup='';keyboardAuthId='';}keyboard=null;replaceDraft=false;webMode=false;if(ctx.display)ctx.display.focusKey='tgt:urlbar';activity();}
+    function dismissKeyboard(){
+        if(keyboard==='area'||keyboard==='destination'){
+            if(ctx.display)ctx.display.focusKey='tgt:map-'+keyboard;
+            keyboard=null;draft='';replaceDraft=false;activity();return;
+        }
+        browser.cancelController();if(keyboard==='wifi-password'||String(keyboard).indexOf('vault-')===0||String(keyboard).indexOf('browser-auth-')===0){draft='';vaultSetup='';keyboardAuthId='';}keyboard=null;replaceDraft=false;webMode=false;if(ctx.display)ctx.display.focusKey='tgt:urlbar';activity();}
     async function type(value){
         activity();if(keyboard==='text')return browser.text(value);
         if(replaceDraft){draft='';replaceDraft=false;}draft=(draft+value).slice(0,2048);
@@ -405,6 +411,16 @@ mgu.run({async start(ctx){
         if(keyboard==='wifi-ssid'||keyboard==='wifi-password'){
             if(keyboard==='wifi-ssid')wifiSSID=draft;else wifiPassword=draft;
             draft='';keyboard=null;activity();return;
+        }
+        if(keyboard==='area'||keyboard==='destination'){
+            const value=draft.trim();
+            if(!mapLinks(keyboard==='area'?value:area,keyboard==='area'?'':value)){
+                note(locale.language.startsWith('de')?'Gebiet und Ziel prüfen':'Check your area and destination');return;
+            }
+            if(keyboard==='area'){if(area!==value)destination='';area=value;}else destination=value;
+            draft='';keyboard=null;replaceDraft=false;
+            if(ctx.display)ctx.display.focusKey='tgt:map-destination';
+            return;
         }
         if(keyboard==='homepage'){
             const url=draft.trim()?inputURL(draft):'';if(draft.trim()&&!url){note('Startseitenadresse pruefen');return;}
@@ -532,7 +548,7 @@ mgu.run({async start(ctx){
         lastWebDraw=lastMenuKey=null;frame=null;page=null;finger=null;
         if(controllerInput){Promise.resolve(controllerInput.close()).catch(()=>{});controllerInput=null;}
         remoteRevision++;remoteQR='';remoteState=null;
-        releaseImage(IMAGE);releaseImage(QR_IMAGE);
+        releaseImage(IMAGE);releaseImage(QR_IMAGE);clearRoute();
     }
     function suspend(){
         background=false;releaseCenter();
@@ -593,7 +609,7 @@ mgu.run({async start(ctx){
     browser.on('remote',v=>{
         if(!v)return;
         if(v.event==='connected'){if(remoteState)remoteState.phoneConnected=true;note('Handy verbunden');if(panel==='remote'){panel=null;landing=landing&&!currentURL;}}
-        else if(v.event==='opened'){note('Link vom Handy geöffnet');panel=panel==='remote'?null:panel;}
+        else if(v.event==='opened'){note('Link vom Handy geöffnet');if(panel==='remote'||panel==='maps'){panel=null;keyboard=null;draft='';}}
         else if(v.event==='display')setPhoneDisplay(v.phoneDisplay===true);
         else if(v.event==='stopped'){remoteRevision++;remoteState=null;remoteQR='';setPhoneDisplay(false);}
     });
@@ -822,6 +838,7 @@ mgu.run({async start(ctx){
     }
     async function openStreaming(shortcut){
         mediaBack=shortcut?panel:'settings';
+        rendererSnapshot=ctx.display&&ctx.display.gpuStats;
         if(ctx.display)ctx.display.focusKey='tgt:stream-0';
         panel='streaming';keyboard=null;webMode=false;reading=false;activity();
         mediaCaps=null;
@@ -1109,6 +1126,66 @@ mgu.run({async start(ctx){
             c.text(wiki?'W':(host[0]||'?').toUpperCase(),x,y+11,32,wiki?C.bg:C.text,{literal:true,font:'bold',align:'center'});
         }
     }
+    // A route QR is an ordinary provider URL, never a remote-control token.
+    let area='',destination='',mapBack=null,routeQR='',provider='waze';
+    function clearRoute(){
+        area=destination=routeQR='';
+        releaseImage(ROUTE_IMAGE);
+    }
+    function editMap(field){
+        editURL(field);draft=field==='area'?area:destination;
+    }
+    function openMaps(){
+        mapBack=panel;panel='maps';keyboard=null;webMode=false;reading=false;activity();
+        if(ctx.display)ctx.display.focusKey='tgt:map-area';
+    }
+    function openMap(url){
+        panel=null;clearRoute();
+        return navigate(url);
+    }
+    function drawMaps(c,bottom){
+        const links=mapLinks(area,destination);
+        const text=(en,de)=>locale.language.toLowerCase().startsWith('de')?de:en;
+        const field=(key,value,empty,y,enabled)=>{
+            const v=keyboard===key?draft:value;
+            const title=key==='area'?text('Area','Gebiet'):text('Destination','Ziel');
+            button(c,64,y,828,54,v?title+'   ·   '+v:empty,()=>editMap(key),'map-'+key,{enabled,literal:true,primary:keyboard===key});
+        };
+        c.text(text('Maps & traffic','Karten & Verkehr'),64,112,32,C.text);
+        field('area',area,text('Choose area · City, country or latitude, longitude','Gebiet · Stadt, Land oder Breitengrad, Längengrad'),132,true);
+        field('destination',destination,text('Destination in this area (optional)','Ziel in diesem Gebiet (optional)'),196,!!links);
+        button(c,64,264,405,50,'Waze Live Map',()=>openMap(links.wazeMap),'map-waze',{enabled:!!links});
+        button(c,487,264,405,50,'Google Maps',()=>openMap(links.googleMap),'map-google',{enabled:!!links});
+        c.text(text('Start a route on your phone','Route auf dem Handy starten'),64,351,22,C.accent);
+        for(const [key,label,x] of [['waze','Waze',64],['google','Google Maps',487]]){
+            button(c,x,364,405,50,label,()=>{provider=key;},'route-'+key,{enabled:!!links,primary:provider===key});
+        }
+        if(!keyboard){
+            const link=links&&links[provider];
+            if(link&&link.length<=213){
+                if(routeQR!==link){
+                    const code=QR.encode(link),img=QR.toRGBA(code,5,[12,17,24],[255,255,255]);
+                    setImage(ROUTE_IMAGE,img.width,img.height,img.rgba);routeQR=link;
+                }
+                c.roundRect(946,134,260,260,8,'#ffffff');
+                c.image(ROUTE_IMAGE,952,140,248,248);
+                c.text(text('Scan to open','Scannen für')+' '+(provider==='waze'?'Waze':'Google Maps'),1230,168,20,C.text);
+                c.text(text('Confirm the destination','Ziel auf dem Handy'),1230,204,19,C.muted);
+                c.text(text('on your phone.','bestätigen.'),1230,230,19,C.muted);
+            }else{
+                c.text(link?text('Shorten the address for a QR code.','Adresse für QR-Code kürzen.'):
+                    text('Enter an area to see the route QR.','Gebiet für Routen-QR eingeben.'),949,170,23,C.text);
+                c.text(text('No background location tracking.','Keine Ortung im Hintergrund.'),949,209,20,C.muted);
+            }
+            c.text(text('Waze alerts','Waze-Meldungen'),1230,289,20,C.accent);
+            c.text(text('Enable Police in Waze','Polizei in Waze aktivieren,'),1230,322,18,C.muted);
+            c.text(text('where available.','wenn verfügbar.'),1230,348,18,C.muted);
+            button(c,936,bottom-48,270,42,text('Clear','Löschen'),clearRoute,'map-clear',{enabled:!!area});
+            button(c,1224,bottom-48,310,42,'Zurueck',()=>{
+                panel=mapBack;clearRoute();if(ctx.display)ctx.display.focusKey='tgt:home-maps';
+            },'map-back');
+        }
+    }
     function drawStart(c,bottom){
         const left=40,grid=368,gap=14,w=Math.floor((W-left-grid-2*gap)/3);
         const top=196,h=Math.floor((bottom-top-76-gap)/2);
@@ -1151,6 +1228,7 @@ mgu.run({async start(ctx){
             button(c,W-334,bottom-59,140,44,'Zurueck',()=>{listOffset=Math.max(0,listOffset-count);},'list-prev',{enabled:listOffset>0});
             button(c,W-180,bottom-59,140,44,'Weitere',()=>{listOffset=Math.min(max,listOffset+count);},'list-next',{enabled:listOffset<max});
         }
+        button(c,W-840,126,248,54,locale.language.startsWith('de')?'Karten & Verkehr':'Maps & traffic',openMaps,'home-maps');
         button(c,W-578,126,258,54,'Medien & Streaming',()=>openStreaming(true),'home-media',{icon:'play'});
         button(c,W-306,126,266,54,'Mit Handy steuern (QR)',()=>openRemote(false,true),'home-remote',{icon:'phone'});
     }
@@ -1373,6 +1451,11 @@ mgu.run({async start(ctx){
             const drmDetail=drm.configured?([drm.version,drm.error].filter(Boolean).join(' · ')):'';
             c.text(fit(c,ascii(drmLabel)+(drmDetail?' · '+drmDetail:''),20,1470),65,235,20,C.muted,{literal:true});
             c.text('H.264: '+ascii(mediaCaps.h264?'Ja':'Nein')+'   VP9: '+ascii(mediaCaps.vp9?'Ja':'Nein'),65,265,18,C.muted,{literal:true});
+            const g=rendererSnapshot;
+            if(g&&[g.fps,g.avgUs,g.maxUs].every(Number.isFinite)){
+                const label=locale.language.startsWith('de')?'Renderer beim Öffnen':'Renderer at open';
+                c.text(label+'  '+g.fps+' fps   ·   '+(g.avgUs/1000).toFixed(1)+' ms avg   ·   '+(g.maxUs/1000).toFixed(1)+' ms max',670,265,18,C.accent,{literal:true});
+            }
             c.text(audioLabel(mediaCaps.audio),65,295,18,C.muted);
         }
         [['YouTube','https://www.youtube.com/'],['Netflix','https://www.netflix.com/login'],['Disney+','https://www.disneyplus.com/'],['Prime Video','https://www.primevideo.com/'],['Paramount+','https://www.paramountplus.com/']].forEach((item,i)=>button(c,64+i*296,308,278,48,item[0],()=>browser.newTab(item[1]),'stream-'+i));
@@ -1448,7 +1531,7 @@ mgu.run({async start(ctx){
     }
     function drawKeyboard(c,bottom){
         const x=W-SIDE;c.fillRect(x,BAR,SIDE,bottom-BAR,C.panel);c.fillRect(x,BAR,1,bottom-BAR,C.line);
-        c.text(String(keyboard).indexOf('vault-')===0?keyboard==='vault-confirm'?'Masterpasswort bestätigen':'Masterpasswort':keyboard==='browser-auth-username'?'Benutzername eingeben':keyboard==='browser-auth-password'?'Passwort eingeben':keyboard==='browser-find'?'Auf der Seite suchen':keyboard==='homepage'?'Startseite':keyboard==='url'?'Adresse oder Suche':keyboard==='wifi-ssid'?'WLAN-Name':keyboard==='structured'?'Datum / Uhrzeit':keyboard==='wifi-password'||password?'Passwort eingeben':'Text eingeben',x+22,90,24,C.text);
+        c.text(String(keyboard).indexOf('vault-')===0?keyboard==='vault-confirm'?'Masterpasswort bestätigen':'Masterpasswort':keyboard==='browser-auth-username'?'Benutzername eingeben':keyboard==='browser-auth-password'?'Passwort eingeben':keyboard==='browser-find'?'Auf der Seite suchen':keyboard==='area'?(locale.language.startsWith('de')?'Gebiet':'Area'):keyboard==='destination'?(locale.language.startsWith('de')?'Ziel':'Destination'):keyboard==='homepage'?'Startseite':keyboard==='url'?'Adresse oder Suche':keyboard==='wifi-ssid'?'WLAN-Name':keyboard==='structured'?'Datum / Uhrzeit':keyboard==='wifi-password'||password?'Passwort eingeben':'Text eingeben',x+22,90,24,C.text);
         button(c,x+SIDE-70,69,50,40,'X',dismissKeyboard,'keyboard-close',{flat:true});
         [['abc','ABC'],['123','123'],['symbols','#+=']].forEach((m,i)=>button(c,x+20+i*146,112,132,38,m[1],()=>{keyMode=m[0];},'mode-'+m[0],{primary:keyMode===m[0]}));
         button(c,x+458,112,122,38,upper?'AA':'Aa',()=>{upper=!upper;},'shift');
@@ -1458,12 +1541,12 @@ mgu.run({async start(ctx){
             button(c,x+20+i*56+(10-row.length)*28,155+r*43,52,40,value,()=>type(value),'key-'+r+'-'+i);
         }));
         if(keyboard==='text')[['Links','ArrowLeft'],['Rechts','ArrowRight'],['Alles','a'],['Tab','Tab'],['Enter','Enter']].forEach((item,i)=>button(c,x+20+i*112,328,104,39,item[0],()=>browser.key(item[1],item[1]==='a'?{ctrl:true}:false),'edit-key-'+i));
-        if(keyboard!=='text')c.text(keyboard==='browser-auth-password'?'*'.repeat(Math.min(draft.length,36)):keyboard==='browser-auth-username'||keyboard==='browser-find'||keyboard==='browser-prompt'?fit(c,draft,18,SIDE-44,true):keyboard==='structured'?(draft||({date:'JJJJ-MM-TT',month:'JJJJ-MM',week:'JJJJ-Www',time:'HH:MM', 'datetime-local':'JJJJ-MM-TTTHH:MM'})[inputType]):keyboard.indexOf('vault-')===0?'*'.repeat(Math.min(draft.length,36)):keyboard.indexOf('wifi-')===0?'WLAN-Daten werden nicht protokolliert.':replaceDraft?'Erstes Zeichen ersetzt die Adresse.':'HTTPS wird automatisch ergaenzt.',x+22,351,18,C.muted,{literal:keyboard==='browser-find'||keyboard==='browser-prompt'||String(keyboard).indexOf('browser-auth-')===0});
+        if(keyboard!=='text')c.text(keyboard==='browser-auth-password'?'*'.repeat(Math.min(draft.length,36)):keyboard==='area'||keyboard==='destination'||keyboard==='browser-auth-username'||keyboard==='browser-find'||keyboard==='browser-prompt'?fit(c,draft,18,SIDE-44,true):keyboard==='structured'?(draft||({date:'JJJJ-MM-TT',month:'JJJJ-MM',week:'JJJJ-Www',time:'HH:MM', 'datetime-local':'JJJJ-MM-TTTHH:MM'})[inputType]):keyboard.indexOf('vault-')===0?'*'.repeat(Math.min(draft.length,36)):keyboard.indexOf('wifi-')===0?'WLAN-Daten werden nicht protokolliert.':replaceDraft?'Erstes Zeichen ersetzt die Adresse.':'HTTPS wird automatisch ergaenzt.',x+22,351,18,C.muted,{literal:keyboard==='browser-find'||keyboard==='browser-prompt'||String(keyboard).indexOf('browser-auth-')===0});
         button(c,x+20,371,172,42,'Leerzeichen',()=>type(' '),'space');
         button(c,x+204,371,172,42,keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com',()=>type(keyboard==='text'||keyboard.indexOf('wifi-')===0?'@':'.com'),'suffix');
         button(c,x+388,371,192,42,'Loeschen',()=>{if(keyboard==='text')return browser.key('Backspace');if(replaceDraft){draft='';replaceDraft=false;}else draft=draft.slice(0,-1);},'delete');
         button(c,x+20,418,172,48,'Abbrechen',dismissKeyboard,'cancel');
-        button(c,x+204,418,376,48,starting?'Laedt ...':keyboard==='homepage'?'Speichern':keyboard==='text'||keyboard.indexOf('wifi-')===0||keyboard.indexOf('vault-')===0?'Fertig':'Oeffnen',finishKeyboard,'done',{primary:true});
+        button(c,x+204,418,376,48,starting?'Laedt ...':keyboard==='area'||keyboard==='destination'?'Fertig':keyboard==='homepage'?'Speichern':keyboard==='text'||keyboard.indexOf('wifi-')===0||keyboard.indexOf('vault-')===0?'Fertig':'Oeffnen',finishKeyboard,'done',{primary:true});
     }
     renderLoop=ctx.loop('MAIN',12,()=>{
         W=(ctx.display&&ctx.display.browserWidth)||1600;
@@ -1490,6 +1573,7 @@ mgu.run({async start(ctx){
         // Keep the toolbar recording between pictures, including during
         // scrolling. Layout, hints, focus, controls and the kit heartbeat
         // still invalidate it. Never reuse a skipped or covered draw.
+        if(panel!=='maps'&&(area||destination||routeQR))clearRoute();
         const previous=lastWebDraw,previousMenu=lastMenuKey;
         lastWebDraw=lastMenuKey=null;
         const reusable=display&&display.lastWords&&display.own&&display.own()&&display.active('MAIN')&&
@@ -1498,13 +1582,13 @@ mgu.run({async start(ctx){
         // The kit keeps the last canvas and its touch targets. Skip even
         // constructing a new one on idle ticks, but leave live panels,
         // animated loading bars and the one-second heartbeat alone.
-        if(reusable&&!loading&&!media.fullscreen&&(panel==='settings'||panel==='library'||(!panel&&landing))){
+        if(reusable&&!loading&&!media.fullscreen&&(panel==='settings'||panel==='maps'||panel==='library'||(!panel&&landing))){
             const data=store.data;
             lastMenuKey=[display.place,display.place.extra,display.place.scale,display.focusKey,W,panel,landing,showPicture,
                 currentURL,tabs,activeTab,webMode,canBack,canForward,editable,locale.language,!!browser.child,!!frame,
                 !!shortcut,clusterVideo.size,clusterVideo.layer&&clusterVideo.canZoom,clusterVideo.zoom,clusterSource,clusterStarting,!!clusterPin,listTab,listOffset,data.history,data.history.length,
                 data.bookmarks,data.bookmarks.length,data.quick,data.homepage,data.tablet,data.zoom,data.sharp,data.autoHide,
-                data.blockAds,!!admin.until];
+                data.blockAds,!!admin.until,area,destination,provider];
             if(previousMenu&&lastMenuKey.every((value,i)=>previousMenu[i]===value))return;
         }
         if(reusable&&showPicture&&!landing&&!panel&&frame&&resized&&
@@ -1543,6 +1627,7 @@ mgu.run({async start(ctx){
         else if(panel==='passwords')belowTabs(cv,()=>drawPasswords(cv,bottom-TABS));
         else if(panel==='privacy')belowTabs(cv,()=>drawPrivacy(cv,bottom-TABS));
         else if(panel==='wifi-list')belowTabs(cv,()=>drawWifiList(cv,bottom-TABS));
+        else if(panel==='maps')belowTabs(cv,()=>drawMaps(cv,bottom-TABS));
         else if(panel==='streaming')belowTabs(cv,()=>drawStreaming(cv,bottom-TABS));
         else if(panel==='cluster-source')belowTabs(cv,()=>drawClusterSource(cv,bottom-TABS));
         else if(panel==='passenger-video')belowTabs(cv,()=>drawPassengerVideo(cv,bottom-TABS));

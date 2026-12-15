@@ -2,6 +2,7 @@
 // Self-contained phone control page (no external resources). The access token
 // comes from the page path and is sent as a header with every request.
 const {phoneText}=require('./remote_language');
+const mapLinks=require('./map_links');
 
 function html(language='en'){
 const {markup,literal}=phoneText(language);
@@ -61,6 +62,19 @@ label.check{display:flex;min-height:36px;align-items:center;gap:8px;color:var(--
 <div class="row" style="margin-top:8px"><button data-scroll="-300">${markup("▲ Up","▲ Hoch")}</button><button data-scroll="300">${markup("▼ Down","▼ Runter")}</button></div>
 <div class="row" style="margin-top:8px"><button data-scroll-x="-300">${markup("‹ Left","‹ Links")}</button><button data-scroll-x="300">${markup("Right ›","Rechts ›")}</button></div>
 </section>
+
+<details class="card" id="maps-panel">
+<summary>${markup("Maps & traffic","Karten & Verkehr")}</summary>
+<label class="small" for="area">${markup("Area · City and country or coordinates","Gebiet · Stadt und Land oder Koordinaten")}</label>
+<input id="area" maxlength="120" autocomplete="off" placeholder="Paris, France">
+<label class="small" for="destination">${markup("Destination in this area (optional)","Ziel in diesem Gebiet (optional)")}</label>
+<input id="destination" maxlength="200" autocomplete="off">
+<p class="small">${markup("Open a local map on iDrive","Lokale Karte auf iDrive öffnen")}</p>
+<div class="row"><button id="car-waze" disabled>Waze Live Map</button><button id="car-google" disabled>Google Maps</button></div>
+<p class="small">${markup("Start navigation on this phone","Navigation auf diesem Handy starten")}</p>
+<div class="row"><button class="primary" id="drive-waze" disabled>Waze</button><button id="drive-google" disabled>Google Maps</button></div>
+<p class="small">${markup("Confirm the destination in the app. For police alerts where available, choose Settings → Alerts and reports → Reports → Police in Waze.","Ziel in der App bestätigen. Wenn verfügbar, in Waze Einstellungen → Warnungen und Meldungen → Meldungen → Polizei wählen.")}</p>
+</details>
 
 <section class="card"><h2>${markup("Send a link","Link senden")}</h2>
 <input id="url" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${markup("Address or search term","Adresse oder Suchbegriff")}">
@@ -192,6 +206,23 @@ screen.addEventListener('wheel',function(ev){
 },{passive:false});
 screen.addEventListener('keydown',function(ev){if(ev.key==='Unidentified')return;ev.preventDefault();act({op:'key',key:ev.key,modifiers:modifiers(ev)})});
 screen.addEventListener('pointermove',function(ev){if(start||ev.pointerType!=='mouse')return;var p=pos(ev);if(p.x>=0&&p.x<=1&&p.y>=0&&p.y<=1){lastPoint=clamped(p);clearTimeout(screen.hoverTimer);screen.hoverTimer=setTimeout(function(){act({op:'hover',x:p.x,y:p.y,modifiers:modifiers()})},40)}});
+var mapLinks=${mapLinks.toString()};
+function chosenArea(){return mapLinks($('area').value,$('destination').value)}
+$('area').oninput=$('destination').oninput=function(){
+  var valid=!!chosenArea();
+  ['car-waze','car-google','drive-waze','drive-google'].forEach(function(id){$(id).disabled=!valid});
+};
+['waze','google'].forEach(function(app){
+  $('car-'+app).onclick=function(){
+    var links=chosenArea();if(!links||stopped)return;
+    act({op:'open',url:links[app+'Map'],newTab:true},${literal("Opened on iDrive","Im Fahrzeug geöffnet")});
+  };
+  $('drive-'+app).onclick=function(){
+    var links=chosenArea();if(!links)return;
+    var a=document.createElement('a');a.href=links[app];a.rel='noreferrer noopener';a.target='_blank';
+    document.body.appendChild(a);a.click();a.remove();
+  };
+});
 function openURL(newTab){var v=$('url').value.trim();if(!v)return toast(${literal("Enter an address","Bitte eine Adresse eingeben")});act({op:'open',url:v,newTab:newTab},${literal("Opened on iDrive","Im Fahrzeug geöffnet")}).then(function(j){if(j&&j.ok)$('url').value=''})}
 $('open').onclick=function(){openURL(false)};$('newtab').onclick=function(){openURL(true)};
 $('url').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();openURL(false)}});

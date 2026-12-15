@@ -110,3 +110,20 @@ test('A busy socket after decode does not lose the last static frame or ACK it t
         assert.deepEqual(ack,[10]);
     }finally{b.destroy();}
 });
+
+test('A paired phone behind a center menu gets compressed pictures without decoding for the hidden display',async()=>{
+    const {b,ack,frames,valid,release}=make(),phone=[];
+    let held=true;
+    release();b.options.previewOnly=b.options.frameHeld=()=>held;
+    b.on('screencastJpeg',picture=>phone.push(picture));
+    try{
+        send(b,1,valid);await until(()=>phone.length===1&&!b.decoding);
+        const bytes=b.performance.encodedBytes;
+        send(b,2,valid);await until(()=>ack.length===2&&!b.decoding);
+        assert.equal(phone.length,1);assert.equal(frames.length,0);assert.equal(b.performance.frames,0);
+        held=false;b.frontendDrained();
+        await until(()=>frames.length===1);
+        assert.equal(b.performance.frames,1);assert.equal(b.performance.encodedBytes,bytes);
+        assert.deepEqual(ack,[1,2]);assert.equal(phone.length,1);
+    }finally{b.destroy();}
+});

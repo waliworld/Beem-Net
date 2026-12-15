@@ -116,7 +116,17 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
         browser.emit('tabs',browser.tabs);
         tick();
         browser.dynamic=width===1960;
+        await press('home-maps');
+        assert(!frame.targets.some(t=>t.key==='route-waze'));
+        await press('map-area');await press('key-0-0');await press('done');
+        await press('map-destination');await press('key-1-0');await press('done');
+        await press('route-google');await press('route-waze');
+        snapshot('maps-'+width);
+        await press('map-clear');assert(!frame.targets.some(t=>t.key==='map-waze'));
+        await press('map-back');assert.equal(display.focusKey,'tgt:home-maps');
+        display.gpuStats={fps:52,avgUs:4400,maxUs:9500};
         await press('home-media');
+        assert(frame.textCalls.some(t=>t.label.includes('52 fps')));
         assert.equal(frame.targets.some(t=>t.key==='audio-file-test'),browser.dynamic,'The packaged file test is available only on iDrive 8');
         const yes=browser.locale.toLowerCase().startsWith('de')?'Ja':'Yes';
         assert(frame.textCalls.some(t=>t.label==='H.264: '+yes+'   VP9: '+yes),'Codec support follows the active language');

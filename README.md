@@ -10,7 +10,13 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**New in 1.2.29** · Choose **50%**, **75%** or **Fit** next to **Play on cluster**.
+**New in 1.2.30** · [Maps & traffic](docs/navigation.md) opens regional web maps
+and hands routes to Waze or Google Maps on a phone. Waze provides its own
+police alerts where available. There is no separate police feed for the cluster.
+**Media & Streaming** shows the renderer's latest timings on supported units.
+Covered pages and identical fullscreen pictures need less processing.
+
+**1.2.29** · Choose **50%**, **75%** or **Fit** next to **Play on cluster**.
 The size is saved and adjusts live inside the MGU Maps window. On supported
 renderers, **Zoom** crops the picture inside that area. Beem-Net now checks for
 a new picture during each frame transfer to reduce delays on busy head units.

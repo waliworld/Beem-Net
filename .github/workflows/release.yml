@@ -122,6 +122,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
+          - 1.2.30 adds **Maps & traffic** to the start page and phone remote. Choose an area before opening a web map or starting a phone route. Police alerts remain in Waze where supported. There is no independent police widget. **Media & Streaming** shows available renderer statistics. The browser skips redundant fullscreen conversions and hidden center image uploads during phone control.
           - 1.2.29 adds **50%**, **75%** and **Fit** beside **Play on cluster**. Resize without restarting playback. Compatible renderers also offer live zoom. The cluster feed picks up new frames during transfers and resumes sooner when the renderer catches up.
           - 1.2.28 sends compatible fullscreen web video to the native display layer and falls back to regular browser rendering when needed. YouTube controller focus can prepare the watch page. A plain MP4 stream can recover once from a network error. Netflix and Widevine stay on the regular browser path.
           - 1.2.27 removes an unused Chromium page at startup, skips unchanged menu redraws and reduces memory allocations during video playback. Small animations send less data to the display. Widevine, downloads, phone control and cluster playback are included.

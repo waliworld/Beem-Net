@@ -244,6 +244,14 @@ class BrowserSession extends EventEmitter {
     frontendDrained(){
         // Wake a blocked decoder as soon as the socket drains. pumpFrames
         // still enforces the ordinary frame interval and the session gate.
+        const last=this.lastScreencast;
+        if(!this.pendingFrame&&!this.decoding&&!this.phoneDisplay&&last&&last.preview&&
+            last.epoch===this.epoch&&last.view===this.pageGeneration&&!(this.options.frameHeld&&this.options.frameHeld())){
+            // A still image may be the final paint behind the menu. Reuse its
+            // compressed bytes with no second Chromium acknowledgement.
+            this.pendingFrame={params:{data:last.data},ack:()=>{},epoch:last.epoch,view:last.view};
+            this.pumpFrames();return;
+        }
         if(!this.pendingFrame||!this.frameTimer||!this.waitingForFrontend)return;
         clearTimeout(this.frameTimer);this.frameTimer=null;this.pumpFrames();
     }
@@ -270,7 +278,10 @@ class BrowserSession extends EventEmitter {
         // Chromium need not produce another frame after the socket drains.
         this.waitingForFrontend=!!(!this.phoneDisplay&&this.options.frameReady&&!this.options.frameReady());
         if(this.waitingForFrontend){
-            this.frameTimer=setTimeout(()=>{this.frameTimer=null;this.pumpFrames();},this.frameInterval);
+            // An explicit hold has an IPC resume signal. Leave a slow
+            // watchdog for lost drains instead of polling at 30 Hz.
+            const held=this.options.frameHeld&&this.options.frameHeld();
+            this.frameTimer=setTimeout(()=>{this.frameTimer=null;this.pumpFrames();},held?500:this.frameInterval);
             return;
         }
         const current=monotonic(),wait=this.lastDecodeStart+this.frameInterval-current;
@@ -287,15 +298,19 @@ class BrowserSession extends EventEmitter {
         Promise.resolve().then(()=>{
             const previous=this.lastScreencast;
             const same=previous&&previous.epoch===epoch&&previous.view===view&&previous.data===p.params.data;
-            if(same&&(previous.frame||this.phoneDisplay)){
+            const preview=this.options.previewOnly&&this.options.previewOnly();
+            if(same&&preview&&previous.preview)return null;
+            if(same&&!preview&&(previous.frame||this.phoneDisplay)){
                 this.performance.reused++;
                 return previous.frame;
             }
-            const encoded=Buffer.from(p.params.data,'base64');this.performance.encodedBytes+=encoded.length;
+            const cached=same&&previous.preview&&previous.encoded;
+            const encoded=cached||Buffer.from(p.params.data,'base64');
+            if(!cached)this.performance.encodedBytes+=encoded.length;
             // The phone remote control uses this same encoded picture.
             if(!same&&epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed&&this.listenerCount('screencastJpeg'))this.emit('screencastJpeg',{data:encoded,type:JPEG?'image/jpeg':'image/png'});
-            if(this.phoneDisplay){
-                if(epoch===this.epoch&&view===this.pageGeneration)this.lastScreencast={epoch,view,data:p.params.data,frame:null};
+            if(this.phoneDisplay||preview){
+                if(epoch===this.epoch&&view===this.pageGeneration)this.lastScreencast={epoch,view,data:p.params.data,frame:null,preview:!!preview,encoded};
                 return null;
             }
             if(JPEG&&epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed&&
