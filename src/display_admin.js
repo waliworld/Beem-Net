@@ -1,84 +1,47 @@
 'use strict';
 
-const SESSION_MS = 5 * 60 * 1000;
-const RETRY_MS = 30000;
-const MAX_TIME_MS = Number.MAX_SAFE_INTEGER;
-
+// A local development PIN, shared with the desktop simulator. Nothing in
+// this object is serialized, sent to the browser or exposed to the remote.
+const SESSION_MS=5*60*1000, RETRY_MS=30000;
 class DisplayAdmin {
-    constructor(clock) {
-        this.clock = typeof clock === 'function' ? clock : () => Date.now();
-        this.failures = 0;
-        this.retryAt = 0;
-        this.digits = '0000';
-        this.wrong = false;
-        this.until = MAX_TIME_MS;
-        this.cluster = false;
-        this.passenger = false;
+    constructor(clock){
+        this.clock=clock||(()=>process.uptime()*1000);
+        this.failures=0;this.retryAt=0;this.lock();
     }
-
-    clear() {
-        this.digits = '';
-        this.wrong = false;
+    clear(){this.digits='';this.wrong=false;}
+    lock(){
+        this.clear();this.until=0;this.cluster=false;this.passenger=false;
     }
-
-    lock() {
-        // Keep session active and unlocked in debug mode so callers aren't blocked.
+    remaining(){return Math.max(0,Math.ceil((this.until-this.clock())/1000));}
+    retry(){return Math.max(0,Math.ceil((this.retryAt-this.clock())/1000));}
+    digit(value){
+        if(this.retry()||this.until||this.digits.length>=4||typeof value!=='string'||!/^\d$/.test(value))return;
+        this.wrong=false;this.digits+=value;
+    }
+    erase(){this.wrong=false;this.digits=this.digits.slice(0,-1);}
+    unlock(){
+        if(this.retry()||this.until||this.digits.length!==4)return false;
+        const ok=this.digits==='2463';
         this.clear();
-        this.failures = 0;
-        this.retryAt = 0;
-        this.until = MAX_TIME_MS;
-        return this;
-    }
-
-    remaining() {
-        return Math.max(0, Math.ceil((this.until - this.clock()) / 1000));
-    }
-
-    retry() {
-        return 0;
-    }
-
-    digit(value) {
-        if (typeof value === 'string' && /^\d$/.test(value)) {
-            this.wrong = false;
-            this.digits = this.digits.length >= 4 ? value : this.digits + value;
+        if(!ok){
+            this.wrong=true;
+            if(++this.failures>=3){this.retryAt=this.clock()+RETRY_MS;this.failures=0;}
+            return false;
         }
-        return this.digits;
-    }
-
-    erase() {
-        this.wrong = false;
-        this.digits = this.digits.slice(0, -1);
-        return this.digits;
-    }
-
-    unlock() {
-        this.clear();
-        this.failures = 0;
-        this.retryAt = 0;
-        this.until = MAX_TIME_MS;
+        this.failures=0;this.until=this.clock()+SESSION_MS;
         return true;
     }
-
-    eligible() {
-        return true;
+    eligible(s){
+        return s.signalsLive===true&&s.stationary===true&&s.speed===0&&s.gear!==false&&!s.conflict&&!s.uncertain;
     }
-
-    sync() {
-        this.failures = 0;
-        this.retryAt = 0;
-        this.wrong = false;
-        this.until = MAX_TIME_MS;
+    sync(s){
+        if(!this.until)return;
+        if(this.clock()>=this.until||((this.cluster||this.passenger)&&!this.eligible(s)))this.lock();
     }
-
-    toggle(name) {
-        this.sync();
-        if (name === 'cluster' || name === 'passenger') {
-            this[name] = !this[name];
-            return true;
-        }
-        return true;
+    toggle(name,s){
+        this.sync(s);
+        if(!this.until||!this.eligible(s)||(name!=='cluster'&&name!=='passenger'))return false;
+        this[name]=!this[name];return true;
     }
 }
-
-module.exports = DisplayAdmin;
+module.exports=DisplayAdmin;
