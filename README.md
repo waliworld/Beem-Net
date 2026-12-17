@@ -10,8 +10,18 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**1.6.11 · Minimize and Exit** · Update **Beem-Net** and **Beem-Net service** together.
-The two buttons are at the right end of the browser toolbar.
+**1.6.12 · Steadier Maps handoff, lighter on the head unit** · Update **Beem-Net** and **Beem-Net service** together.
+**Play on cluster** retries up to three times when MGU Maps is busy or its connection
+breaks, and video keeps moving across more buffered gaps
+([details](docs/cluster-media-handoff.md)).
+
+The browser now runs at normal CPU and disk priority. The audio helper sleeps
+when the output is closed and no sound is arriving. Beem-Net checks internet
+access when you ask and monitors download sizes only during transfers.
+Minimizing a page without active audio also suspends media inspection, unless
+the page is feeding the cluster. Sites can still run scripts in a minimized tab.
+
+**1.6.11 · Minimize and Exit** · The two buttons are at the right end of the browser toolbar.
 
 - **− Minimize** hides the page, disconnects the phone remote and stops center-screen
   updates. The tab, existing audio and downloads can keep running and use resources.
@@ -20,12 +30,6 @@ The two buttons are at the right end of the browser toolbar.
 - **× Exit** stops playback on both displays, releases audio, interrupts active
   downloads and closes Chromium. The service shuts down after saving the session.
   Use this option to stop background activity.
-
-The browser now runs at normal CPU and disk priority. The audio helper sleeps
-when the output is closed and no sound is arriving. Beem-Net checks internet
-access when you ask and monitors download sizes only during transfers.
-Minimizing a page without active audio also suspends media inspection, unless
-the page is feeding the cluster. Sites can still run scripts in a minimized tab.
 
 **1.6.10** · Playback can recover from short gaps between buffered video segments.
 Repeated frame-rate messages and brief decoder stalls no longer interrupt a
