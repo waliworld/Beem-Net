@@ -24,4 +24,16 @@ function run(exit){
     });
     return completion;
 }
-module.exports={register,run};
+// The pinned kit watches Stop all by scanning /tmp every 200 ms. Its
+// close() keeps the listeners. Reuse them and read any changes synchronously
+// before resuming, without registering another listener on every open.
+function stopAllWatch(panic,interval){
+    return active=>{
+        if(!active){panic.close();return;}
+        if(panic.timer)return;
+        panic.poll();
+        panic.timer=setInterval(()=>panic.poll(),interval);
+        if(panic.timer.unref)panic.timer.unref();
+    };
+}
+module.exports={register,run,stopAllWatch};

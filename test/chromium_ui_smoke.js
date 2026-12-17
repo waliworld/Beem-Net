@@ -83,6 +83,10 @@ const ctx={ui,signals,display,dataDir:data,log:{info(){},warn(){}},controller:{o
     if(!recorder||recorder.w!==w){recorder=new Recorder(w,h);const text=recorder.text.bind(recorder);recorder.text=(label,x,y,size,color,opts)=>{recorder.textCalls.push({label:String(label),x,y});return text(label,x,y,size,color,opts);};}
     recorder.reset();recorder.textCalls=[];recorder.extra=extra;return recorder;
 }};
+process.env.MGU_PANIC_DIR=fs.mkdtempSync(path.join(data,'stop-all-'));
+const {Panic,POLL_MS}=require(root+'/kit/panic'),panic=new Panic('beem-net'),observed=[];
+panic.watch(on=>observed.push(on));
+ctx.watchStopAll=require(root+'/browser_shutdown').stopAllWatch(panic,POLL_MS);
 require.cache[require.resolve(root+'/kit/mgu')]={exports:{run:opts=>{ready=opts.start(ctx);}}};
 require.cache[require.resolve(root+'/browser_client')]={exports:FakeBrowser};
 const interval=global.setInterval;global.setInterval=(fn,ms)=>{const t=interval(fn,ms);timers.push(t);return t;};
@@ -108,6 +112,7 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     const firstTab=browser.tabs[0];
     await press('minimize');
     assert(closed&&browser.minimized&&browser.child,'Minimize keeps the active page');
+    assert(panic.timer,'Stop all remains live while minimized');
     closed=false;visibilityChanged();tick();
     assert(!browser.minimized&&browser.child&&firstTab===browser.tabs[0],'Reopening keeps the same browser tab');
     assert.strictEqual(browser.tablet,true);assert.equal(browser.startSize.width,960);assert.equal(browser.startSize.zoom,100);
@@ -207,6 +212,7 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     assert.equal(browser.lastSource,'test-1','Another tab cannot redirect cluster capture');
     await press('minimize');
     assert(closed&&browser.child&&browser.clusterOnly==='test-1','Minimize keeps established cluster playback');
+    assert(panic.timer,'Stop all remains live for cluster playback');
     assert(clusterVideo.options.allowed());
     closed=false;visibilityChanged();tick();
     assert(!browser.clusterOnly&&browser.child,'Reopening uses the same running browser');
@@ -442,7 +448,14 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     assert(!vehicleCalls.slice(cancelledAt).some(m=>['disconnect','connect','hookSourceAvailablityStatusChange'].includes(m)),'Closing cancels takeover before any AudioManager mutation, even after late focus confirmation');
     assert.deepEqual(vehicleConnections.map(c=>c.mainConnectionID),[92]);
     assert(closed&&browser.exitRequested,'Exit closes MAIN and requests immediate service shutdown');assert.equal(browser.child,null,'Close must stop Chromium');
+    assert(!panic.timer,'Exit ends the shared Stop all file poll');
+    const otherApp=new Panic('other-app');
+    assert(otherApp.set(true));
     closed=false;visibilityChanged();browser.emit('ready',{minimize:true});
+    assert(panic.timer&&panic.on,'Reopen immediately checks for changes during exit');
+    assert.deepEqual(observed,[true]);
+    assert(otherApp.set(false));panic.poll();
+    assert.deepEqual(observed,[true,false],'A reopen must not duplicate listeners');
     browser.child=true;browser.tabs=[{active:true,id:'test-1',url:watch,title:'Video'}];
     browser.emit('tabs',browser.tabs);browser.emit('navigation',watch);
     browser.emit('frame',{width:32,height:16,rgba:Buffer.alloc(32*16*4)});
@@ -454,8 +467,9 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     await press('close');
     assert(closed&&!browser.child&&!browser.clusterOnly&&!clusterVideo.options.allowed()&&!clusterVideo.layer,
         'Explicit exit with an active cluster feed must give the window back to Maps');
+    assert(!panic.timer,'Exit from cluster playback also ends Stop all polling');
     const stops=browser.calls.filter(c=>c==='stop').length;let exited=false;
     await require(root+'/browser_shutdown').run(()=>{exited=true;assert(browser.calls.filter(c=>c==='stop').length>stops,'MainApp shutdown must stop Browser before exiting');});
     assert(exited,'Bounded cleanup must complete the requested MainApp exit');
     console.log('SDK UI: tabs, URL keyboard, masked hotspot settings, audio takeover with observed HMI focus, fullscreen controls, target bounds and app close passed');
-}finally{timers.forEach(clearInterval);}})().catch(e=>{console.error(e.stack);process.exitCode=1;});
+}finally{timers.forEach(clearInterval);panic.close();fs.rmSync(process.env.MGU_PANIC_DIR,{recursive:true,force:true});}})().catch(e=>{console.error(e.stack);process.exitCode=1;});

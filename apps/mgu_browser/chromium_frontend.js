@@ -489,7 +489,7 @@ mgu.run({async start(ctx){
         await closeMovie('',false);await syncVehicleAudio(false).catch(()=>{});
         await browser.stop('Browser geschlossen',true);
         gate.setVisible(false);wasVisible=false;suspend();await ui.close('MAIN');
-        if(!ui.isVisible('MAIN')&&ctx.display&&ctx.display.browserVisible)ctx.display.browserVisible(false);
+        if(!ui.isVisible('MAIN'))visible();
     }
     function launch(){
         if(!pendingLaunch||!serviceReady||!gate.check().allowed||closing||movie||movieClosing||Date.now()<resumeAt)return;
@@ -607,6 +607,7 @@ mgu.run({async start(ctx){
         background=minimized=false;releaseCenter();stopCenterWatches();
         serviceReady=canMinimize=false;
         if(browser.setForeground)browser.setForeground(false);
+        if(ctx.watchStopAll&&!ui.isVisible('MAIN'))ctx.watchStopAll(false);
     }
     const visible=()=>{
         const shown=ui.isVisible('MAIN'),v=shown&&(!ui.hasFocus||ui.hasFocus('MAIN'));
@@ -627,6 +628,7 @@ mgu.run({async start(ctx){
             returnToMaps(parkedState().allowed?'app-hidden':'park-required');
             suspend();syncVehicleAudio(false).catch(()=>{});
         }
+        if(ctx.watchStopAll)ctx.watchStopAll(shown||background||minimized);
         if(v&&!wasVisible){
             closing=false;
             if(!emulator&&!park)park=watchParkSignals(ctx.signals,new ParkGate(),log);
