@@ -12,6 +12,7 @@ function fixture(){
         './browser_session':class extends EE{
             constructor(options){super();browser=this;this.options=options;this.wakes=0;}
             frontendDrained(restore){this.wakes++;this.restore=restore;}
+            syncMediaWatch(minimized){this.minimized=minimized;}
             audioStatus(){return {connected:true};}
             audioRoute(enabled){this.route=enabled;}
             tap(){this.tapped=true;}
@@ -49,16 +50,26 @@ test('A normal launch does not schedule page probes or write per-frame diagnosti
     assert.equal(f.timers.size,0);
     socket.destroy();
 });
-test('The backend watches only an active owner, with no duplicate intervals on heartbeats',()=>{
-    const f=fixture(),socket=f.connect(),channel=new (require('../src/ipc_protocol'))(socket);
-    socket.write=b=>{socket.emit('data',b);return true;};
+test('Browser and Chromium share normal CPU and disk priority with other applications',()=>{
+    const unit=fs.readFileSync(path.join(__dirname,'../backend/mgu-browser-backend.service'),'utf8');
+    for(const setting of ['CPUShares=1024','Nice=0','IOSchedulingClass=best-effort','IOSchedulingPriority=4'])
+        assert(unit.split('\n').includes(setting));
+    assert(!unit.includes('WantedBy='));
+});
+test('Heartbeats replace a single deadline, with no periodic network probes or watchdog ticks',async()=>{
+    const f=fixture(),socket=f.connect(),channel=clientFor(socket);
     const state=allowed=>channel.json({op:'state',frames:2,allowed,generation:1});
-    assert.equal(f.intervals.size,0);
-    state(true);state(true);
-    assert.deepEqual([...f.intervals].map(t=>t.delay),[100,2000]);
-    state(false);assert.equal(f.intervals.size,0);
-    state(true);assert.equal(f.intervals.size,2);
-    socket.destroy();assert.equal(f.intervals.size,0);
+    state(true);const first=[...f.timers][0];state(true);
+    assert.equal(f.intervals.size,0);assert(!f.timers.has(first));
+    assert.deepEqual([...f.timers].map(t=>t.delay),[1500]);
+    assert.equal(f.probes,0);
+    channel.json({id:1,op:'network'});await Promise.resolve();assert.equal(f.probes,1);
+    state(false);assert.equal(f.timers.size,0);
+    state(true);f.browser.child={};f.remote.token='active';
+    await f.fire(1500);
+    assert(!f.browser.child&&!f.remote.token&&!f.browser.options.gate.check().allowed);
+    assert.equal(f.timers.size,0);assert.equal(f.probes,1);
+    socket.destroy();
 });
 function clientFor(socket){
     const wire=new EE();
@@ -74,7 +85,8 @@ test('Minimize suspends center frames, revokes the phone, and permits only exist
     state(false);f.browser.child={};f.remote.token='active';state(true);
     const {frameReady,frameHeld,keepFrameCurrent}=f.browser.options;
     assert(!frameReady()&&frameHeld()&&!keepFrameCurrent()&&!f.remote.token);
-    assert.deepEqual([...f.intervals].map(t=>t.delay),[100],'Only the owner safety check remains');
+    assert.equal(f.intervals.size,0);assert(f.browser.minimized);
+    assert.deepEqual([...f.timers].map(t=>t.delay),[1500]);
     channel.json({id:1,op:'tap'});
     channel.json({id:2,op:'audioRoute',enabled:true});
     channel.json({id:3,op:'clusterVideoFrame'});
@@ -84,7 +96,7 @@ test('Minimize suspends center frames, revokes the phone, and permits only exist
     assert.deepEqual(replies.filter(r=>r.error).map(r=>r.id),[1,2,3]);
     assert(replies.find(r=>r.id===4).result.connected);
     state(false);assert(f.browser.child&&frameReady()&&f.browser.restore);
-    assert.deepEqual([...f.intervals].map(t=>t.delay),[100,2000]);
+    assert.equal(f.intervals.size,0);assert(!f.browser.minimized);assert.equal(f.probes,0);
     socket.destroy();
 });
 test('A hidden connection cannot start Chromium or replace an existing foreground session',()=>{
@@ -130,4 +142,17 @@ test('Renderer pressure stops center decode without revoking input or freezing a
     f.remote.token='paired';assert(frameReady());f.remote.stop();assert(!frameReady());
     state(false);state(false);assert(frameReady());assert(!keepFrameCurrent());assert.equal(f.browser.wakes,1);
     socket.destroy();assert(!frameReady());
+});
+test('Ordinary minimization keeps media checks only while a route is open or being established',()=>{
+    const Browser=require('../src/browser_session');
+    const b=new Browser({gate:{check:()=>({allowed:true})}});
+    b.child={};b.vehicleAudio={open:false,pending:null};
+    try{
+        b.syncMediaWatch(false);const first=b.mediaWatch;assert(first);
+        b.vehicleAudio.pending={};b.syncMediaWatch(true);assert.equal(b.mediaWatch,first);
+        b.vehicleAudio.pending=null;b.vehicleAudio.open=true;b.syncMediaWatch(true);assert.equal(b.mediaWatch,first);
+        b.vehicleAudio.open=false;b.syncMediaWatch(true);assert(!b.mediaWatch);
+        b.syncMediaWatch(false);assert(b.mediaWatch&&b.mediaWatch!==first);
+    }finally{b.child=null;b.syncMediaWatch(false);}
+    assert(!b.mediaWatch);
 });

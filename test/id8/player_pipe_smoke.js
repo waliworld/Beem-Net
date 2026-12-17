@@ -23,12 +23,29 @@ async function check(){
     const tone=fs.readFileSync(path.join(root,'id8-tone.m4a'));
     assert.deepEqual(tone,fs.readFileSync(path.join(__dirname,'../../assets/id8-tone.m4a')));
     await bridge.start(profile);
+    // On Linux each expired 10 ms poll causes another voluntary context switch.
+    const switches=()=>Number(fs.readFileSync('/proc/'+bridge.child.pid+'/status','utf8')
+        .match(/^voluntary_ctxt_switches:\s+(\d+)/m)[1]);
+    await delay(100);
+    const idle=switches();
+    await delay(300);
+    assert(switches()-idle<=2,'A silent, disconnected helper should sleep');
+    const fifo=path.join(profile,'mgu-audio/pcm.fifo');
+    const writer=fs.openSync(fifo,fs.constants.O_WRONLY|fs.constants.O_NONBLOCK);
+    try{
+        fs.writeSync(writer,Buffer.alloc(1920,65));
+        await until(()=>bridge.status().pcmActive);
+        await until(()=>!bridge.status().pcmActive);
+    }finally{fs.closeSync(writer);}
+    const quiet=switches();
+    await delay(300);
+    assert(switches()-quiet<=2,'The helper must sleep again after sound stops');
     const route=await bridge.route(true,true);
     assert.equal(route.transport,'pipe');
     assert.equal(route.routeAvailable,false);
     assert(!JSON.stringify(bridge.status()).includes(route.playerPath));
     const reader=fs.openSync(route.playerPath,fs.constants.O_RDONLY|fs.constants.O_NONBLOCK);
-    const input=fs.openSync(path.join(profile,'mgu-audio/pcm.fifo'),fs.constants.O_WRONLY|fs.constants.O_NONBLOCK);
+    const input=fs.openSync(fifo,fs.constants.O_WRONLY|fs.constants.O_NONBLOCK);
     try{
         await delay(150);
         assert(!bridge.status().routeAvailable,'opening without consuming cannot confirm playback');

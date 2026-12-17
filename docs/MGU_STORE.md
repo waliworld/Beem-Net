@@ -71,10 +71,10 @@ responses are not hardware qualification. See [AUDIO.md](AUDIO.md).
 The native 0.14.0 pacing, video/controller improvements and all existing engine,
 PCM and startup checks are retained. Follow any Store headunit-restart request.
 
-The backend unit uses `MemoryLimit=infinity` and `TasksMax=infinity`,
-`CPUShares=8192`, `Nice=-10`, and best-effort I/O priority 0. It sets no CPU quota,
-CPU affinity or realtime scheduler class. These remove service-level caps and
-increase scheduling priority; they reserve no physical memory or CPUs. The
+The backend shares CPU and disk with other apps at normal priority
+(`CPUShares=1024`, `Nice=0`, best-effort I/O priority 4). It sets no CPU quota,
+CPU affinity or realtime scheduler class. `MemoryLimit=infinity` and
+`TasksMax=infinity` leave memory and thread allocation to the system. The
 private 384 MiB noexec/nosuid/nodev filesystem remains a separate storage quota.
 Chromium also loses the former fixed four-renderer cap. Actual Chromium/Linux
 UA and Client Hints are consistent, and cookie checkpoint changes include flags

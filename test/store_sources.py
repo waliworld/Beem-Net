@@ -47,7 +47,7 @@ def check():
                 name = unit['name']
                 source = ROOT / ('network' if 'wifi' in name else 'backend') / name
                 assert archive.extractfile('units/' + name).read() == source.read_bytes()
-            for name in ('backend/server.js', 'runtime/launch.js', 'runtime/check.js', 'network/control.js'):
+            for name in ('backend/server.js', 'runtime/launch.js', 'runtime/check.js', 'network/control.js', 'network/uplink_adapter.js'):
                 assert archive.extractfile('files/' + name).read() == (ROOT / name).read_bytes()
         with tarfile.open(release / playback['artifact']['name']) as archive:
             manifest = json.load(archive.extractfile('component.json'))

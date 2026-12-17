@@ -33,7 +33,46 @@ class UplinkAdapter{
         this.statusFile=options.statusFile||'/run/mgu-uplink/status.json';this.leaseFile=options.leaseFile||'/run/mgu-uplink/lease.json';
         this.socket=options.socket||'/run/mgu-uplink/ctl.sock';this.group=options.group===undefined?12443:options.group;this.resolverGroup=options.resolverGroup===undefined?0:options.resolverGroup;
         this.send=options.request||((m)=>request(this.socket,m));this.wait=options.wait||(ms=>new Promise(r=>setTimeout(r,ms)));
-        this.lastSync='';if(options.watch!==false){this.timer=setInterval(()=>this.syncLease(),2000);this.timer.unref();this.syncLease();}
+        this.lastSync='';this.watches=[];
+        if(options.watch!==false)this.watchLease();
+    }
+    // The shared service replaces JSON files atomically. Watch their parent
+    // directories so a rename cannot leave us watching the previous inode.
+    watchLease(){
+        this.close();
+        const dirs=new Map();
+        for(const file of [this.statusFile,this.leaseFile]){
+            const dir=path.dirname(file);
+            if(!dirs.has(dir))dirs.set(dir,new Set());
+            dirs.get(dir).add(path.basename(file));
+        }
+        const schedule=(rebind,delay)=>{
+            if(this.timer&&!rebind)return;
+            clearTimeout(this.timer);
+            this.timer=setTimeout(()=>{
+                this.timer=null;
+                if(rebind)this.watchLease();
+                else this.syncLease();
+            },delay);
+            this.timer.unref();
+        };
+        try{
+            for(const [dir,names] of dirs){
+                const missing=!fs.existsSync(dir);
+                const watcher=fs.watch(missing?path.dirname(dir):dir,{persistent:false},(event,name)=>{
+                    if(!this.watches.includes(watcher))return;
+                    if(!name||name===path.basename(dir))schedule(true,50);
+                    else if(!missing&&names.has(name))schedule(false,50);
+                });
+                this.watches.push(watcher);
+                watcher.on('error',()=>{if(this.watches.includes(watcher))schedule(true,1000);});
+                if(missing&&fs.existsSync(dir))schedule(true,50);
+            }
+        }catch(e){
+            // Retry only if the OS rejected a watch, e.g. during startup.
+            schedule(true,15000);
+        }
+        this.syncLease();
     }
     readState(){try{return readJson(this.statusFile,131072);}catch(e){return {state:'down',wifi:{},error:'Internet-Uplink noch nicht gestartet'};}}
     status(){const s=this.readState(),w=s.wifi||{},saved=Array.isArray(w.saved)?w.saved.filter(x=>typeof x==='string').slice(0,32):[];
@@ -46,14 +85,17 @@ class UplinkAdapter{
     async scan(){await this.send({op:'wifi-enable',on:true});await this.send({op:'wifi-scan'});await this.wait(8500);return {supported:true,shared:true,networks:networks(this.readState())};}
     syncLease(){
         try{const s=this.readState();let lease=null;try{lease=readJson(this.leaseFile,16384);}catch(e){}
-            const content=s.state==='online'?resolver(lease):null,online=!!content,key=JSON.stringify({online,content,stamp:lease&&lease.updated});
+            const content=s.state==='online'?resolver(lease):null,online=!!content,key=JSON.stringify({online,content});
             if(this.lastSync===key)return;
             writeOwned(path.join(this.base,'resolv.conf'),content||'nameserver 127.0.0.1\noptions timeout:1 attempts:1\n',0o644,this.resolverGroup);
             writeOwned(path.join(this.base,'../network-status.json'),JSON.stringify({connected:online,shared:true,updated:new Date().toISOString()}),0o640,this.group);
             this.lastSync=key;this.error='';
         }catch(e){this.error='Browser-DNS für den gemeinsamen Uplink konnte nicht aktualisiert werden';}
     }
-    close(){clearInterval(this.timer);}
+    close(){
+        clearTimeout(this.timer);this.timer=null;
+        for(const watcher of this.watches.splice(0))watcher.close();
+    }
 }
 module.exports=UplinkAdapter;
 module.exports.networks=networks;module.exports.resolver=resolver;module.exports.request=request;

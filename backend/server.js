@@ -13,12 +13,10 @@ const ENGINE=process.env.MGU_BROWSER_ENGINE_ROOT;
 if(!Number.isInteger(APP_UID)||APP_UID<12203||SERVICE_UID!==process.getuid()||!ENGINE)throw new Error('Verified runtime identity required');
 let owner=null,allowed=false,updated=0,generation=0;
 let phase='idle';
-let lastNetwork=null;
-let lastNetworkStamp='';
-let lastNetworkProbe=0;
+const OWNER_TIMEOUT=1500;
 function status(){fs.writeFileSync('/var/opt/mgu-browser/data/service-state.json',JSON.stringify({uid:process.getuid(),connected:!!owner,allowed,generation,phase,pid:process.pid}));}
 const now=()=>{const t=process.hrtime();return t[0]*1000+t[1]/1e6;};
-const gate={onBlock:null,check(){return {allowed:allowed&&now()-updated>=0&&now()-updated<1500};}};
+const gate={onBlock:null,check(){return {allowed:allowed&&now()-updated>=0&&now()-updated<OWNER_TIMEOUT};}};
 let clusterOnly=null,minimized=false;
 const hidden=()=>minimized||!!clusterOnly;
 const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>!hidden()&&gate.check().allowed,generation:()=>generation,reuseBuffers:true});
@@ -42,7 +40,7 @@ const vehicleAudio=dynamic||Number.isInteger(audioGid)&&audioGid>0&&audioGid<=65
 // A drained IPC socket does not mean the second hop to the display
 // is ready. Keep the compressed frame until both hops can use it.
 // A paired phone also consumes the screencast while menus cover the page.
-const browser=new Browser({gate,
+const browser=new Browser({gate,ownerWatchdog:true,
     videoOutput:jpeg=>!!(webVideo.active&&owner&&!owner.holdFrames&&!hidden()&&gate.check().allowed&&webVideo.write(jpeg)),frameReady:()=>frameSender.canSend()&&(!owner.holdFrames||!!remote.token),mediaDisabled:false,
     // A paired phone consumes compressed images. A covered or busy
     // center display does not need a second decode and pixel upload.
@@ -52,22 +50,13 @@ const browser=new Browser({gate,
     cdmConfig:'/var/opt/mgu-browser/cdm.json',cdmBundledDirectory:path.join(__dirname,'..','WidevineCdm'),
     cdmStoreRoot:'/var/opt/beem-net-cdm',cdmPackageRoot:'/var/opt/beem-net-widevine',
     binary:'/var/opt/mgu-browser/current/browser-launch',profileRoot:'/var/opt/mgu-browser/work/profiles',fileRoot:'/var/opt/mgu-browser/data/files',profileStore,viewport:{width:1280,height:384},vehicleAudio,env:{FONTCONFIG_FILE:ENGINE+'/fonts.conf',CHROME_DEVEL_SANDBOX:ENGINE+'/chrome-sandbox'}});
-let ownerWatch=null,networkWatch=null,phoneWatch=null;
-function syncNetworkWatch(){
-    if(!allowed||hidden()){clearInterval(networkWatch);networkWatch=null;return;}
-    if(networkWatch)return;
-    networkWatch=setInterval(()=>{
-        if(!allowed||hidden())return;
-        let state;try{state=JSON.parse(fs.readFileSync('/var/opt/mgu-browser/network-status.json','utf8'));}catch(e){return;}
-        if(state.connected&&(state.updated!==lastNetworkStamp||((!lastNetwork||!lastNetwork.https)&&now()-lastNetworkProbe>15000))){lastNetworkStamp=state.updated;probe();}
-    },2000);
-}
+let ownerWatch=null,phoneWatch=null;
 function refreshPhoneRules(){
     if(allowed&&remote.token)wifi({op:'remoteRules'}).catch(()=>{});
 }
 function stop(reason){
-    clearInterval(ownerWatch);clearInterval(networkWatch);clearInterval(phoneWatch);
-    ownerWatch=networkWatch=phoneWatch=null;
+    clearTimeout(ownerWatch);clearInterval(phoneWatch);
+    ownerWatch=phoneWatch=null;
     minimized=false;clusterOnly=null;videoEligible=false;webVideo.close();
     allowed=false;remote.stop('closed');frameSender.reset();movie.stop();browser.stop(reason);phase='idle';status();
 }
@@ -138,23 +127,11 @@ function scheduleIdle(delay){
         shuttingDown=true;server.close();remote.destroy();process.exit(0);
     },delay);
 }
-let lastProbe=null;
-function probe(){
-    if(lastProbe)return lastProbe;
-    lastNetworkProbe=now();
-    lastProbe=networkProbe().then(result=>{
-        lastProbe=null;if(!allowed)return;
-        lastNetwork=result;
-        fs.writeFileSync('/var/opt/mgu-browser/data/network-status.json',JSON.stringify(result));
-        if(owner)owner.json({event:'network',value:result});
-    }).catch(()=>{lastProbe=null;});
-}
 const server=net.createServer(socket=>{
     let uid;try{uid=peer.peerUid(socket._handle.fd);}catch(e){socket.destroy();return;}
     if(uid!==APP_UID||owner||shuttingDown){socket.destroy();return;}
     clearTimeout(idleTimer);
     const channel=owner=new Channel(socket);channel.json({event:'ready',value:{videoLayer:!!webVideo.codec,minimize:true}});
-    if(lastNetwork)channel.json({event:'network',value:lastNetwork});
     status();
     channel.on('closed',()=>{if(owner===channel){owner=null;stop('Browser-App getrennt');scheduleIdle(channel.exitRequested?0:5000);}});
     socket.on('drain',()=>{if(owner===channel)browser.frontendDrained();});
@@ -165,6 +142,7 @@ const server=net.createServer(socket=>{
         if(message.op==='keyframe'){frameSender.reset();return;}
         if(message.op==='state'){if(message.frames===2){channel.frameProtocol=2;channel.frameRects=message.frameRects===true;}
             if(typeof message.allowed!=='boolean'||!Number.isInteger(message.generation)||message.generation<0||message.generation>0xffffffff)return socket.destroy();
+            if(allowed&&!gate.check().allowed)return socket.destroy();
             // Minimize retains an existing browser without center input or
             // output. Cluster playback still requires its own confirmed source.
             const source=message.clusterOnly||null;
@@ -183,14 +161,16 @@ const server=net.createServer(socket=>{
             if(allowed&&!next)stop('Browser nicht im Vordergrund');
             const entering=next&&!allowed;
             allowed=next;if(changed)status();
-            if(entering){
-                channel.exitRequested=false;
-                ownerWatch=setInterval(()=>{if(!gate.check().allowed)stop('Browser-App antwortet nicht');else movie.watch();},100);
+            // A live controller renews one deadline. No watchdog ticks while idle.
+            if(entering)channel.exitRequested=false;
+            if(next){
+                clearTimeout(ownerWatch);
+                ownerWatch=setTimeout(()=>stop('Browser-App antwortet nicht'),OWNER_TIMEOUT);
+                if(movie.active)movie.watch();
+                if(minimized||returning)browser.syncMediaWatch(minimized);
             }
-            if(changed||returning||hidden()&&networkWatch)syncNetworkWatch();
             if(hidden()||changed)webVideo.close();
             if(next&&resume)browser.frontendDrained(returning);
-            if(entering&&(!lastNetwork||now()-lastNetworkProbe>15000))probe();
             return;
         }
         if(!Number.isInteger(message.id))return socket.destroy();

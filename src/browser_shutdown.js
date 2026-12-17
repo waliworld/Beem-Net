@@ -24,16 +24,38 @@ function run(exit){
     });
     return completion;
 }
-// The pinned kit watches Stop all by scanning /tmp every 200 ms. Its
-// close() keeps the listeners. Reuse them and read any changes synchronously
-// before resuming, without registering another listener on every open.
+// Other kit apps atomically rename mgu-panic-*.json into the shared
+// directory. Listen for those changes instead of scanning /tmp five times
+// per second. Keep the kit's safety fallback on systems without inotify.
 function stopAllWatch(panic,interval){
-    return active=>{
-        if(!active){panic.close();return;}
-        if(panic.timer)return;
-        panic.poll();
+    let active=false,watcher=null;
+    function fallback(){
+        if(watcher)watcher.close();
+        watcher=null;
         panic.timer=setInterval(()=>panic.poll(),interval);
         if(panic.timer.unref)panic.timer.unref();
+        panic.poll();
+    }
+    return enabled=>{
+        if(!enabled){
+            active=false;
+            if(watcher)watcher.close();
+            watcher=null;
+            panic.close();
+            return;
+        }
+        if(active)return;
+        active=true;
+        panic.close();
+        try{
+            const current=require('fs').watch(process.env.MGU_PANIC_DIR||'/tmp',{persistent:false},(event,name)=>{
+                if(watcher===current&&(!name||/^mgu-panic-.*\.json$/.test(name)))panic.poll();
+            });
+            watcher=current;
+            current.on('error',()=>{if(watcher===current)fallback();});
+        }catch(e){fallback();return;}
+        // Check after subscribing to include changes made while closed.
+        panic.poll();
     };
 }
 module.exports={register,run,stopAllWatch};

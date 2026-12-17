@@ -391,6 +391,11 @@ int main(int argc, char **argv) {
     report("ACTIVITY 0");
     report("READY");
     char line[16]; size_t used = 0;
+    sigset_t stop_signals;
+    sigemptyset(&stop_signals);
+    sigaddset(&stop_signals, SIGTERM);
+    sigaddset(&stop_signals, SIGINT);
+    sigaddset(&stop_signals, SIGHUP);
     int64_t tick = now_ns() + TICK_NS;
     while (!stopping) {
         int64_t now = now_ns();
@@ -399,10 +404,25 @@ int main(int argc, char **argv) {
         int wait = (int)((tick - now_ns() + 999999LL) / 1000000LL);
         if (wait < 0) wait = 0;
         if (wait > 10) wait = 10;
-        struct pollfd fd = { STDIN_FILENO, POLLIN, 0 };
-        int ready = poll(&fd, 1, wait);
+        struct pollfd fds[] = { { STDIN_FILENO, POLLIN, 0 }, { input_fd, POLLIN, 0 } };
+        int ready;
+        if (!pcm && !streaming && !*player_path && !queued && !audio_active &&
+            now - queued_at >= MAX_WAIT_NS) {
+            /* No producer or player clock to service. Sleep until a command
+             * or PCM arrives. Unmask stop signals atomically with the wait. */
+            sigset_t previous;
+            if (sigprocmask(SIG_BLOCK, &stop_signals, &previous)) break;
+            ready = stopping ? 0 : ppoll(fds, 2, NULL, &previous);
+            int saved_errno = errno;
+            sigprocmask(SIG_SETMASK, &previous, NULL);
+            errno = saved_errno;
+            /* An idle period is not a decoder overrun. Keep the first block. */
+            tick = now_ns();
+        } else {
+            ready = poll(fds, 1, wait);
+        }
         if (ready < 0) { if (errno != EINTR) stopping = 1; continue; }
-        if (!(fd.revents & (POLLIN | POLLHUP | POLLERR))) continue;
+        if (!(fds[0].revents & (POLLIN | POLLHUP | POLLERR))) continue;
         char chars[64]; ssize_t got = read(STDIN_FILENO, chars, sizeof(chars));
         if (got <= 0) { if (!got || errno != EINTR) stopping = 1; continue; }
         for (ssize_t i = 0; i < got && !stopping; ++i) {

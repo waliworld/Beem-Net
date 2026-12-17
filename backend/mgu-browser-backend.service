@@ -14,17 +14,16 @@ StandardOutput=journal
 StandardError=journal
 KillMode=control-group
 TimeoutStopSec=20
-# Let Chromium use available RAM, threads and all CPUs without app-level caps.
-# Regular CPU and best-effort I/O priority favour foreground browser work;
-# the service stays in the normal scheduler rather than a realtime class.
+# Share CPU and disk at normal priority when other apps need them.
+# Leave spare capacity available for video and audio.
 MemoryAccounting=yes
 MemoryLimit=infinity
 CPUAccounting=yes
-CPUShares=8192
-Nice=-10
+CPUShares=1024
+Nice=0
 TasksMax=infinity
 IOSchedulingClass=best-effort
-IOSchedulingPriority=0
+IOSchedulingPriority=4
 OOMScoreAdjust=0
 Environment=HOME=/var/opt/mgu-browser/data
 UMask=0077

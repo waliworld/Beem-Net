@@ -236,6 +236,7 @@ def main():
     changed['build-provenance.json'] = provenance
     changed['backend/server.js'] = (ROOT / 'backend/server.js').read_bytes()
     changed['network/control.js'] = (ROOT / 'network/control.js').read_bytes()
+    changed['network/uplink_adapter.js'] = (ROOT / 'network/uplink_adapter.js').read_bytes()
     units = {unit.name: unit.read_bytes() for unit in (
         ROOT / 'backend/mgu-browser-backend.service', ROOT / 'backend/mgu-browser-backend.socket',
         ROOT / 'network/mgu-browser-wifi.service')}

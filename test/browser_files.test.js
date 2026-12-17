@@ -15,3 +15,22 @@ test('An adopted attachment popup retains ownership proof after Chromium retires
 test('Short-lived retired popup proof survives event ordering but never crosses an engine epoch',async()=>{const f=fixture(),b=f.browser;try{await b.initializeFiles(b.pipe);const tab={id:'popup',target:'popup-frame',session:'gone',popup:true,openerTarget:'owned-opener'};b.tabs.push(tab);b.filePopupRetired(tab,{targetId:tab.target,type:'page',url:'about:blank'});b.tabs=b.tabs.filter(x=>x!==tab);const guid='12345678-1111-2222-3333-123456789012';b.fileEvent({method:'Browser.downloadWillBegin',params:{guid,frameId:'popup-frame',url:'https://download.example/report',suggestedFilename:'report.txt'}});await new Promise(r=>setImmediate(r));fs.writeFileSync(path.join(f.root,'files/downloads',guid),'data');b.fileEvent({method:'Browser.downloadProgress',params:{guid,totalBytes:4,receivedBytes:4,state:'completed'}});await new Promise(r=>setImmediate(r));assert.equal(b.fileStatus().downloads[0].state,'completed');b.epoch++;b.fileEvent({method:'Browser.downloadWillBegin',params:{guid:'aaaaaaaa-1111-2222-3333-123456789012',frameId:'popup-frame',url:'https://download.example/report',suggestedFilename:'stale.txt'}});await new Promise(r=>setImmediate(r));assert.equal(b.fileStatus().downloads[1].error,'download-page-changed');assert.equal(b.filePopupProofs.size,0);}finally{f.close();}});
 test('DevTools main-session rebind preserves already granted upload bytes until document navigation',async()=>{const f=fixture(),b=f.browser;try{await b.initializeFiles(b.pipe);b.tabs[0].target='main-target';const c=await chooser(b),uploaded=await b.stageUpload(c.id,bytes('retained-file'),{name:'retained.txt',type:'text/plain',length:13});await b.chooseFiles(c.id,[uploaded.id]);const file=b.calls.find(x=>x.method==='DOM.setFileInputFiles').params.files[0];b.rebindFileSession('session','replacement');b.tabs[0].session=b.session='replacement';assert.equal(fs.readFileSync(file,'utf8'),'retained-file');b.fileEvent({method:'Page.frameNavigated',sessionId:'replacement',params:{frame:{id:'frame',url:'https://example.org/new'}}});assert(!fs.existsSync(file));}finally{f.close();}});
 test('A metadata write failure stays visible and completed payload is recovered on restart',async()=>{const f=fixture(),b=f.browser,write=fs.writeSync;try{await b.initializeFiles(b.pipe);const guid='12345678-1111-2222-3333-123456789012';b.fileEvent({method:'Browser.downloadWillBegin',params:{guid,frameId:'frame',suggestedFilename:'saved.txt'}});await new Promise(r=>setImmediate(r));fs.writeFileSync(path.join(f.root,'files/downloads',guid),'data');fs.writeSync=()=>{throw Object.assign(new Error('fixture disk full'),{code:'ENOSPC'});};try{b.fileEvent({method:'Browser.downloadProgress',params:{guid,totalBytes:4,receivedBytes:4,state:'completed'}});}finally{fs.writeSync=write;}assert.equal(b.fileStatus().error,'download-metadata-failed');const item=b.fileStatus().downloads[0];assert.equal(item.state,'completed');b.stopFiles();b.fileBroker=null;await b.initializeFiles(b.pipe);const recovered=b.fileStatus().downloads[0];assert.equal(recovered.id,item.id);assert.equal(recovered.name,'saved.txt');let data='';for await(const chunk of b.openDownload(recovered.id).stream)data+=chunk;assert.equal(data,'data');assert.equal(b.fileStatus().error,'');}finally{fs.writeSync=write;f.close();}});
+test('No file monitor at rest, including after the last transfer or chooser closes',async()=>{
+    const f=fixture(),b=f.browser;
+    try{
+        await b.initializeFiles(b.pipe);
+        const files=b.fileBroker;
+        assert.equal(files.timer,null);
+        const ids=['12345678-1111-2222-3333-123456789012','12345678-1111-2222-3333-123456789013'];
+        const finish=(guid,state)=>b.fileEvent({method:'Browser.downloadProgress',params:{guid,state}});
+        for(const guid of ids)b.fileEvent({method:'Browser.downloadWillBegin',params:{guid,frameId:'frame',suggestedFilename:'a.txt'}});
+        await new Promise(resolve=>setImmediate(resolve));
+        const monitor=files.timer;assert(monitor);
+        finish(ids[0],'canceled');assert.equal(files.timer,monitor);
+        fs.writeFileSync(path.join(files.downloads,ids[1]),'abc');
+        finish(ids[1],'completed');
+        assert.equal(files.items[1].state,'completed');assert.equal(files.timer,null);
+        await chooser(b);assert(files.timer);
+        b.clearFileChooser();assert.equal(files.timer,null);
+    }finally{f.close();}
+});

@@ -68,14 +68,15 @@ async function sample(){
         }else assert(z.bytes>a.bytes);
     }
     const child=b.child;
-    minimized=true;await wait(250);
+    minimized=true;b.syncMediaWatch(true);await wait(250);
+    assert(!b.mediaWatch&&!b.fileBroker.timer,'Silent minimized tabs should not scan the page or disk');
     const before=frames,decoded=b.performance.frames,time=await evaluate('v.currentTime');
     await wait(1600);
     const progress=(await evaluate('v.currentTime')-time+5)%5;
     assert(progress>0.8&&progress<3,'The video clock should advance while minimized');
     assert.equal(frames,before);assert.equal(b.performance.frames,decoded);
     assert(!b.frameTimer,'A minimized page needs no center retry timer');
-    minimized=false;b.frontendDrained(true);await wait(600);
+    minimized=false;b.syncMediaWatch(false);assert(b.mediaWatch);b.frontendDrained(true);await wait(600);
     assert(b.child===child&&frames>before,'Restore resumes the original player');
     console.log('Minimized playback advanced',progress.toFixed(2),'seconds with no center decodes. Original browser resumed.');
     await evaluate('v.pause();true');

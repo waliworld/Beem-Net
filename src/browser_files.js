@@ -35,12 +35,34 @@ function broker(browser){
     if(recovered)try{persist(browser);}catch(e){b.error='download-metadata-failed';}return b;
 }
 function persist(browser){const b=broker(browser),target=path.join(b.root,'downloads.json'),temp=target+'.'+id()+'.partial';let fd;try{fd=fs.openSync(temp,'wx',0o600);fs.writeSync(fd,JSON.stringify(b.items.map(item=>({id:item.id,name:item.name,origin:item.origin,state:item.state,received:item.received,total:item.total,created:item.created}))));fs.fsyncSync(fd);fs.closeSync(fd);fd=null;fs.renameSync(temp,target);syncDir(b.root);b.error='';}finally{if(fd!==null&&fd!==undefined)fs.closeSync(fd);try{unlink(temp);}catch(e){}}}
-function notify(browser){browser.emit('files',browser.fileStatus());}
+// Chromium reports transfer lifecycle events. Check actual partial file sizes
+// between progress events only while a download can still consume disk space.
+function syncFileMonitor(browser){
+    const b=browser.fileBroker;
+    if(!b)return;
+    if(!browser.fileChooser&&!b.items.some(item=>item.state==='downloading')){
+        if(b.timer)clearInterval(b.timer);
+        b.timer=null;
+    }else if(!b.timer){
+        b.timer=setInterval(()=>{
+            try{monitor(browser);}catch(e){b.error='download-storage-invalid';}
+            syncFileMonitor(browser);
+        },200);
+        if(b.timer.unref)b.timer.unref();
+    }
+}
+function notify(browser){syncFileMonitor(browser);browser.emit('files',browser.fileStatus());}
 function activeSize(b,item){const s=stat(path.join(b.downloads,item.guid+'.crdownload'))||stat(path.join(b.downloads,item.guid));return s?s.size:0;}
 function context(browser,chooser){if(!chooser||browser.fileChooser!==chooser||browser.pipe!==chooser.pipe||browser.epoch!==chooser.epoch||browser.session!==chooser.mainSession||browser.activeTab!==chooser.tab||browser.pageGeneration!==chooser.generation||!browser.gate.check().allowed)return false;if(chooser.session!==chooser.mainSession){const owner=browser.frameOwner&&browser.frameOwner(chooser.session);if(!owner||owner.mainSession!==chooser.mainSession||owner.target!==chooser.frameTarget||owner.generation!==chooser.frameGeneration||owner.epoch!==chooser.epoch)return false;}return true;}
 function failed(browser,item,code){if(item.state!=='downloading')return;item.state=code==='cancelled'?'cancelled':'failed';item.error=code;const b=broker(browser);if(browser.pipe&&item.guid)browser.pipe.send('Browser.cancelDownload',{guid:item.guid},null,1500).catch(()=>{});for(const suffix of ['', '.crdownload'])try{unlink(path.join(b.downloads,item.guid+suffix));}catch(e){}persist(browser);notify(browser);}
 function checkBudget(browser){const b=broker(browser);let used=b.items.filter(x=>x.state==='completed').reduce((sum,x)=>sum+x.received,0);for(const item of b.items.filter(x=>x.state==='downloading')){let size;try{size=activeSize(b,item);}catch(e){failed(browser,item,'download-storage-invalid');continue;}const actual=Math.max(size,item.received);if(actual>LIMITS.download||item.total>LIMITS.download||used+actual>LIMITS.downloads){failed(browser,item,'download-quota');continue;}used+=actual;}}
-function monitor(browser){const b=broker(browser);checkBudget(browser);if(browser.fileChooser&&!context(browser,browser.fileChooser))browser.clearFileChooser();if(browser.frameOwner)for(const item of b.staged.values())if(!browser.frameOwner(item.session)&&!(item.selected&&browser.tabs.some(t=>t.target===item.mainTarget))){removeUpload(item);b.staged.delete(item.id);}for(const name of fs.readdirSync(b.downloads)){if(!GUID.test(name.replace(/\.crdownload$/,'')))continue;const known=b.items.some(item=>item.state==='completed'&&item.id===name||item.state==='downloading'&&(item.guid===name||item.guid+'.crdownload'===name));if(!known&&!ID.test(name))unlink(path.join(b.downloads,name));}}
+function monitor(browser){
+    const b=broker(browser);
+    if(browser.fileChooser&&!context(browser,browser.fileChooser))browser.clearFileChooser();
+    if(browser.frameOwner)for(const item of b.staged.values())if(!browser.frameOwner(item.session)&&!(item.selected&&browser.tabs.some(t=>t.target===item.mainTarget))){removeUpload(item);b.staged.delete(item.id);}
+    if(!b.items.some(item=>item.state==='downloading'))return;
+    checkBudget(browser);
+    for(const name of fs.readdirSync(b.downloads)){if(!GUID.test(name.replace(/\.crdownload$/,'')))continue;const known=b.items.some(item=>item.state==='completed'&&item.id===name||item.state==='downloading'&&(item.guid===name||item.guid+'.crdownload'===name));if(!known&&!ID.test(name))unlink(path.join(b.downloads,name));}}
 async function began(browser,p){
     const b=broker(browser),pipe=browser.pipe,epoch=browser.epoch,popup=popupProof(browser,p.frameId);
     if(!GUID.test(p.guid||''))return;
@@ -64,7 +86,7 @@ async function chooserOpened(browser,event){
     try{const result=await chooser.pipe.send('DOM.describeNode',{backendNodeId:chooser.node,depth:0},chooser.session,1500),tree=await chooser.pipe.send('Page.getFrameTree',{},chooser.session,1500),source=frame(tree.frameTree,p.frameId);if(!context(browser,chooser)||!source||!origin(source.securityOrigin||source.url))throw new Error('File chooser page changed');const attrs=result.node.attributes||[];for(let i=0;i<attrs.length;i+=2)if(attrs[i]==='accept')chooser.accept=String(attrs[i+1]).slice(0,256);chooser.origin=origin(source.securityOrigin||source.url);chooser.timer=setTimeout(()=>browser.clearFileChooser(chooser.session),120000);if(chooser.timer.unref)chooser.timer.unref();browser.emit('fileChooser',browser.fileStatus().chooser);notify(browser);}catch(e){if(browser.fileChooser===chooser)browser.clearFileChooser();}
 }
 module.exports={
-    async initializeFiles(pipe){let b;try{b=broker(this);this.fileUnavailable=false;}catch(e){this.fileUnavailable=true;await pipe.send('Browser.setDownloadBehavior',{behavior:'deny'});notify(this);return;}if(b.error){await pipe.send('Browser.setDownloadBehavior',{behavior:'deny'});notify(this);return;}await pipe.send('Browser.setDownloadBehavior',{behavior:'allowAndName',downloadPath:b.downloads,eventsEnabled:true});clearInterval(b.timer);b.timer=setInterval(()=>{try{monitor(this);}catch(e){b.error='download-storage-invalid';}},200);if(b.timer.unref)b.timer.unref();notify(this);},
+    async initializeFiles(pipe){let b;try{b=broker(this);this.fileUnavailable=false;}catch(e){this.fileUnavailable=true;await pipe.send('Browser.setDownloadBehavior',{behavior:'deny'});notify(this);return;}if(b.error){await pipe.send('Browser.setDownloadBehavior',{behavior:'deny'});notify(this);return;}await pipe.send('Browser.setDownloadBehavior',{behavior:'allowAndName',downloadPath:b.downloads,eventsEnabled:true});notify(this);},
     fileStatus(){if(this.fileUnavailable&&!this.fileBroker)return {downloads:[],chooser:null,limits:LIMITS,error:'file-storage-unavailable'};const b=broker(this),c=this.fileChooser;return {downloads:b.items.map(x=>({id:x.id,name:x.name,origin:x.origin,state:x.state,received:x.received,total:x.total,error:x.error||'',created:x.created})),chooser:c&&c.origin?{id:c.id,origin:c.origin,accept:c.accept,multiple:c.multiple,files:c.files.map(x=>({id:x.id,name:x.name,size:x.size,type:x.type}))}:null,limits:LIMITS,error:b.error};},
     fileEvent(event){
         try{

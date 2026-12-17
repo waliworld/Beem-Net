@@ -21,6 +21,12 @@ The two buttons are at the right end of the browser toolbar.
   downloads and closes Chromium. The service shuts down after saving the session.
   Use this option to stop background activity.
 
+The browser now runs at normal CPU and disk priority. The audio helper sleeps
+when the output is closed and no sound is arriving. Beem-Net checks internet
+access when you ask and monitors download sizes only during transfers.
+Minimizing a page without active audio also suspends media inspection, unless
+the page is feeding the cluster. Sites can still run scripts in a minimized tab.
+
 **1.6.10** · Playback can recover from short gaps between buffered video segments.
 Repeated frame-rate messages and brief decoder stalls no longer interrupt a
 healthy cluster feed. A covered center display does less work, and idle

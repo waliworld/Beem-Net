@@ -32,3 +32,46 @@ test('Uplink transport waits for a complete bounded response and clears the pass
     const message={op:'wifi-connect',ssid:'Hotspot',psk:'fixture-password'};
     try{assert.equal((await Adapter.request(socket,message)).ok,true);assert.equal(message.psk,null);}finally{await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('DNS follows atomic uplink updates and sleeps between changes and after close',async()=>{
+    const root=fs.mkdtempSync(path.join(os.tmpdir(),'beem-uplink-watch-'));
+    const base=path.join(root,'network'),dir=path.join(root,'shared');
+    fs.mkdirSync(base);
+    const statusFile=path.join(dir,'status.json'),leaseFile=path.join(dir,'lease.json');
+    const resolver=path.join(base,'resolv.conf');
+    const a=new Adapter(base,{statusFile,leaseFile,group:process.getgid(),resolverGroup:process.getgid()});
+    const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    const sync=a.syncLease.bind(a);let count=0;
+    a.syncLease=()=>{count++;sync();};
+    function replace(file,data){
+        fs.writeFileSync(file+'.tmp',JSON.stringify(data));
+        fs.renameSync(file+'.tmp',file);
+    }
+    async function until(check){
+        for(let i=0;i<100;i++){if(check())return;await delay(20);}
+        assert.fail('Timed out waiting for uplink file change');
+    }
+    const dns=()=>fs.readFileSync(resolver,'utf8').split('\n')[0];
+    const update=(address,updated)=>replace(leaseFile,{ip:'192.0.2.2',dns:[address],updated});
+    try{
+        assert.equal(dns(),'nameserver 127.0.0.1');
+        fs.mkdirSync(dir);
+        replace(statusFile,{state:'online'});update('192.0.2.1',1);
+        await until(()=>dns()==='nameserver 192.0.2.1');
+        update('192.0.2.3',2);
+        await until(()=>dns()==='nameserver 192.0.2.3');
+        const last=count;
+        const modified=fs.statSync(resolver).mtimeMs;
+        update('192.0.2.3',3);
+        await until(()=>count>last);
+        assert.equal(fs.statSync(resolver).mtimeMs,modified);
+        const quiet=count;
+        replace(path.join(dir,'other.json'),{});await delay(150);
+        assert.equal(count,quiet);assert(!a.timer);
+        replace(statusFile,{state:'down'});
+        await until(()=>dns()==='nameserver 127.0.0.1');
+        replace(statusFile,{state:'online'});
+        await until(()=>a.timer);
+        a.close();assert(!a.timer&&!a.watches.length);
+        await delay(120);assert.equal(dns(),'nameserver 127.0.0.1');
+    }finally{a.close();fs.rmSync(root,{recursive:true,force:true});}
+});

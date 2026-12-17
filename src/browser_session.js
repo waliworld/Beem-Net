@@ -41,6 +41,17 @@ class BrowserSession extends EventEmitter {
         this.gate.onBlock=reason=>this.stop(reason);
     }
     requireAllowed() { const state=this.gate.check();if(!state.allowed)throw new Error(state.reason||'Browser nicht freigegeben'); }
+    syncMediaWatch(minimized) {
+        const child=this.child,audio=this.vehicleAudio;
+        // Hidden pages can maintain an existing audio route, but cannot
+        // request a new one. Stop inspecting the DOM once audio closes.
+        if(!child||minimized&&!(audio&&(audio.open||audio.pending))){
+            if(this.mediaWatch)clearInterval(this.mediaWatch);
+            this.mediaWatch=null;
+        }else if(!this.mediaWatch){
+            this.mediaWatch=setInterval(()=>{if(this.child===child)this.inspectMedia();},1000);
+        }
+    }
     async start(url,launchOptions) {
         this.requireAllowed();
         if(url&&!URLPolicy.allowed(url))throw new Error('HTTP- oder HTTPS-Adresse erforderlich');
@@ -98,8 +109,10 @@ class BrowserSession extends EventEmitter {
         // insecure TLS flag, public debugging port or remote rendering backend.
         const child=cp.spawn(this.options.binary,args,{stdio:['ignore','ignore','pipe','pipe','pipe'],detached:true,env:Object.assign({},process.env,this.options.env||{},vehicleOutput?vehicleOutput.env:{})});
         this.child=child;this.stoppingTabs=false;this.restoringTabs=true;
-        this.watch=setInterval(()=>{if(this.child===child&&!this.gate.check().allowed)this.stop('Browser nicht im Vordergrund');},100);
-        this.mediaWatch=setInterval(()=>{if(this.child===child)this.inspectMedia();},1000);
+        // The IPC server owns the session deadline. Standalone sessions
+        // have no controller heartbeat and still need a local watchdog.
+        if(!this.options.ownerWatchdog)this.watch=setInterval(()=>{if(this.child===child&&!this.gate.check().allowed)this.stop('Browser nicht im Vordergrund');},100);
+        this.syncMediaWatch(false);
         const pipe=this.pipe=new CdpPipe(child.stdio[3],child.stdio[4]);
         child.on('error',e=>{this.emit('fault',e);this.stop('Browser konnte nicht starten');});
         child.stderr.on('data',data=>{const text=data.toString('utf8',0,16000).slice(0,4000);this.audio.observe(text);this.emit('diagnostic',text.slice(0,1000));});
