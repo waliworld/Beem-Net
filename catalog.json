@@ -4,20 +4,20 @@
     {
       "id": "mgu_browser",
       "kind": "app",
-      "version": "1.6.11",
+      "version": "1.6.13",
       "title": "Beem-Net",
       "mguHmi": [
         "ID7",
         "ID8"
       ],
       "artifact": {
-        "name": "mgu_browser@1.6.11.tgz",
-        "size": 2008494,
-        "sha256": "f1db83e31e5fe285b0b43b5cc259944152a63e0cf7f141d57405dbe2e40d7e0a",
-        "url": "https://github.com/waliworld/Beem-Net/releases/download/catalog/mgu_browser@1.6.11.tgz"
+        "name": "mgu_browser@1.6.13.tgz",
+        "size": 2010135,
+        "sha256": "81f1c8236ae5a09058e655e2dde582042f5cf99f1b4ee3f1192dc26ef8acf034",
+        "url": "https://github.com/waliworld/Beem-Net/releases/download/catalog/mgu_browser@1.6.13.tgz"
       },
       "requires": {
-        "mgu-browser": "1.6.11",
+        "mgu-browser": "1.6.13",
         "mgu-browser-engine": "0.1.0",
         "mgu-uplink": "0.7.3",
         "mgu-render": "0.6.33",
@@ -32,17 +32,17 @@
     {
       "id": "mgu-browser",
       "kind": "tool",
-      "version": "1.6.11",
+      "version": "1.6.13",
       "title": "Beem-Net service",
       "mguHmi": [
         "ID7",
         "ID8"
       ],
       "artifact": {
-        "name": "mgu-browser@1.6.11.tgz",
-        "size": 437691,
-        "sha256": "459ec28c03ad3f80ca5e721dc4511e9dcb0b97b3c57b5888e932ee0a36ced046",
-        "url": "https://github.com/waliworld/Beem-Net/releases/download/catalog/mgu-browser@1.6.11.tgz"
+        "name": "mgu-browser@1.6.13.tgz",
+        "size": 439592,
+        "sha256": "148d9838ceee6e7104429dea8d27f2b7591e23a2d8606941e9adfbbf12350ea4",
+        "url": "https://github.com/waliworld/Beem-Net/releases/download/catalog/mgu-browser@1.6.13.tgz"
       },
       "requires": {
         "mgu-browser-engine": "0.1.0",
