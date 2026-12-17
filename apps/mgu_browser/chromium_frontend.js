@@ -23,6 +23,7 @@ mgu.run({async start(ctx){
     const emulator=process.env.MGU_EMULATOR_MODE==='1';
     const admin=new DisplayAdmin();
     let park=null,background=false,clusterPin=null;
+    let minimizeUntil=0,minimized=false,canMinimize=false;
     function parkedState(){
         const state=emulator?{allowed:true,centerAllowed:true}:park?park.check(gate.check().allowed||background):{allowed:false,centerAllowed:false};
         if(admin.until){
@@ -234,7 +235,7 @@ mgu.run({async start(ctx){
         if(admin.cluster)returnToMaps();
         admin.lock();
     }
-    const audioOptions={signals:ctx.signals,visible:()=>background||gate.check().allowed,
+    const audioOptions={signals:ctx.signals,visible:()=>background||minimized||gate.check().allowed,
         reading:async()=>{const status=await browser.request('audioStatus');return status.route==='mgu-dynamic'&&status.routeAvailable;},
         requestFocus:async()=>{
             const wanted=()=>audioWanted&&!closing&&ui.isVisible('MAIN');
@@ -248,7 +249,7 @@ mgu.run({async start(ctx){
         },
         start:preferPath=>movieAudioToken?browser.request('movieAudio',{token:movieAudioToken,enabled:true,preferPath}):browser.request('audioRoute',{enabled:true,preferPath}),
         stop:()=>movieAudioToken?browser.request('movieAudio',{token:movieAudioToken,enabled:false}).catch(()=>{}):
-            browser.child&&gate.check().allowed?browser.request('audioRoute',{enabled:false}):Promise.resolve(),
+            browser.child&&(minimized||background||gate.check().allowed)?browser.request('audioRoute',{enabled:false}):Promise.resolve(),
         onStatus:state=>{
             vehicleAudioStatus=state;
             if(state.connected){audioNote='';audioRetries=0;clearTimeout(audioRetryTimer);audioRetryTimer=null;}
@@ -326,6 +327,12 @@ mgu.run({async start(ctx){
         // cannot start a new route or hold one indefinitely without evidence.
         const hold=audioWanted&&!audible&&media.activityUnknown===true&&now<audioKnownUntil;
         if(hold){audioUnknownTimer=setTimeout(()=>{audioUnknownTimer=null;syncAudio();},audioKnownUntil-now);if(audioUnknownTimer.unref)audioUnknownTimer.unref();}
+        if(minimized){
+            // Keep an established route only while the page is audible. A
+            // hidden page must never request HMI focus or start a new route.
+            if(audioWanted&&!audible&&!media.playing&&!hold)syncVehicleAudio(false).catch(()=>{});
+            return;
+        }
         const wanted=gate.check().allowed&&(audioBusy||audible||hold);
         if(wanted&&(audioRetryTimer||audioRetries>=3))return;
         syncVehicleAudio(wanted).catch(e=>{
@@ -342,10 +349,11 @@ mgu.run({async start(ctx){
     };
     shutdown.register(()=>{
         closing=true;
+        clearInterval(visibilityTimer);visibilityTimer=null;
         lockAdmin();
         store.flushHistory();
         returnToMaps();
-        const stop=()=>Promise.all([browser.stop('Browser beendet'),park&&park.close(),controllerInput&&controllerInput.close()]);
+        const stop=()=>Promise.all([browser.stop('Browser beendet',true),park&&park.close(),controllerInput&&controllerInput.close()]);
         return closeMovie('',false).then(()=>syncVehicleAudio(false)).then(stop,stop);
     });
     async function openMovie(item){
@@ -464,11 +472,24 @@ mgu.run({async start(ctx){
         listTab='quick';listOffset=0;
         landing=true;webMode=false;currentURL='';title='';frame=null;if(browser.child)await browser.clearTab();loading=false;
     }
+    async function minimizeApp(){
+        if(closing||!browser.child)return;
+        if(!canMinimize&&!canContinue()){note('Zum Minimieren den Browser-Dienst aktualisieren');return;}
+        // MainApp may report the visibility change after closeState resolves.
+        // Expire an unanswered request without adding another timer.
+        minimizeUntil=process.uptime()+5;
+        try{await ui.close('MAIN');visible();}
+        catch(error){minimizeUntil=0;throw error;}
+    }
     async function closeApp(){
-        if(canContinue()){await ui.close('MAIN');visible();return;}
+        if(closing)return;
+        minimizeUntil=0;
         closing=true;pendingLaunch=false;keyboard=null;draft='';vaultSetup='';wifiPassword='';panel=null;frame=null;landing=true;loading=false;
-        returnToMaps();await closeMovie('',false);await syncVehicleAudio(false).catch(()=>{});await browser.stop('Browser geschlossen');
+        store.flushHistory();returnToMaps();releaseStream();
+        await closeMovie('',false);await syncVehicleAudio(false).catch(()=>{});
+        await browser.stop('Browser geschlossen',true);
         gate.setVisible(false);wasVisible=false;suspend();await ui.close('MAIN');
+        if(!ui.isVisible('MAIN')&&ctx.display&&ctx.display.browserVisible)ctx.display.browserVisible(false);
     }
     function launch(){
         if(!pendingLaunch||!serviceReady||!gate.check().allowed||closing||movie||movieClosing||Date.now()<resumeAt)return;
@@ -578,21 +599,30 @@ mgu.run({async start(ctx){
         remoteRevision++;remoteQR='';remoteState=null;
         releaseImage(IMAGE);releaseImage(QR_IMAGE);clearRoute();
     }
-    function suspend(){
-        background=false;releaseCenter();
+    function stopCenterWatches(){
         clearInterval(visibilityTimer);visibilityTimer=null;
-        serviceReady=false;
-        if(browser.setForeground)browser.setForeground(false);
         if(park){park.close().catch(()=>{});park=null;}
     }
+    function suspend(){
+        background=minimized=false;releaseCenter();stopCenterWatches();
+        serviceReady=canMinimize=false;
+        if(browser.setForeground)browser.setForeground(false);
+    }
     const visible=()=>{
-        const v=ui.isVisible('MAIN')&&(!ui.hasFocus||ui.hasFocus('MAIN'));
-        // Only a live, parked feed may retain its existing service connection.
-        // The center input gate stays closed and vehicle signals stay live.
+        const shown=ui.isVisible('MAIN'),v=shown&&(!ui.hasFocus||ui.hasFocus('MAIN'));
+        if(ctx.display&&ctx.display.browserVisible)ctx.display.browserVisible(shown);
+        // Only an established, parked feed may keep sending cluster frames.
+        // Ordinary Minimize retains the page without either display.
         if(!v&&wasVisible&&canContinue()){
             background=true;browser.setClusterOnly(clusterPin.tab);
             releaseCenter();
+        }else if(!v&&wasVisible&&minimizeUntil>process.uptime()&&canMinimize&&browser.child&&!closing){
+            returnToMaps();
+            minimized=true;browser.setMinimized(true);
+            releaseCenter();stopCenterWatches();
+            clearTimeout(audioRetryTimer);audioRetryTimer=null;
         }
+        if(!v)minimizeUntil=0;
         if(!v&&background&&!canContinue()){
             returnToMaps(parkedState().allowed?'app-hidden':'park-required');
             suspend();syncVehicleAudio(false).catch(()=>{});
@@ -607,6 +637,9 @@ mgu.run({async start(ctx){
         gate.setVisible(v);if(controllerInput)controllerInput.sync();
         if(v&&background){
             background=false;browser.setClusterOnly(null);syncAudio();
+        }
+        if(v&&minimized){
+            minimized=false;browser.setMinimized(false);syncAudio();
         }
         const picture=pictureAllowed();
         if(clusterSource!=='maps'&&(!v&&!background||!clusterAllowed())){
@@ -623,16 +656,16 @@ mgu.run({async start(ctx){
         if(movie&&(!picture||!nativeBridge.movieSupported(ctx.display)))closeMovie();
         if(!picture&&hadPicturePermission){page=null;finger=null;browser.cancelController();}
         hadPicturePermission=picture;
-        if(!v&&wasVisible&&!background){suspend();syncVehicleAudio(false).catch(()=>{});}
+        if(!v&&wasVisible&&!background&&!minimized){suspend();syncVehicleAudio(false).catch(()=>{});}
         if(v&&!wasVisible){
             resumeAt=hadForeground?Date.now()+600:0;hadForeground=true;
             pendingLaunch=true;
         }
         wasVisible=v;if(v&&pendingLaunch)launch();
     };
-    browser.on('ready',caps=>{videoCap=!!(caps&&caps.videoLayer);serviceReady=true;resized='';if(!browser.child){pendingLaunch=true;if(!frame)landing=true;}launch();});
+    browser.on('ready',caps=>{canMinimize=!!(caps&&caps.minimize);videoCap=!!(caps&&caps.videoLayer);serviceReady=true;resized='';if(!browser.child){pendingLaunch=true;if(!frame)landing=true;}launch();});
     browser.on('frame',f=>{
-        if(phoneDisplay||background)return;
+        if(phoneDisplay||background||minimized)return;
         frame=f;setImage(IMAGE,f.width,f.height,f.rgba);nativeBridge.markDirty(IMAGE,f.dirty,f.patch);
         // An idle GPU loop otherwise polls for a picture every 16 ms.
         const display=ctx.display;
@@ -684,6 +717,7 @@ mgu.run({async start(ctx){
         if(ctx.display)ctx.display.focusKey=landing?'tgt:urlbar':null;
     });
     browser.on('blocked',reason=>{
+        if(minimized&&!closing)suspend();
         releaseStream(false);
         store.flushHistory();
         if(reason==='Browser-Dienst getrennt')serviceReady=false;
@@ -1031,7 +1065,7 @@ mgu.run({async start(ctx){
         if(enabled!==false)c.roundRect(x,y,TOOL,TOOL,6,selected?C.selected:C.panel);
         icon(c,name,x+TOOL/2,BAR/2,enabled===false?C.disabled:selected?C.accent:C.text);
         if(enabled!==false)c.target(x,y,TOOL,TOOL,()=>{browser.cancelController();activity();return safe(fn);},key);
-        tipLabels[key]=({back:'Zurueck',forward:'Vorwaerts',home:'Startseite',reload:'Neu laden',stop:'Laden abbrechen',star:'Lesezeichen',history:'Verlauf und Lesezeichen',keyboard:'Tastatur',settings:'Einstellungen',expand:'Lesemodus',close:'Browser schliessen'})[name]||name;
+        tipLabels[key]=({back:'Zurueck',forward:'Vorwaerts',home:'Startseite',reload:'Neu laden',stop:'Laden abbrechen',star:'Lesezeichen',history:'Verlauf und Lesezeichen',keyboard:'Tastatur',settings:'Einstellungen',expand:'Lesemodus',minimize:'Minimieren · Seite und Ton laufen weiter',close:'Beenden · Wiedergabe und Downloads stoppen'})[name]||name;
     }
     // Video frames often change while the address and tabs stay identical.
     // Keep only the last fitted label per slot, never a growing URL history.
@@ -1051,7 +1085,7 @@ mgu.run({async start(ctx){
         tool(c,120,'home',home,'home',true);
         tool(c,176,loading?'stop':'reload',()=>loading?browser.stopLoading():browser.child?browser.reload():home(),'reload',true);
         const editing=keyboard==='url'||keyboard==='homepage',label=editing?draft:currentURL;
-        const addressX=238,addressW=1000+R,y=(BAR-TOOL)/2;
+        const addressX=238,addressW=944+R,y=(BAR-TOOL)/2;
         c.roundRect(addressX,y,addressW,TOOL,6,editing?C.selected:C.field);
         if(editing)c.fillRect(addressX+4,y+TOOL-3,addressW-8,2,C.accent);
         if(!label)icon(c,'search',addressX+23,BAR/2,C.muted);
@@ -1059,13 +1093,14 @@ mgu.run({async start(ctx){
         c.text(address,addressX+(label?18:46),BAR/2+8,22,label?C.text:C.muted,{literal:true});
         c.target(addressX,y,addressW,TOOL,()=>editURL('url'),'urlbar');tipLabels.urlbar='Adresse bearbeiten';
         if(loading)c.fillRect(addressX+4,y+TOOL-3,140+(Date.now()/14%(addressW-148)),2,C.accent);
-        tool(c,1248+R,'star',()=>{if(store.toggleBookmark(currentURL,title))note(store.bookmarked(currentURL)?'Lesezeichen gespeichert':'Lesezeichen entfernt');},'bookmark',!!currentURL,store.bookmarked(currentURL));
-        tool(c,1304+R,'history',()=>{panel=panel==='library'?null:'library';keyboard=null;webMode=false;listOffset=0;if(ctx.display)ctx.display.focusKey='tgt:'+(panel?'list-'+listTab:'library');},'library',true,panel==='library');
-        if(editable||keyboard==='text')tool(c,1360+R,'keyboard',()=>keyboard?dismissKeyboard():openText(),'text-keyboard',true,!!keyboard);
-        else tool(c,1360+R,'cursor',enterPage,'page-control',!!frame&&!landing);
+        tool(c,1192+R,'star',()=>{if(store.toggleBookmark(currentURL,title))note(store.bookmarked(currentURL)?'Lesezeichen gespeichert':'Lesezeichen entfernt');},'bookmark',!!currentURL,store.bookmarked(currentURL));
+        tool(c,1248+R,'history',()=>{panel=panel==='library'?null:'library';keyboard=null;webMode=false;listOffset=0;if(ctx.display)ctx.display.focusKey='tgt:'+(panel?'list-'+listTab:'library');},'library',true,panel==='library');
+        if(editable||keyboard==='text')tool(c,1304+R,'keyboard',()=>keyboard?dismissKeyboard():openText(),'text-keyboard',true,!!keyboard);
+        else tool(c,1304+R,'cursor',enterPage,'page-control',!!frame&&!landing);
         tipLabels['page-control']='Webseite steuern';
-        tool(c,1416+R,'settings',()=>{panel=panel==='settings'?null:'settings';keyboard=null;webMode=false;},'settings',true,panel==='settings');
-        tool(c,1472+R,'expand',()=>{enterPage();reading=true;panel=null;keyboard=null;},'reading',!!frame);
+        tool(c,1360+R,'settings',()=>{panel=panel==='settings'?null:'settings';keyboard=null;webMode=false;},'settings',true,panel==='settings');
+        tool(c,1416+R,'expand',()=>{enterPage();reading=true;panel=null;keyboard=null;},'reading',!!frame);
+        tool(c,1472+R,'minimize',minimizeApp,'minimize',!!browser.child);
         tool(c,1536+R,'close',closeApp,'close',true);
     }
     function videoShortcut(c,x,y,fullscreen){
@@ -1732,7 +1767,8 @@ mgu.run({async start(ctx){
         if(panel==='network'&&!wifiStatusWork&&!wifiBusy&&now-wifiPoll>2500)safe(refreshWifi);
         if(panel==='remote'&&remoteState&&remoteState.active&&!remoteBusy&&!remoteStatusWork&&now-remotePoll>2000)safe(refreshRemote);
         const focused=ctx.display&&ctx.display.focusKey,focusedKey=focused&&focused.slice(0,4)==='tgt:'?focused.slice(4):'';
-        const hint=Date.now()<toastUntil?toast:storageIssue||!webMode&&!keyboard&&!panel&&!landing&&tipLabels[focusedKey];
+        const showTip=!landing||focusedKey==='minimize'||focusedKey==='close';
+        const hint=Date.now()<toastUntil?toast:storageIssue||!webMode&&!keyboard&&!panel&&showTip&&tipLabels[focusedKey];
         if(hint&&(!media.fullscreen||now<toastUntil&&clusterVideo.lastStop&&hint===clusterReasonText(clusterVideo.lastStop.reason))){
             const text=fit(cv,ascii(hint),19,W-80),w=Math.ceil(cv.textWidth(text,19,{literal:true}))+44;
             const y=panel||keyboard?BAR+2:bottom-46;

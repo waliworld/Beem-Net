@@ -1,6 +1,9 @@
 'use strict';
 // Language comes from the same CurrentVehicleUnits object the BMW SDK uses.
 const en={
+ 'Minimieren · Seite und Ton laufen weiter':'Minimize · Keep the page and audio running',
+ 'Beenden · Wiedergabe und Downloads stoppen':'Exit · Stop playback and downloads',
+ 'Zum Minimieren den Browser-Dienst aktualisieren':'Update the browser service to minimize',
  'PC-Tab · Nur in P':'PC tab · Park only',
  'Tab-Vorschau im Kombi · Nur in P':'Cluster tab preview · Park only',
  'Auf dem Computer im selben privaten WLAN starten':'On a computer on the same private Wi-Fi, run',

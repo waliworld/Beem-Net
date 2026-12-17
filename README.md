@@ -10,6 +10,17 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
+**Minimize and Exit (test build)** · Update **Beem-Net** and **Beem-Net service** together.
+The two buttons are at the right end of the browser toolbar.
+
+- **− Minimize** hides the page, disconnects the phone remote and stops center-screen
+  updates. The tab, existing audio and downloads can keep running and use resources.
+  An active [parked cluster video](docs/cluster-media-handoff.md#background-playback)
+  can continue. Reopen Beem-Net to return to the page.
+- **× Exit** stops playback on both displays, releases audio, interrupts active
+  downloads and closes Chromium. The service shuts down after saving the session.
+  Use this option to stop background activity.
+
 **1.6.10** · Refresh MGU Store and update **Beem-Net** and **Beem-Net service**
 together. Playback can recover from short gaps between buffered video segments.
 Repeated frame-rate messages and brief decoder stalls no longer interrupt a
@@ -79,9 +90,9 @@ minutes or when you leave Beem-Net. The shared PIN prevents accidental use. Anyo
 source code can read it.
 
 **1.2.21** · Beem-Net starts its browser services on demand. Switching away closes the phone
-link and releases the browser's display buffers. Scan a fresh QR code to reconnect. On a normal exit,
-the backend allows five seconds for reopening and waits for playback, Chromium and the session save
-to finish. A failed save can keep the recovery session in memory. An installation check can also
+link and releases the browser's display buffers. Scan a fresh QR code to reconnect. When the system
+hides the app without an active cluster feed, the service allows five seconds for reopening.
+The explicit **× Exit** button skips that delay. A failed save can keep the recovery session in memory. An installation check can also
 start the service briefly, with a 30-second idle timeout.
 
 The system keeps a listening socket so reopening the app can start the backend. BMW's app manager

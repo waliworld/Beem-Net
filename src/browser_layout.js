@@ -35,4 +35,25 @@ module.exports=function install(display){
     };
     display._tabList=()=>({tabs:[],sel:-1,settings:-1,badges:[]});
     display._place();
+    // MainApp may keep this JS interface resident after closeState. Retire
+    // the kit's center renderer, including its reconnect and grab timers.
+    // Recreate only this app's connection when MAIN becomes visible again.
+    if(display._mode){
+        let active=true;
+        const mode=display._mode.bind(display);
+        display._mode=()=>{if(active)mode();};
+        display.browserVisible=shown=>{
+            if(shown===active)return;
+            active=shown;
+            if(shown){mode();return;}
+            clearInterval(display.keepTimer);clearInterval(display.poll);
+            clearTimeout(display.frontTimer);clearTimeout(display.showTimer);
+            display.keepTimer=display.poll=display.frontTimer=display.showTimer=null;
+            const gpu=display.gpu;
+            display.gpu=display.last=display.lastWords=display.place=display.app=null;
+            display.blocked=display.grabbing=false;
+            display.recorders.clear();display.pageTargets=[];
+            if(gpu){gpu.show(false);gpu.close();}
+        };
+    }
 };

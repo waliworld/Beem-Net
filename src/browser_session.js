@@ -241,12 +241,12 @@ class BrowserSession extends EventEmitter {
             this.frontendDrained();this.pumpFrames();
         }
     }
-    frontendDrained(){
+    frontendDrained(restore){
         // Wake a blocked decoder as soon as the socket drains. pumpFrames
         // still enforces the ordinary frame interval and the session gate.
         const last=this.lastScreencast;
-        if(!this.pendingFrame&&!this.decoding&&!this.phoneDisplay&&last&&last.preview&&
-            last.epoch===this.epoch&&last.view===this.pageGeneration&&!(this.options.frameHeld&&this.options.frameHeld())){
+        if(!this.pendingFrame&&!this.decoding&&!this.phoneDisplay&&last&&last.epoch===this.epoch&&last.view===this.pageGeneration&&
+            (restore||last.preview&&!(this.options.frameHeld&&this.options.frameHeld()))){
             // A still image may be the final paint behind the menu. Reuse its
             // compressed bytes with no second Chromium acknowledgement.
             this.pendingFrame={params:{data:last.data},ack:()=>{},epoch:last.epoch,view:last.view};

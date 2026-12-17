@@ -11,7 +11,10 @@ function fixture(){
         './peer_uid.node':{peerUid:fd=>fd},
         './browser_session':class extends EE{
             constructor(options){super();browser=this;this.options=options;this.wakes=0;}
-            frontendDrained(){this.wakes++;}
+            frontendDrained(restore){this.wakes++;this.restore=restore;}
+            audioStatus(){return {connected:true};}
+            audioRoute(enabled){this.route=enabled;}
+            tap(){this.tapped=true;}
             stop(){this.child=null;}
         },
         './remote_control':{RemoteControl:class extends EE{
@@ -56,6 +59,51 @@ test('The backend watches only an active owner, with no duplicate intervals on h
     state(false);assert.equal(f.intervals.size,0);
     state(true);assert.equal(f.intervals.size,2);
     socket.destroy();assert.equal(f.intervals.size,0);
+});
+function clientFor(socket){
+    const wire=new EE();
+    const Channel=require('../src/ipc_protocol');
+    Object.assign(wire,{cork(){},uncork(){},write(b){socket.emit('data',b);return true;}});
+    socket.write=b=>{wire.emit('data',b);return true;};
+    return new Channel(wire);
+}
+test('Minimize suspends center frames, revokes the phone, and permits only existing audio maintenance',async()=>{
+    const f=fixture(),socket=f.connect(),channel=clientFor(socket),replies=[];
+    channel.on('json',value=>replies.push(value));
+    const state=minimized=>channel.json({op:'state',frames:2,allowed:true,generation:1,minimized});
+    state(false);f.browser.child={};f.remote.token='active';state(true);
+    const {frameReady,frameHeld,keepFrameCurrent}=f.browser.options;
+    assert(!frameReady()&&frameHeld()&&!keepFrameCurrent()&&!f.remote.token);
+    assert.deepEqual([...f.intervals].map(t=>t.delay),[100],'Only the owner safety check remains');
+    channel.json({id:1,op:'tap'});
+    channel.json({id:2,op:'audioRoute',enabled:true});
+    channel.json({id:3,op:'clusterVideoFrame'});
+    channel.json({id:4,op:'audioStatus'});
+    await Promise.resolve();
+    assert(!f.browser.tapped&&f.browser.route===undefined);
+    assert.deepEqual(replies.filter(r=>r.error).map(r=>r.id),[1,2,3]);
+    assert(replies.find(r=>r.id===4).result.connected);
+    state(false);assert(f.browser.child&&frameReady()&&f.browser.restore);
+    assert.deepEqual([...f.intervals].map(t=>t.delay),[100,2000]);
+    socket.destroy();
+});
+test('A hidden connection cannot start Chromium or replace an existing foreground session',()=>{
+    const f=fixture(),socket=f.connect(),channel=new (require('../src/ipc_protocol'))(socket);
+    socket.write=b=>{socket.emit('data',b);return true;};
+    channel.json({op:'state',allowed:true,generation:1,minimized:true});
+    assert(socket.destroyed&&!f.browser.child);
+});
+test('Explicit exit skips the reopen delay and waits for the last profile save without polling',async()=>{
+    const f=fixture(),socket=f.connect(),channel=clientFor(socket);
+    channel.json({op:'state',allowed:true,generation:1});
+    f.browser.child={};f.remote.token='paired';
+    let finish;f.browser.closing=new Promise(resolve=>{finish=resolve;});
+    channel.json({id:1,op:'stop',exit:true});socket.destroy();
+    assert(!f.browser.child&&!f.remote.token);assert.equal(f.intervals.size,0);
+    const exiting=f.fire(0);
+    assert.equal(f.timers.size,0);assert(!f.closed);
+    finish();await exiting;
+    assert.deepEqual(f.exits,[0]);assert(f.closed);
 });
 test('Disconnect revokes the phone, waits for the profile save and respects a new owner',async()=>{
     const f=fixture(),first=f.connect();assert.equal(f.timers.size,0);

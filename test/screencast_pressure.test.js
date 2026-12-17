@@ -58,6 +58,21 @@ test('An explicit center hold waits for the resume message with no timer or idle
         assert.equal(b.performance.frames,1);
     }finally{b.destroy();}
 });
+test('A static minimized tab repaints on return even if a menu still covers it',async()=>{
+    const {b,ack,frames,valid,release}=make();
+    let hidden=false;
+    b.options.frameHeld=()=>hidden;
+    b.options.frameReady=()=>!hidden;
+    try{
+        release();send(b,1,valid);await until(()=>frames.length===1&&!b.decoding);
+        hidden=true;b.frontendDrained(true);
+        assert(b.waitingForFrontend&&!b.frameTimer);
+        hidden=false;b.frontendDrained();
+        await until(()=>frames.length===2);
+        assert.equal(frames[1],frames[0]);assert.equal(b.performance.frames,1);
+        assert.deepEqual(ack,[1]);
+    }finally{b.destroy();}
+});
 test('A held old-page frame cannot be emitted after navigation',async()=>{
     const {b,ack,frames,faults,release,valid}=make();
     try{send(b,1,valid);b.pageGeneration++;release();await until(()=>ack.length===1);await pause(10);assert.equal(frames.length,0);assert.equal(faults.length,0);assert.equal(b.performance.encodedBytes,0);}

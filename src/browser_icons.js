@@ -5,6 +5,7 @@ module.exports=function icon(c,name,x,y,color){
     else if(name==='home'){poly([[-11,-1],[0,-10],[11,-1]]);poly([[-8,-3],[-8,10],[-2,10],[-2,3],[3,3],[3,10],[8,10],[8,-3]]);}
     else if(name==='reload'){c.arc(x,y,8,10,40,330,color);poly([[9,-10],[10,-2],[2,-3]]);}
     else if(name==='close'){line(-7,-7,7,7);line(7,-7,-7,7);}
+    else if(name==='minimize')line(-10,6,10,6);
     else if(name==='stop')c.strokeRoundRect(x-7,y-7,14,14,2,2,color);
     else if(name==='star'){const p=[];for(let i=0;i<=10;i++){const a=(i*36-90)*Math.PI/180,r=i%2?4.5:11;p.push([Math.cos(a)*r,Math.sin(a)*r]);}poly(p);}
     else if(name==='history'){c.arc(x,y,9,11,0,360,color);line(0,-6,0,0);line(0,0,5,3);}

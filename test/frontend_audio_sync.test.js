@@ -87,7 +87,7 @@ test('PCM activity overrides the HTML guess and a transient failure retries with
     const end=frontend.indexOf('    shutdown.register(',start);
     const calls=[];
     const context=vm.createContext({
-        Date,setTimeout,clearTimeout,background:false,gate:{check:()=>({allowed:true})},
+        Date,setTimeout,clearTimeout,background:false,minimized:false,gate:{check:()=>({allowed:true})},
         syncVehicleAudio:async wanted=>{
             calls.push(wanted);
             if(wanted&&calls.filter(value=>value).length===1)throw Error('audio-source-busy');
@@ -110,6 +110,16 @@ test('PCM activity overrides the HTML guess and a transient failure retries with
     context.module.exports({audible:true,pcmActive:true});
     assert.deepEqual(calls,[false,true,true],'Background playback neither releases nor reacquires the existing route on page snapshots');
     context.background=false;
+    context.minimized=true;
+    context.module.exports({playing:true,pcmActive:false});
+    context.module.exports({playing:true,pcmActive:true});
+    assert.deepEqual(calls,[false,true,true],'Minimize keeps the route through a brief interruption');
+    context.module.exports({playing:false,pcmActive:false});
+    assert.deepEqual(calls,[false,true,true,false],'End of minimized playback releases the route');
+    vm.runInContext('audioWanted=false;',context);
+    context.module.exports({playing:true,pcmActive:true});
+    assert.deepEqual(calls,[false,true,true,false],'Hidden autoplay cannot acquire a new route');
+    context.minimized=false;
     context.module.exports({audible:false,pcmActive:false});
-    assert.deepEqual(calls,[false,true,true,false]);
+    assert.deepEqual(calls,[false,true,true,false,false]);
 });

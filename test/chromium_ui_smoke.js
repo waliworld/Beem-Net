@@ -63,7 +63,8 @@ class FakeBrowser extends EventEmitter{
     controller(op,delta,mode){return RealBrowserClient.prototype.controller.call(this,op,delta,mode);}pumpController(){return RealBrowserClient.prototype.pumpController.call(this);}
     async back(){this.calls.push('back');}async forward(){this.calls.push('forward');}async reload(){this.calls.push('reload');}
     async stopLoading(){}async resize(w,h,zoom){this.size=[w,h,zoom];}
-    async stop(){this.child=null;this.calls.push('stop');this.emit('blocked','Browser geschlossen');}destroy(){}
+    setMinimized(value){this.minimized=value;}
+    async stop(reason,exit){this.exitRequested=exit;this.child=null;this.calls.push('stop');this.emit('blocked','Browser geschlossen');}destroy(){}
 }
 const display={_place(){},_drawChrome(){},_claimTabs(){},_touch(){},_repaint(){},pageTargets:[],focusKey:null};
 let hmiFocused=true,focusRequest=null,visibilityChanged;
@@ -103,7 +104,12 @@ function checkTargets(){
 }
 const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Missing target '+key);await t.run();tick();checkTargets();};
 (async()=>{try{
-    await ready;browser.emit('ready');await new Promise(r=>setImmediate(r));tick();assert(frame.targets.some(t=>t.key==='home'));assert(!frame.targets.some(t=>t.key==='address'));
+    await ready;browser.emit('ready',{minimize:true});await new Promise(r=>setImmediate(r));tick();assert(frame.targets.some(t=>t.key==='home'));assert(!frame.targets.some(t=>t.key==='address'));
+    const firstTab=browser.tabs[0];
+    await press('minimize');
+    assert(closed&&browser.minimized&&browser.child,'Minimize keeps the active page');
+    closed=false;visibilityChanged();tick();
+    assert(!browser.minimized&&browser.child&&firstTab===browser.tabs[0],'Reopening keeps the same browser tab');
     assert.strictEqual(browser.tablet,true);assert.equal(browser.startSize.width,960);assert.equal(browser.startSize.zoom,100);
     for(const [width,heightExtra] of [[1960,0],[1600,0],[1600,80]]){
         display.browserWidth=width;
@@ -199,8 +205,8 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     assert.equal(browser.tabs[0].url,watch);
     await clusterVideo.options.capture();
     assert.equal(browser.lastSource,'test-1','Another tab cannot redirect cluster capture');
-    await press('close');
-    assert(closed&&browser.child&&browser.clusterOnly==='test-1','Closing the window keeps established cluster playback');
+    await press('minimize');
+    assert(closed&&browser.child&&browser.clusterOnly==='test-1','Minimize keeps established cluster playback');
     assert(clusterVideo.options.allowed());
     closed=false;visibilityChanged();tick();
     assert(!browser.clusterOnly&&browser.child,'Reopening uses the same running browser');
@@ -435,7 +441,19 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
     finishClosingFocus();await Promise.all([cancelledTakeover,closingApp]);tick();focusRequest=null;
     assert(!vehicleCalls.slice(cancelledAt).some(m=>['disconnect','connect','hookSourceAvailablityStatusChange'].includes(m)),'Closing cancels takeover before any AudioManager mutation, even after late focus confirmation');
     assert.deepEqual(vehicleConnections.map(c=>c.mainConnectionID),[92]);
-    assert(closed,'Close must leave the app MAIN state');assert.equal(browser.child,null,'Close must stop Chromium');
+    assert(closed&&browser.exitRequested,'Exit closes MAIN and requests immediate service shutdown');assert.equal(browser.child,null,'Close must stop Chromium');
+    closed=false;visibilityChanged();browser.emit('ready',{minimize:true});
+    browser.child=true;browser.tabs=[{active:true,id:'test-1',url:watch,title:'Video'}];
+    browser.emit('tabs',browser.tabs);browser.emit('navigation',watch);
+    browser.emit('frame',{width:32,height:16,rgba:Buffer.alloc(32*16*4)});
+    browser.emit('media',{fullscreen:true,playerMode:true,playing:true,paused:false});
+    clusterVideo.connect=()=>{};tick();await press('quick-cluster');
+    await clusterVideo.options.capture();clusterVideo.layer=true;
+    browser.emit('media',{fullscreen:false,playing:true,paused:false});tick();
+    assert(clusterVideo.options.allowed());
+    await press('close');
+    assert(closed&&!browser.child&&!browser.clusterOnly&&!clusterVideo.options.allowed()&&!clusterVideo.layer,
+        'Explicit exit with an active cluster feed must give the window back to Maps');
     const stops=browser.calls.filter(c=>c==='stop').length;let exited=false;
     await require(root+'/browser_shutdown').run(()=>{exited=true;assert(browser.calls.filter(c=>c==='stop').length>stops,'MainApp shutdown must stop Browser before exiting');});
     assert(exited,'Bounded cleanup must complete the requested MainApp exit');

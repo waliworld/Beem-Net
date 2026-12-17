@@ -19,6 +19,30 @@ async function fixture(foregroundOnly=false){
     return {client,get peer(){return peer;},get channel(){return serverChannel;},async close(){client.destroy();for(const socket of sockets)socket.destroy();await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}};
 }
 
+test('Minimize retains the connection and audio status, rejects hidden input, and Exit stops heartbeats',async()=>{
+    const f=await fixture(),c=f.client,requests=[];
+    let visible=true;
+    c.gate.check=()=>({allowed:visible});
+    f.channel.on('json',m=>{
+        requests.push(m);
+        if(m.id)f.channel.json({id:m.id,result:{connected:true}});
+    });
+    try{
+        c.child=true;
+        c.setMinimized(true);visible=false;c.state();
+        await assert.rejects(c.request('tap',{x:10,y:10}));
+        await assert.rejects(c.request('audioRoute',{enabled:true}));
+        await assert.rejects(c.clusterVideoFrame('other'));
+        assert((await c.request('audioStatus')).connected);
+        assert(c.child&&requests.some(m=>m.op==='state'&&m.minimized&&m.allowed));
+        visible=true;c.setMinimized(false);
+        await c.request('tap',{x:1,y:1});
+        await c.stop('Exit',true);c.setForeground(false);
+        assert.equal(requests.filter(m=>m.op==='tap').length,1);
+        assert(requests.some(m=>m.op==='stop'&&m.exit));
+        assert(!c.child&&!c.timer&&!c.retry&&!c.channel&&!c.socket&&!c.pending.size);
+    }finally{await f.close();}
+});
 test('A committed tab switch releases the knob before the old response and preserves other replies',async()=>{
     const f=await fixture(),c=f.client,requests=[];
     f.channel.on('json',message=>{if(message.id)requests.push(message);});

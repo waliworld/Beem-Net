@@ -10,7 +10,7 @@ class BrowserClient extends EventEmitter {
         if(!options.foregroundOnly)this.setForeground(true);
     }
     resetConnection(){
-        this.clusterOnly=null;this.holdFrames=false;
+        this.clusterOnly=null;this.minimized=false;this.holdFrames=false;
         this.cancelController();this.channel=null;this.preferences=null;this.child=null;this.surface=null;
         this.viewport=null;this.controllerFullscreen=undefined;this.scrollRest=0;
         this.pending.forEach(p=>{clearTimeout(p.timer);p.reject(new Error('Browser-Dienst getrennt'));});this.pending.clear();
@@ -55,16 +55,21 @@ class BrowserClient extends EventEmitter {
         this.clusterOnly=tabId;this.surface=null;this.cancelController();this.generation++;
         this.state();
     }
+    setMinimized(active){
+        if(!!this.minimized===active)return;
+        this.minimized=active;this.surface=null;this.cancelController();this.generation++;
+        this.state();
+    }
     setFrameHold(hold){
         if(!!this.holdFrames===hold)return;
         this.holdFrames=hold;
         if(this.channel)this.state();
     }
     state(){
-        const allowed=this.gate.check().allowed||!!this.clusterOnly;
+        const allowed=this.gate.check().allowed||!!this.clusterOnly||!!this.minimized;
         if(allowed!==this.lastAllowed){this.cancelController();this.generation++;this.lastAllowed=allowed;if(!allowed){this.child=null;this.emit('blocked','Browser nicht im Vordergrund');}}
         if(this.channel)this.channel.json({op:'state',allowed,generation:this.generation,frames:2,frameRects:true,
-            holdFrames:this.holdFrames||undefined,clusterOnly:this.clusterOnly||undefined});
+            holdFrames:this.holdFrames||undefined,clusterOnly:this.clusterOnly||undefined,minimized:this.minimized||undefined});
     }
     receive(m){
         if(m.id){const p=this.pending.get(m.id);if(p){clearTimeout(p.timer);this.pending.delete(m.id);m.error?p.reject(new Error(m.error)):p.resolve(m.result||{});}return;}
@@ -198,7 +203,11 @@ class BrowserClient extends EventEmitter {
     request(op,args){
         if(!this.channel)return Promise.reject(new Error(require('./browser_service_status').explain()||'Browser-Dienst noch nicht bereit'));
         const backgroundFrame=this.clusterOnly&&op==='clusterVideoFrame'&&args&&args.sourceTab===this.clusterOnly;
-        if(op!=='stop'&&!backgroundFrame&&(this.clusterOnly||!this.gate.check().allowed))return Promise.reject(new Error(this.gate.check().reason||'Browser nicht freigegeben'));
+        // The iDrive 8 audio heartbeat checks the existing route. Never
+        // acquire a new route or take HMI focus from a hidden window.
+        const hidden=this.minimized||this.clusterOnly;
+        const audioMaintenance=hidden&&(op==='audioStatus'||op==='audioRoute'&&args&&args.enabled===false);
+        if(op!=='stop'&&!backgroundFrame&&!audioMaintenance&&(hidden||!this.gate.check().allowed))return Promise.reject(new Error(this.gate.check().reason||'Browser nicht freigegeben'));
         // The regular heartbeat maintains the backend lease. Sending a state
         // packet before every wheel or cluster frame doubles the request count.
         const continuous=op==='scroll'||op==='clusterVideoFrame'||op==='remotePreviewFrame'||op==='pageFocus'||op==='mediaFocus';
@@ -253,7 +262,7 @@ class BrowserClient extends EventEmitter {
     }
     wifiStatus(){return this.request('wifiStatus');}wifiConnect(ssid,password){return this.request('wifiConnect',{ssid,password});}wifiReconnect(){return this.request('wifiReconnect');}
     wifiScan(){return this.request('wifiScan');}
-    stop(reason){this.cancelController();this.child=null;this.emit('blocked',reason||'Browser geschlossen');return this.request('stop').catch(()=>{});}
+    stop(reason,exit){this.cancelController();this.child=null;this.emit('blocked',reason||'Browser geschlossen');return this.request('stop',exit?{exit:true}:undefined).catch(()=>{});}
     destroy(){this.setForeground(false);this.closed=true;}
 }
 module.exports=BrowserClient;

@@ -19,8 +19,9 @@ let lastNetworkProbe=0;
 function status(){fs.writeFileSync('/var/opt/mgu-browser/data/service-state.json',JSON.stringify({uid:process.getuid(),connected:!!owner,allowed,generation,phase,pid:process.pid}));}
 const now=()=>{const t=process.hrtime();return t[0]*1000+t[1]/1e6;};
 const gate={onBlock:null,check(){return {allowed:allowed&&now()-updated>=0&&now()-updated<1500};}};
-let clusterOnly=null;
-const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>!clusterOnly&&gate.check().allowed,generation:()=>generation,reuseBuffers:true});
+let clusterOnly=null,minimized=false;
+const hidden=()=>minimized||!!clusterOnly;
+const frameSender=require('./frame_delta').sender({owner:()=>owner,allowed:()=>!hidden()&&gate.check().allowed,generation:()=>generation,reuseBuffers:true});
 const WebVideo=require('./web_video');
 let videoEligible=false;
 const webVideo=new WebVideo(APP_UID,value=>{
@@ -30,7 +31,7 @@ const webVideo=new WebVideo(APP_UID,value=>{
 function endVideo(){
     if(!webVideo.active)return;
     webVideo.close();
-    if(allowed&&!clusterOnly)browser.restorePageImage();
+    if(allowed&&!hidden())browser.restorePageImage();
 }
 const audioGid=Number(process.env.MGU_BROWSER_AUDIO_GID);
 // Same firmware marker as BeeMTube2. Choose once, independently of a
@@ -42,20 +43,21 @@ const vehicleAudio=dynamic||Number.isInteger(audioGid)&&audioGid>0&&audioGid<=65
 // is ready. Keep the compressed frame until both hops can use it.
 // A paired phone also consumes the screencast while menus cover the page.
 const browser=new Browser({gate,
-    videoOutput:jpeg=>!!(webVideo.active&&owner&&!owner.holdFrames&&!clusterOnly&&gate.check().allowed&&webVideo.write(jpeg)),frameReady:()=>frameSender.canSend()&&(!owner.holdFrames||!!remote.token),mediaDisabled:false,
+    videoOutput:jpeg=>!!(webVideo.active&&owner&&!owner.holdFrames&&!hidden()&&gate.check().allowed&&webVideo.write(jpeg)),frameReady:()=>frameSender.canSend()&&(!owner.holdFrames||!!remote.token),mediaDisabled:false,
     // A paired phone consumes compressed images. A covered or busy
     // center display does not need a second decode and pixel upload.
-    previewOnly:()=>!!(owner&&owner.holdFrames&&remote.token&&!clusterOnly),
-    frameHeld:()=>!!(owner&&(owner.holdFrames||clusterOnly)),
-    keepFrameCurrent:()=>!!(owner&&owner.holdFrames&&!clusterOnly),
+    previewOnly:()=>!!(owner&&owner.holdFrames&&remote.token&&!hidden()),
+    frameHeld:()=>!!(owner&&(owner.holdFrames||hidden())),
+    keepFrameCurrent:()=>!!(owner&&owner.holdFrames&&!hidden()),
     cdmConfig:'/var/opt/mgu-browser/cdm.json',cdmBundledDirectory:path.join(__dirname,'..','WidevineCdm'),
     cdmStoreRoot:'/var/opt/beem-net-cdm',cdmPackageRoot:'/var/opt/beem-net-widevine',
     binary:'/var/opt/mgu-browser/current/browser-launch',profileRoot:'/var/opt/mgu-browser/work/profiles',fileRoot:'/var/opt/mgu-browser/data/files',profileStore,viewport:{width:1280,height:384},vehicleAudio,env:{FONTCONFIG_FILE:ENGINE+'/fonts.conf',CHROME_DEVEL_SANDBOX:ENGINE+'/chrome-sandbox'}});
 let ownerWatch=null,networkWatch=null,phoneWatch=null;
-function startWatches(){
-    ownerWatch=setInterval(()=>{if(!gate.check().allowed)stop('Browser-App antwortet nicht');else movie.watch();},100);
+function syncNetworkWatch(){
+    if(!allowed||hidden()){clearInterval(networkWatch);networkWatch=null;return;}
+    if(networkWatch)return;
     networkWatch=setInterval(()=>{
-        if(!allowed)return;
+        if(!allowed||hidden())return;
         let state;try{state=JSON.parse(fs.readFileSync('/var/opt/mgu-browser/network-status.json','utf8'));}catch(e){return;}
         if(state.connected&&(state.updated!==lastNetworkStamp||((!lastNetwork||!lastNetwork.https)&&now()-lastNetworkProbe>15000))){lastNetworkStamp=state.updated;probe();}
     },2000);
@@ -66,7 +68,7 @@ function refreshPhoneRules(){
 function stop(reason){
     clearInterval(ownerWatch);clearInterval(networkWatch);clearInterval(phoneWatch);
     ownerWatch=networkWatch=phoneWatch=null;
-    clusterOnly=null;videoEligible=false;webVideo.close();
+    minimized=false;clusterOnly=null;videoEligible=false;webVideo.close();
     allowed=false;remote.stop('closed');frameSender.reset();movie.stop();browser.stop(reason);phase='idle';status();
 }
 const {RemoteControl}=require('./remote_control');
@@ -151,10 +153,10 @@ const server=net.createServer(socket=>{
     let uid;try{uid=peer.peerUid(socket._handle.fd);}catch(e){socket.destroy();return;}
     if(uid!==APP_UID||owner||shuttingDown){socket.destroy();return;}
     clearTimeout(idleTimer);
-    const channel=owner=new Channel(socket);channel.json({event:'ready',value:{videoLayer:!!webVideo.codec}});
+    const channel=owner=new Channel(socket);channel.json({event:'ready',value:{videoLayer:!!webVideo.codec,minimize:true}});
     if(lastNetwork)channel.json({event:'network',value:lastNetwork});
     status();
-    channel.on('closed',()=>{if(owner===channel){owner=null;stop('Browser-App getrennt');scheduleIdle(5000);}});
+    channel.on('closed',()=>{if(owner===channel){owner=null;stop('Browser-App getrennt');scheduleIdle(channel.exitRequested?0:5000);}});
     socket.on('drain',()=>{if(owner===channel)browser.frontendDrained();});
     channel.on('frame',()=>socket.destroy());
     channel.on('json',async message=>{
@@ -163,29 +165,38 @@ const server=net.createServer(socket=>{
         if(message.op==='keyframe'){frameSender.reset();return;}
         if(message.op==='state'){if(message.frames===2){channel.frameProtocol=2;channel.frameRects=message.frameRects===true;}
             if(typeof message.allowed!=='boolean'||!Number.isInteger(message.generation)||message.generation<0||message.generation>0xffffffff)return socket.destroy();
-            // A background lease can only continue a video which has already
-            // supplied a real frame. It cannot launch or control a browser.
+            // Minimize retains an existing browser without center input or
+            // output. Cluster playback still requires its own confirmed source.
             const source=message.clusterOnly||null;
+            const minimize=message.minimized===true;
+            if(minimize&&(source||!allowed||!message.allowed||!browser.child||movie.active))return socket.destroy();
             if(source&&(!allowed||!message.allowed||!browser.hasClusterSource(source)))return socket.destroy();
-            const resume=(channel.holdFrames&&message.holdFrames!==true)||(clusterOnly&&!source);
+            const returning=hidden()&&!minimize&&!source;
+            const resume=returning||(!minimize&&!source&&channel.holdFrames&&message.holdFrames!==true);
             channel.holdFrames=message.holdFrames===true;
-            if(source!==clusterOnly){
-                clusterOnly=source;frameSender.reset();
-                if(source)remote.stop('hidden');
+            if(source!==clusterOnly||minimized!==minimize){
+                clusterOnly=source;minimized=minimize;frameSender.reset();
+                if(hidden())remote.stop('hidden');
             }
             const changed=allowed!==(message.allowed===true)||generation!==(Number(message.generation)>>>0);
             const next=message.allowed===true;generation=Number(message.generation)>>>0;updated=now();
             if(allowed&&!next)stop('Browser nicht im Vordergrund');
             const entering=next&&!allowed;
             allowed=next;if(changed)status();
-            if(entering)startWatches();
-            if(source||changed)webVideo.close();
-            if(next&&resume)browser.frontendDrained();
+            if(entering){
+                channel.exitRequested=false;
+                ownerWatch=setInterval(()=>{if(!gate.check().allowed)stop('Browser-App antwortet nicht');else movie.watch();},100);
+            }
+            if(changed||returning||hidden()&&networkWatch)syncNetworkWatch();
+            if(hidden()||changed)webVideo.close();
+            if(next&&resume)browser.frontendDrained(returning);
             if(entering&&(!lastNetwork||now()-lastNetworkProbe>15000))probe();
             return;
         }
         if(!Number.isInteger(message.id))return socket.destroy();
-        if(clusterOnly&&message.op!=='stop'&&!(message.op==='clusterVideoFrame'&&message.sourceTab===clusterOnly))
+        const clusterFrame=clusterOnly&&message.op==='clusterVideoFrame'&&message.sourceTab===clusterOnly;
+        const audioMaintenance=message.op==='audioStatus'||message.op==='audioRoute'&&message.enabled===false;
+        if(hidden()&&message.op!=='stop'&&!clusterFrame&&!audioMaintenance)
             return channel.json({id:message.id,error:'Browser nicht im Vordergrund'});
         requests++;
         try{
@@ -281,7 +292,7 @@ const server=net.createServer(socket=>{
                 case 'remoteDisplayReturn':remote.setPhoneDisplay(false);result=remote.status();break;
                 case 'remoteStatus':result=remote.status();break;
                 case 'contentBlocking':result=await browser.setContentBlocking(message.enabled===true);break;
-                case 'stop':stop('Browser geschlossen');break;
+                case 'stop':channel.exitRequested=message.exit===true;stop('Browser geschlossen');break;
                 default:throw new Error('Unbekannter Browser-Befehl');
             }
             channel.json({id:message.id,result:result||{}});

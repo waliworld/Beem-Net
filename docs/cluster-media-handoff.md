@@ -7,7 +7,7 @@ With a compatible MGU Maps installation, follow these steps while stopped in Par
 1. In MGU Maps, enable **Phone map**, set the size and position, and wait for the map to appear. Leave the style's map window open if using MGU Styles.
 2. Select **Beem-Net Video** in Maps. This releases the control connection. The map remains visible until Beem-Net has a picture.
 3. Open an unprotected YouTube watch video in Beem-Net and tap **Play on cluster** beside the tabs or in fullscreen. This uses the Maps layout by default and respects a manually selected placement.
-4. Wait for the picture on the cluster. You can then exit fullscreen, open another tab, switch apps or close the Beem-Net window. Home, typing a new address and moving through browser history from the playing tab open another tab. Keep the original tab open. Following a link that replaces the video in that tab ends the feed.
+4. Wait for the picture on the cluster. You can then exit fullscreen, open another tab, switch apps or select **− Minimize**. Home, typing a new address and moving through browser history from the playing tab open another tab. Keep the original tab open. Following a link that replaces the video in that tab ends the feed.
 5. Reopen Beem-Net and select **Back to maps** to release the cluster. In fullscreen, tap the video to reveal the button. Close the browser after that to end the session.
 
 ### Quick sizing
@@ -25,7 +25,9 @@ restarts playback or releases the map hold.
 
 ### Background playback
 
-Only a video already playing on the cluster can continue with the window closed. Beem-Net keeps the original browser process, video tab, active audio connection and Park signal subscriptions. It releases center controls and disconnects the phone remote. The background connection accepts frame requests for the selected tab and shutdown only. A new video, a replaced player, protected media or a different tab cannot supply substitute pixels.
+Select **− Minimize** to hide the window. Only a video already playing on the cluster can continue sending frames while hidden. Beem-Net keeps the original browser process, video tab, active audio connection and Park signal subscriptions. It releases center controls and disconnects the phone remote. The background connection accepts frame requests for the selected tab, audio status and release, and shutdown. A new video, a replaced player, protected media or a different tab cannot supply substitute pixels.
+
+Reopen Beem-Net and select **× Exit** to end playback and return the cluster to Maps in one step.
 
 Background playback requires confirmed Park and fresh vehicle signals. An admin test ends on hiding the window. If playback stops or the original source stops supplying pictures for two seconds in the background, the browser connection closes. A system shutdown or termination of the app also ends playback.
 

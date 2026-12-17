@@ -470,15 +470,20 @@ function checkMovieRenderer() {
     await press('settings');await press('admin-settings');await unlock();
     assert(target('admin-lock')&&!target('admin-cluster')&&!target('admin-passenger'));
     const shown = hu.ui.isVisible;
+    const oldRenderer = disp.gpu;
     hu.ui.isVisible = () => false;
     visibilityChanged('MAIN',false);
     await sleep(30);
     assert(!browser.active && !browser.socket && !browser.timer && !browser.retry && !browser.surface);
+    assert(oldRenderer.closed&&!oldRenderer.grabbing&&!disp.gpu&&!disp.keepTimer&&!disp.poll,
+        'A hidden screen leaves no renderer connection, grab, keepalive or socket poll');
     assert(stoppedSources.has(speed) && stoppedSources.has(gear));
     assert([...stoppedSources].some(handlers => handlers.statusRotaryEncoderState));
     const watchCount = sources.length;
     hu.ui.isVisible = shown;
     visibilityChanged('MAIN',true);
+    await sleep(30);
+    assert(disp.gpu&&disp.gpu!==oldRenderer,'Reopen restores the center renderer');
     await draw();
     assert(browser.active && browser.timer && sources.length >= watchCount + 3);
     assert(target('admin-digit-1')&&!target('admin-lock'),'hiding the app expires admin access');
