@@ -10,7 +10,7 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**1.6.12 · Steadier Maps handoff, lighter on the head unit** · Update **Beem-Net** and **Beem-Net service** together.
+**1.6.13 · Steadier Maps handoff, lighter on the head unit** · Update **Beem-Net** and **Beem-Net service** together.
 **Play on cluster** retries up to three times when MGU Maps is busy or its connection
 breaks, and video keeps moving across more buffered gaps
 ([details](docs/cluster-media-handoff.md)).

@@ -41,7 +41,7 @@ ENGINE = ('v0.10.0/mgu-browser-engine%400.1.0.tgz', '0b6a73c964354214262d01f2d9b
 # there is compared with the repository's and replaced where it differs; the release prints which.
 RUNTIME_OURS = {'runtime/': 'runtime/', 'backend/': 'src/'}
 # Beem-Net's own version line for the app and the runtime (upstream's are 0.x under the same ids)
-VERSION = '1.6.12'
+VERSION = '1.6.13'
 CDM_ID = 'beem-net-cdm'
 CDM_VERSION = '1.0.0'  # Change only when the licensed payload changes.
 HMI = ['ID7', 'ID8']

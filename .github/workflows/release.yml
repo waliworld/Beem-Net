@@ -123,7 +123,7 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
-          **1.6.12** makes Maps handoffs more reliable and Beem-Net lighter on the head unit. Refresh MGU Store and update **Beem-Net** and **Beem-Net service** together.
+          **1.6.13** makes Maps handoffs more reliable and Beem-Net lighter on the head unit. Refresh MGU Store and update **Beem-Net** and **Beem-Net service** together.
 
           - **Play on cluster** recovers when MGU Maps is busy or its connection breaks: Beem-Net retries the handoff up to three times, each time waiting for Maps to release the window. **Back to maps** cancels pending retries.
           - Video keeps moving across more buffered gaps: after crossing one gap, a later gap can be recovered once playback has advanced by two seconds.
