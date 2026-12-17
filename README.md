@@ -10,9 +10,13 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**1.2.33 restores 1.2.31** after a reported startup crash in 1.2.32.
-Update Beem-Net and its service together in MGU Store. The higher package
-number lets the Store update existing 1.2.32 installations without uninstalling.
+**1.6.10** · Refresh MGU Store and update **Beem-Net** and **Beem-Net service**
+together. Playback can recover from short gaps between buffered video segments.
+Repeated frame-rate messages and brief decoder stalls no longer interrupt a
+healthy cluster feed. A covered center display does less work, and idle
+sessions skip unnecessary checks. See the [playback test guide](docs/cluster-media-handoff.md#playback-interruptions).
+
+**1.2.33** restored 1.2.31 after a reported startup crash in 1.2.32.
 
 **1.2.31** · [Preview a desktop tab](docs/tab-preview.md) on the
 cluster while parked. The [optional computer helper](https://github.com/waliworld/Beem-Net/releases/download/catalog/beem-tab-preview.zip)
