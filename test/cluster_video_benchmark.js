@@ -33,7 +33,8 @@ async function run(rate,standalone,id8=false){
     const sender=FrameDelta.sender({owner:()=>owner,generation:()=>generation,allowed:()=>!hidden,reuseBuffers:true});
     const browser=new Browser({binary:process.env.MGU_BROWSER_BINARY||'/usr/bin/chromium',
         profileRoot:path.join(root,'profiles'),gate,viewport:{width:768,height:id8?204:250},
-        frameReady:()=>!covered&&sender.canSend(),keepFrameCurrent:()=>covered&&!hidden});
+        frameReady:()=>!covered&&sender.canSend(),frameHeld:()=>covered||hidden,
+        keepFrameCurrent:()=>covered&&!hidden});
     browser.on('frame',frame=>sender.send(frame));
     const server=net.createServer(socket=>{
         const channel=owner=new Channel(socket);
@@ -64,10 +65,28 @@ async function run(rate,standalone,id8=false){
         while(!await predicate()){if(performance.now()>end)throw Error('Timed out: '+predicate);await delay(10);}
     };
     try{
-        execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate='+rate,'-t','8',
-            '-threads','2','-c:v','libx264','-pix_fmt','yuv420p',movie]);
-        const html=Buffer.from('<style>body{margin:0}</style><video loop muted controls src="data:video/mp4;base64,'+
-            fs.readFileSync(movie).toString('base64')+'"></video>').toString('base64');
+        // Exercise a real MSE discontinuity on the hosted map, keeping the
+        // other scenarios on their original continuous looping file.
+        const fragmented=!standalone;
+        const flags=fragmented?['-profile:v','baseline','-movflags','frag_keyframe+empty_moov+default_base_moof']:[];
+        execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate='+rate,'-t',fragmented?'3':'8',
+            '-threads','2','-c:v','libx264','-pix_fmt','yuv420p',...flags,movie]);
+        const clip=fs.readFileSync(movie).toString('base64');
+        const player=fragmented?`<video muted controls></video><script>
+            const v=document.querySelector('video'),ms=new MediaSource();
+            v.src=URL.createObjectURL(ms);
+            ms.onsourceopen=async()=>{
+                const buf=ms.addSourceBuffer('video/mp4; codecs="avc1.42C01E"');
+                const bytes=Uint8Array.from(atob('${clip}'),c=>c.charCodeAt(0));
+                for(const t of [0,3.18,6.18,9.18,12.18]){
+                    buf.timestampOffset=t;
+                    await new Promise(r=>{buf.onupdateend=r;buf.appendBuffer(bytes);});
+                }
+                ms.duration=15.18;
+                window.bufferedGap=v.buffered.start(1)-v.buffered.end(0);
+            };
+        </script>`:'<video loop muted controls src="data:video/mp4;base64,'+clip+'"></video>';
+        const html=Buffer.from('<style>body{margin:0}</style>'+player).toString('base64');
         const original=browser.event.bind(browser);
         browser.event=event=>{
             if(event.method==='Fetch.requestPaused'&&event.params.request.url===address){
@@ -83,6 +102,7 @@ async function run(rate,standalone,id8=false){
         await browser.send('Fetch.enable',{patterns:[{urlPattern:address}]});
         await browser.send('Page.navigate',{url:address});
         await until(async()=>(await browser.send('Runtime.evaluate',{expression:'document.querySelector("video")?.readyState>=2'})).result.value);
+        if(fragmented)await until(async()=>(await browser.send('Runtime.evaluate',{expression:'Math.abs(window.bufferedGap-0.18)<0.001'})).result.value);
         await browser.mediaAction('play');
         await browser.mediaAction('fullscreen');
         video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,followMaps:()=>true,
@@ -115,6 +135,10 @@ async function run(rate,standalone,id8=false){
         console.log({rate,lag,standalone,id8,codec:browser.performance.codec,received,changes,
             distinctFps:+(changes/seconds).toFixed(2),centerFps:+(center/seconds).toFixed(2)});
         assert(changes>0&&center>0&&!failed);
+        if(fragmented){
+            const time=await browser.send('Runtime.evaluate',{expression:'document.querySelector("video").currentTime'});
+            assert(time.result.value>3.18&&!services.holds.includes(0),'Cross the buffered gap without dropping the Maps hold');
+        }
         const layer=services.messages.find(message=>message.op==='layer');
         assert.equal(layer.target,id8?'map':'panel');
         assert.equal(layer.hosted,standalone?'':'map');
@@ -126,6 +150,7 @@ async function run(rate,standalone,id8=false){
         await delay(1200);
         assert(changes>menuStart+5&&!failed,'A center menu must not interrupt cluster video');
         assert.equal(center,menuFrames);assert.equal(browser.performance.frames,decoded);
+        assert(!browser.frameTimer,'No center polling while the menu covers the video');
         console.log('Cluster pictures while covered:',changes-menuStart,'center decodes:',browser.performance.frames-decoded);
         client.setFrameHold(false);
         await until(()=>!covered&&center>menuFrames+2);

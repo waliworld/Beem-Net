@@ -4,12 +4,13 @@ const {URL}=require('url');
 const WIDTH=320,HEIGHT=180,FPS=60;
 const ATLAS_BYTES=WIDTH*HEIGHT*3/2;
 
-function youtubeVideoURL(value){
+function youtubeVideoURL(value,expected){
     try{
         const url=new URL(value);
         // Tablet mode may redirect the same watch page to the mobile origin.
         return (url.origin==='https://www.youtube.com'||url.origin==='https://m.youtube.com')&&
-            url.pathname==='/watch'&&!!url.searchParams.get('v');
+            url.pathname==='/watch'&&!!url.searchParams.get('v')&&
+            (expected===undefined||url.searchParams.get('v')===expected);
     }catch(error){return false;}
 }
 
@@ -45,11 +46,11 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
     const width=${WIDTH},height=${HEIGHT},pack=${videoAtlas.toString()};
     let ctx=null,atlas=null,source=null,watch='',lastHiddenFrame=-1;
     const eligible=(waiting,pinned)=>{
-        if(!(${youtubeVideoURL.toString()})(location.href))return null;
+        if(!(${youtubeVideoURL.toString()})(location.href,pinned?watch:undefined))return null;
         const fullscreen=document.fullscreenElement;
         // Only an already captured element can follow the user out of
         // fullscreen. Never search the rest of the page for a replacement.
-        if(pinned?(!source||new URL(location.href).searchParams.get('v')!==watch):!fullscreen)return null;
+        if(pinned?!source:!fullscreen)return null;
         const video=pinned?source:fullscreen instanceof HTMLVideoElement?fullscreen:
             fullscreen.querySelector('video.html5-main-video')||fullscreen.querySelector('video');
         if(!(video instanceof HTMLVideoElement)||video.ownerDocument!==document||!video.isConnected||
@@ -149,7 +150,12 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
                 finish(eligible(false,pinned)===video?captureAndArm(video):null);
             };
             let id=video.requestVideoFrameCallback(present);
-            const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);finish(null);},420);
+            // Leave room for another request before the renderer expires.
+            // A timeout is recoverable only for the exact same eligible pin.
+            const timer=setTimeout(()=>{
+                video.cancelVideoFrameCallback(id);
+                finish(pinned&&eligible(true,true)===video?'waiting':null);
+            },pinned?200:420);
             if(pinned)document.addEventListener('visibilitychange',switched);
         });
     };

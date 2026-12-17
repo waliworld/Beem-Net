@@ -208,9 +208,13 @@ class ClusterVideo {
                     clearTimeout(timeout);
                 }else if(event.ev==='fps_cap'){
                     // The renderer shares bandwidth with other layers (e.g. gauges).
-                    if(Number.isInteger(event.fps)&&(event.fps===0||event.fps>=15&&event.fps<=FPS)){
-                        this.fps=event.fps||FPS;
-                        this.nextFrame=nowMs()+1000/this.fps;
+                    const limit=event.fps||FPS;
+                    if(Number.isInteger(event.fps)&&limit>=15&&limit<=FPS&&limit!==this.fps){
+                        // Apply a change to the existing schedule. Repeated
+                        // announcements must never push a picture into the future.
+                        const cap=this.options.frameLimit&&this.options.frameLimit()||FPS;
+                        if(this.nextFrame)this.nextFrame+=1000/Math.min(cap,limit)-1000/Math.min(cap,this.fps);
+                        this.fps=limit;
                         clearTimeout(this.timer);this.timer=null;
                     }
                 }else if(event.ev==='host'&&event.target==='map'&&this.followMaps){
@@ -257,6 +261,9 @@ class ClusterVideo {
             this.fail(reason);
         },status=>{
             if(this.socket!==socket)return;
+            // Bound the wait for the first picture as well as later ones.
+            // Renewals never extend this deadline without a fresh frame.
+            if(this.hold.held&&!this.frameAt)this.frameAt=nowMs();
             if(this.followMaps){
                 if(status.cluster!==1){this.hold.fail('unsupported');return;}
                 this.applyMapPlacement();
@@ -270,7 +277,7 @@ class ClusterVideo {
             this.lastStop={reason,detail:text};
         }else if(this.socket)this.previousStatus=this.status();
         clearTimeout(this.timer);this.timer=null;
-        this.nextFrame=0;this.fps=FPS;
+        this.frameAt=this.nextFrame=0;this.fps=FPS;
         this.blocked=false;this.canZoom=false;this.zoom=100;
         const socket=this.socket,hold=this.hold,hadLayer=this.layer;
         this.socket=null;this.hold=null;this.targets=null;this.placement=null;this.host=null;this.layer=false;
@@ -287,7 +294,7 @@ class ClusterVideo {
         if(!this.options.allowed()){this.stop();return;}
         const now=nowMs(),socket=this.socket;
         if(!socket){if(!this.retiring&&now>=this.retryAt)this.connect();return;}
-        if(this.layer&&now-this.frameAt>=500){this.stop('frame-lost');return;}
+        if(this.frameAt&&now-this.frameAt>=500){this.stop('frame-lost');return;}
         const placement=this.placement;
         // The UI visibility check runs at 10 Hz. Once placed, pace pictures
         // independently. Keep one request in flight and never queue missed frames.
@@ -313,8 +320,9 @@ class ClusterVideo {
             if(socket!==this.socket)return;
             if(!this.options.allowed()){this.stop();return;}
             if(placement!==this.placement)return;
-            // A hidden tab has no presentation callbacks. Skip unchanged
-            // frames without refreshing the 500 ms renderer watchdog.
+            // A late reply cannot revive a stale layer. A short rebuffer
+            // on an existing layer must not refresh its deadline either.
+            if(this.frameAt&&nowMs()-this.frameAt>=500){this.stop('frame-lost');return;}
             if(atlas==='waiting')return;
             const pixels=Buffer.isBuffer(atlas)?atlas:typeof atlas==='string'&&atlas.length===ATLAS_BYTES*4/3?Buffer.from(atlas,'base64'):null;
             if(!pixels||pixels.length!==ATLAS_BYTES||nowMs()-now>500){

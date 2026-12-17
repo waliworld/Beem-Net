@@ -34,6 +34,39 @@ test('Pause, ordinary buffering, protected playback and non-seekable gaps never 
     const {tick}=player();
     tick();assert.equal(tick(20000),'','A sampling gap is not a stall');
 });
+test('A real waiting event at a small buffered gap can recover before the cluster expires',()=>{
+    const events=new Map();
+    const {video,tick,document}=player({isConnected:true,
+        addEventListener:(type,fn)=>events.set(type,fn),removeEventListener:type=>events.delete(type)});
+    tick();tick();
+    const waiting=events.get('waiting');
+    assert.equal(typeof waiting,'function');
+    waiting({isTrusted:true});
+    assert.equal(video.currentTime,12.19);
+    video.seeking=true;tick();video.seeking=false;
+    video.buffered=ranges([[0,12.19],[12.36,32]]);
+    for(let i=0;i<10;i++)tick();
+    events.get('waiting')({isTrusted:true});
+    assert.equal(video.currentTime,12.19,'A seek must not reset the recovery cooldown');
+    video.paused=true;tick();
+    assert(!events.has('waiting'));
+    document.hidden=true;tick();
+    assert(!events.has('waiting'));
+});
+test('Waiting cannot skip a user pause, DRM, ads, hidden pages or ordinary network buffering',()=>{
+    for(const change of [{paused:true},{ended:true},{seeking:true},{mediaKeys:{}},{srcObject:{}},
+        {currentSrc:'blob:replacement'},{duration:Infinity},{readyState:4},{isConnected:false},
+        {buffered:ranges([[0,12]])},{buffered:ranges([[0,12],[12.4,30]])},{seekable:ranges([])},
+        {hidden:true},{ad:true},{error:{code:2}}]){
+        let waiting;
+        const {video,tick,document}=player({isConnected:true,addEventListener:(type,fn)=>{waiting=fn;}});
+        tick();Object.assign(video,change);
+        document.hidden=change.hidden;
+        if(change.ad)document.querySelector=()=>({});
+        waiting({isTrusted:true});
+        assert.equal(video.currentTime,12);
+    }
+});
 test('Only visible YouTube errors and real network or decoder failures offer a retry',()=>{
     const {tick,document,video}=player({paused:true});
     document.querySelector=()=>({getClientRects:()=>[]});assert.equal(tick(),'');

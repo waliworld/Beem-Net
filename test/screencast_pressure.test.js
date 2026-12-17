@@ -43,6 +43,21 @@ test('An obscured page keeps Chromium credits available and decodes only the fin
         assert.equal(b.performance.frames,1);assert.deepEqual(ack,[1,2,3,4,5,6,7]);
     }finally{b.destroy();}
 });
+test('An explicit center hold waits for the resume message with no timer or idle browser polls',async()=>{
+    const {b,ack,frames,valid,release}=make();
+    try{
+        assert(!b.watch&&!b.mediaWatch);
+        b.options.frameHeld=()=>true;
+        send(b,1,'superseded');send(b,2,valid);
+        assert(b.waitingForFrontend&&!b.frameTimer);
+        assert.equal(b.performance.encodedBytes,0);
+        b.options.frameHeld=()=>false;
+        release();b.frontendDrained();
+        await until(()=>frames.length===1);
+        assert.deepEqual(ack,[1,2]);
+        assert.equal(b.performance.frames,1);
+    }finally{b.destroy();}
+});
 test('A held old-page frame cannot be emitted after navigation',async()=>{
     const {b,ack,frames,faults,release,valid}=make();
     try{send(b,1,valid);b.pageGeneration++;release();await until(()=>ack.length===1);await pause(10);assert.equal(frames.length,0);assert.equal(faults.length,0);assert.equal(b.performance.encodedBytes,0);}

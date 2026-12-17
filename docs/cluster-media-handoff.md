@@ -35,7 +35,11 @@ Run `MGU_CLUSTER_BACKGROUND_SECONDS=375 node test/cluster_video_benchmark.js` to
 
 Beem-Net waits for the next decoded picture during brief seeks and buffering, within the renderer’s 500 ms limit. A pause, a protected video or loss of Park still stops the feed. A longer interruption releases the map window until the video resumes.
 
-If the player stalls for four seconds at a gap shorter than half a second, Beem-Net can advance into the next buffered range when the video is seekable and unprotected. If the player reports an error or stops advancing for 12 seconds, use **Retry video** on YouTube. It requests the last known playback second for that video. The site decides whether to honor it. Other sites offer **Reload page**. If the page leaves fullscreen during recovery, tap **Play on cluster** again.
+When Chromium reports that playback is waiting at a gap, Beem-Net can advance up to 250 ms into the next segment if at least half a second of playable data is already buffered. After a four-second stall it can try a larger step of up to 500 ms. Both checks share a 30-second cooldown and apply to visible, seekable, unprotected videos of finite duration. They leave ordinary network buffering to the player.
+
+If the player reports an error or stops advancing for 12 seconds, use **Retry video** on YouTube. It requests the last known playback second for that video. The site decides whether to honor it. Other sites offer **Reload page**. If the page leaves fullscreen during recovery, tap **Play on cluster** again.
+
+Run `node test/cluster_video_benchmark.js` with Chromium and FFmpeg installed to test a 180 ms gap between H.264 segments. The test checks that playback crosses the gap without giving up the Maps window. For troubleshooting, setting `MGU_BROWSER_DIAGNOSTICS=1` on the backend enables startup page samples and render performance files. Normal launches skip these writes.
 
 Run `MGU_CLUSTER_SOAK_SECONDS=375 node test/cluster_video_benchmark.js` to check continuous output through repeated video loops on a simulated iDrive 7 display. The test samples both displays every five seconds and fails on an unexpected map release.
 

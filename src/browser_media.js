@@ -55,7 +55,12 @@ const vs=deep(scope,"video"),v=vs.filter(visible).sort((a,b)=>{
 })[0];
 let root=f||customRoot&&customRoot.parentElement||v&&v.parentElement;
 for(let i=0;!f&&root&&root!==document.body&&i<12&&hosts.some(h=>!root.contains(h));i++)root=root.parentElement;
-for(let i=0;!f&&!customRoot&&root&&root!==document.body&&i<16&&deep(root,controlSelector).filter(enabled).length<2;i++)root=root.parentElement;
+const hasControls=scope=>{
+    let count=0;
+    for(const e of deep(scope,controlSelector))if(enabled(e)&&++count===2)return true;
+    return false;
+};
+for(let i=0;!f&&!customRoot&&root&&root!==document.body&&i<16&&!hasControls(root);i++)root=root.parentElement;
 const controls=root?deep(root,controlSelector).filter(e=>e!==v&&enabled(e)&&!(e.tagName==="INPUT"&&e.type!=="range")&&(e.matches("button,[role=button],input[type=range]")||e.tabIndex>=0)):[];
 const domPlayerAccessible=!!v&&(!customRoot||customRoot.contains(v)||(()=>{let node=v;for(let i=0;node&&i<8;i++){node=node.getRootNode().host;if(node===customRoot)return true;}return false;})());
 `;
@@ -98,14 +103,22 @@ const snapshot=`JSON.stringify((()=>{
     const customSiteControls=!!media&&((dedicatedPlayer&&buttons.length>=2)||mediaButtons.length>=2||
         (mediaButtons.length>0&&!!root.querySelector("input[type=range],[role=slider]")));
     const hasSiteControls=!!media&&((v&&v.controls)||customSiteControls);
-    const elements=deep(document,"video,audio"),playing=elements.some(e=>!e.paused&&!e.ended),audible=elements.some(elementAudible);
+    // A playing, audible primary video already answers both activity
+    // questions. Avoid walking the rest of a large page during playback.
+    let audible=!!v&&elementAudible(v),playing=audible,hasMedia=audible||!!customRoot;
+    if(!audible){
+        const elements=deep(document,"video,audio");
+        playing=elements.some(e=>!e.paused&&!e.ended);
+        audible=elements.some(elementAudible);
+        hasMedia=hasMedia||elements.length>0;
+    }
     const watchPage=typeof location!=="undefined"&&(${youtubeVideoURL.toString()})(location.href);
     const adPlaying=watchPage&&!!document.querySelector("#movie_player.ad-showing");
     const issue=adPlaying?"":(${playbackIssue.toString()})(v,playerMode,watchPage);
     const videoLayer=!!(f&&v&&domPlayerAccessible&&!customRoot&&!adPlaying&&!issue&&!v.paused&&!v.ended&&
         !v.mediaKeys&&!v.srcObject&&v.readyState>=2&&v.videoWidth&&v.videoHeight&&
         !/(^|\\.)netflix\\.com$/i.test(location.hostname));
-    return {issue,adPlaying,videoLayer,hasMedia:elements.length>0||!!customRoot,domPlayerAccessible,playing,audible,
+    return {issue,adPlaying,videoLayer,hasMedia,domPlayerAccessible,playing,audible,
         fullscreen:!!f,fullscreenFrame:!!f&&/^(IFRAME|FRAME)$/.test(f.tagName),customPlayer:!!customRoot,
         rootTag:root&&root.tagName||"",playerMode,hasSiteControls,customSiteControls,controlCount:buttons.length,
         paused:v?!!v.paused:true,muted:v?!!v.muted:false,currentTime:v&&Number.isFinite(v.currentTime)?v.currentTime:0,
@@ -295,8 +308,9 @@ module.exports={
         this.requireAllowed();
         const pinned=!!sourceTab;
         if(this.options.mediaDisabled||pinned&&!this.hasClusterSource(sourceTab))return {};
-        const tab=this.tabs.find(item=>item.id===(sourceTab||this.activeTab));
-        if(!tab||!youtubeVideoURL(tab.url))return {};
+        // hasClusterSource already validated the pinned tab, session and URL.
+        const tab=pinned?this.clusterCaptureWorld.tab:this.tabs.find(item=>item.id===this.activeTab);
+        if(!tab||!pinned&&!youtubeVideoURL(tab.url))return {};
         const pipe=this.pipe,session=tab.session;
         let world=this.clusterCaptureWorld;
         if(!pinned&&(!world||world.tab!==tab||world.pipe!==pipe||world.session!==session||world.view!==this.pageGeneration)){

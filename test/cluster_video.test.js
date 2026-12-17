@@ -245,6 +245,68 @@ test('Cluster waits through a brief seek or rebuffer but never sends an old pict
     }
 });
 
+test('An eligible pinned video can resume after a missed callback without sending stale pixels',async()=>{
+    const page=videoContext();
+    let present,timeout;
+    page.document.addEventListener=page.document.removeEventListener=()=>{};
+    page.video.requestVideoFrameCallback=fn=>{present=fn;return 7;};
+    page.video.cancelVideoFrameCallback=()=>{};
+    const ctx=vm.createContext(Object.assign(page,{setTimeout:fn=>{timeout=fn;},clearTimeout(){}}));
+    const first=vm.runInContext(captureScript,ctx);
+    present();assert(await first);
+    page.video.readyState=1;
+    const missed=vm.runInContext(pinnedCall,ctx);
+    timeout();assert.equal(await missed,'waiting');
+    page.video.readyState=3;
+    const resumed=vm.runInContext(pinnedCall,ctx);
+    present();assert.equal(Buffer.from(await resumed,'base64').length,ATLAS_BYTES);
+    const blocked=vm.runInContext(pinnedCall,ctx);
+    page.video.paused=true;
+    timeout();assert.equal(await blocked,null);
+});
+
+async function waitForRenderer(predicate){
+    const end=Date.now()+1800;
+    while(!predicate()){
+        if(Date.now()>end)throw Error('Timeout waiting for '+predicate);
+        await new Promise(resolve=>setTimeout(resolve,5));
+    }
+}
+
+test('A short wait after the Maps grant can resume but a continued stall releases the slot',{timeout:5000},async t=>{
+    const services=await clusterServices();
+    const pixels=Buffer.alloc(ATLAS_BYTES);
+    let granted=0;
+    const video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,
+        standalone:()=>true,allowed:()=>true,failed:()=>assert.fail('renderer failed'),
+        capture:()=>!video.hold||!video.hold.held||++granted===2?pixels:'waiting'});
+    t.after(()=>{video.stop();return services.close();});
+    video.update();
+    await waitForRenderer(()=>services.holds.includes(0));
+    assert.equal(services.frameCount(),1);
+    assert.equal(video.status().reason,'frame-lost');
+    assert(!video.socket&&!video.timer);
+});
+
+test('Repeated renderer caps do not postpone every scheduled frame',{timeout:5000},async t=>{
+    const services=await clusterServices();
+    const pixels=Buffer.alloc(ATLAS_BYTES);
+    const video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,
+        standalone:()=>true,allowed:()=>true,capture:()=>pixels,failed:()=>assert.fail('renderer failed')});
+    let caps;
+    t.after(()=>{clearInterval(caps);video.stop();return services.close();});
+    video.update();
+    await waitForRenderer(()=>services.frameCount());
+    services.cap(30);
+    await waitForRenderer(()=>video.fps===30);
+    const start=services.frameCount();
+    caps=setInterval(()=>services.cap(30),8);
+    await new Promise(resolve=>setTimeout(resolve,250));
+    assert(services.frameCount()>=start+3,'Faster control traffic must not starve playback');
+    assert.equal(services.messages.filter(m=>m.op==='layer').length,1);
+    assert(!services.holds.includes(0));
+});
+
 test('Cluster paces itself between UI ticks, observes renderer caps and stops without another UI tick',{timeout:5000},async t=>{
     const services=await clusterServices();
     const pixels=Buffer.alloc(ATLAS_BYTES,128);
@@ -259,13 +321,7 @@ test('Cluster paces itself between UI ticks, observes renderer caps and stops wi
         }
     });
     t.after(()=>{video.stop();return services.close();});
-    const wait=async predicate=>{
-        const end=Date.now()+1800;
-        while(!predicate()){
-            if(Date.now()>end)throw Error('Timeout waiting for '+predicate);
-            await new Promise(resolve=>setTimeout(resolve,5));
-        }
-    };
+    const wait=waitForRenderer;
     video.update();
     await wait(()=>finish);
     assert.equal(services.messages.find(m=>m.op==='layer').fps,60);

@@ -51,7 +51,21 @@ const browser=new Browser({gate,
     cdmConfig:'/var/opt/mgu-browser/cdm.json',cdmBundledDirectory:path.join(__dirname,'..','WidevineCdm'),
     cdmStoreRoot:'/var/opt/beem-net-cdm',cdmPackageRoot:'/var/opt/beem-net-widevine',
     binary:'/var/opt/mgu-browser/current/browser-launch',profileRoot:'/var/opt/mgu-browser/work/profiles',fileRoot:'/var/opt/mgu-browser/data/files',profileStore,viewport:{width:1280,height:384},vehicleAudio,env:{FONTCONFIG_FILE:ENGINE+'/fonts.conf',CHROME_DEVEL_SANDBOX:ENGINE+'/chrome-sandbox'}});
+let ownerWatch=null,networkWatch=null,phoneWatch=null;
+function startWatches(){
+    ownerWatch=setInterval(()=>{if(!gate.check().allowed)stop('Browser-App antwortet nicht');else movie.watch();},100);
+    networkWatch=setInterval(()=>{
+        if(!allowed)return;
+        let state;try{state=JSON.parse(fs.readFileSync('/var/opt/mgu-browser/network-status.json','utf8'));}catch(e){return;}
+        if(state.connected&&(state.updated!==lastNetworkStamp||((!lastNetwork||!lastNetwork.https)&&now()-lastNetworkProbe>15000))){lastNetworkStamp=state.updated;probe();}
+    },2000);
+}
+function refreshPhoneRules(){
+    if(allowed&&remote.token)wifi({op:'remoteRules'}).catch(()=>{});
+}
 function stop(reason){
+    clearInterval(ownerWatch);clearInterval(networkWatch);clearInterval(phoneWatch);
+    ownerWatch=networkWatch=phoneWatch=null;
     clusterOnly=null;videoEligible=false;webVideo.close();
     allowed=false;remote.stop('closed');frameSender.reset();movie.stop();browser.stop(reason);phase='idle';status();
 }
@@ -63,6 +77,7 @@ const movie=new NativeMovie({uid:APP_UID,decoders:'/var/opt/mgu-browser/native-c
     takeOver:async()=>{remote.stop('movie');browser.stop('Native movie');await browser.closing;if(browser.shutdownFault)throw browser.shutdownFault;phase='movie';status();},
     ended:value=>{if(phase==='movie'){phase='idle';status();}if(owner)owner.json({event:'movieEnded',value});}});
 remote.on('remote',value=>{
+    if(value.event==='stopped'){clearInterval(phoneWatch);phoneWatch=null;}
     if(owner)owner.json({event:'remote',value});
     if(value.event==='connected')browser.frontendDrained();
     if(value.event==='display'){frameSender.reset();browser.setPhoneDisplay(value.phoneDisplay);}
@@ -76,13 +91,23 @@ for(const event of ['tabSelected','navigation','blocked'])browser.on(event,()=>{
 });
 browser.on('frame',frame=>frameSender.send(frame));
 ['started','blocked','fault','version','navigation','location','navigationState','loading','input','tabs','tabSelected','media','dialog','files','fileChooser','permission','privacy','find','findOpen','auth','viewport'].forEach(event=>browser.on(event,value=>{if(['navigation','tabSelected','blocked'].includes(event))frameSender.reset();if(owner)owner.json({event,value:event==='fault'?String(value&&value.message||value):value});}));
+const diagnostics=process.env.MGU_BROWSER_DIAGNOSTICS==='1';
 let writingPerformance=false;
 browser.on('performance',value=>{
-    if(writingPerformance)return;
+    if(!diagnostics||writingPerformance)return;
     writingPerformance=true;
     fs.writeFile('/var/opt/mgu-browser/data/render-performance.json',JSON.stringify(value),()=>{writingPerformance=false;});
 });
-browser.on('started',()=>{phase='running';status();[3000,12000,25000].forEach(ms=>setTimeout(()=>{if(browser.child)browser.pageInfo().then(r=>fs.writeFileSync('/var/opt/mgu-browser/data/page-diagnostic.json',r.result.value)).catch(()=>{});},ms));});
+browser.on('started',()=>{
+    phase='running';status();
+    if(!diagnostics)return;
+    const child=browser.child;
+    [3000,12000,25000].forEach(ms=>setTimeout(()=>{
+        if(child&&browser.child===child)browser.pageInfo().then(r=>{
+            if(browser.child===child)fs.writeFile('/var/opt/mgu-browser/data/page-diagnostic.json',r.result.value,()=>{});
+        }).catch(()=>{});
+    },ms));
+});
 browser.on('fault',e=>{phase='fault';status();console.error(e.message);});
 browser.on('diagnostic',text=>{
     if(/sandbox|FATAL|browser-exit|error while loading|symbol lookup|\[page/i.test(text)){
@@ -153,6 +178,7 @@ const server=net.createServer(socket=>{
             if(allowed&&!next)stop('Browser nicht im Vordergrund');
             const entering=next&&!allowed;
             allowed=next;if(changed)status();
+            if(entering)startWatches();
             if(source||changed)webVideo.close();
             if(next&&resume)browser.frontendDrained();
             if(entering&&(!lastNetwork||now()-lastNetworkProbe>15000))probe();
@@ -246,7 +272,10 @@ const server=net.createServer(socket=>{
                     browser.requireAllowed();
                     if(movie.active)throw new Error('Close the native movie first');
                     result=await remote.start();
-                    if(remote.token)wifi({op:'remoteRules'}).catch(()=>{});
+                    if(allowed&&remote.token){
+                        refreshPhoneRules();
+                        if(!phoneWatch)phoneWatch=setInterval(refreshPhoneRules,5000);
+                    }
                     break;
                 case 'remoteStop':result=remote.stop('user');break;
                 case 'remoteDisplayReturn':remote.setPhoneDisplay(false);result=remote.status();break;
@@ -266,11 +295,4 @@ server.listen(activated?{fd:4}:SOCKET,()=>{
     if(process.env.MGU_BROWSER_STATUS_FD==='3')fs.writeSync(3,'MGU_BROWSER_BACKEND_READY\n');
     console.log('Browser backend ready for the registered Browser frontend');
 });
-setInterval(()=>{if(allowed&&!gate.check().allowed)stop('Browser-App antwortet nicht');else movie.watch();},100);
-setInterval(()=>{if(allowed&&remote.token)wifi({op:'remoteRules'}).catch(()=>{});},5000);
-setInterval(()=>{
-    if(!allowed)return;
-    let state;try{state=JSON.parse(fs.readFileSync('/var/opt/mgu-browser/network-status.json','utf8'));}catch(e){return;}
-    if(state.connected&&(state.updated!==lastNetworkStamp||((!lastNetwork||!lastNetwork.https)&&now()-lastNetworkProbe>15000))){lastNetworkStamp=state.updated;probe();}
-},2000);
 for(const sig of ['SIGTERM','SIGINT'])process.on(sig,async()=>{if(shuttingDown)return;shuttingDown=true;remote.destroy();stop('Backend beendet');if(owner)owner.socket.destroy();server.close();const timeout=setTimeout(()=>process.exit(0),18000);timeout.unref();await Promise.all([browser.closing,movie.stop()]);process.exit(0);});

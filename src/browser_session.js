@@ -37,9 +37,7 @@ class BrowserSession extends EventEmitter {
         this.viewport=options.viewport||{width:960,height:540};
         this.locale=options.locale||'en-GB';
         this.tabs=[];this.tabNext=0;this.pageGeneration=0;this.tabQueue=Promise.resolve();
-        this.mediaWatch=setInterval(()=>{if(this.child)this.inspectMedia();},1000);
         if(!this.gate||typeof this.gate.check!=='function')throw new Error('Vordergrundstatus fehlt');
-        this.watch=setInterval(()=>{if(this.child&&!this.gate.check().allowed)this.stop('Browser nicht im Vordergrund');},100);
         this.gate.onBlock=reason=>this.stop(reason);
     }
     requireAllowed() { const state=this.gate.check();if(!state.allowed)throw new Error(state.reason||'Browser nicht freigegeben'); }
@@ -100,6 +98,8 @@ class BrowserSession extends EventEmitter {
         // insecure TLS flag, public debugging port or remote rendering backend.
         const child=cp.spawn(this.options.binary,args,{stdio:['ignore','ignore','pipe','pipe','pipe'],detached:true,env:Object.assign({},process.env,this.options.env||{},vehicleOutput?vehicleOutput.env:{})});
         this.child=child;this.stoppingTabs=false;this.restoringTabs=true;
+        this.watch=setInterval(()=>{if(this.child===child&&!this.gate.check().allowed)this.stop('Browser nicht im Vordergrund');},100);
+        this.mediaWatch=setInterval(()=>{if(this.child===child)this.inspectMedia();},1000);
         const pipe=this.pipe=new CdpPipe(child.stdio[3],child.stdio[4]);
         child.on('error',e=>{this.emit('fault',e);this.stop('Browser konnte nicht starten');});
         child.stderr.on('data',data=>{const text=data.toString('utf8',0,16000).slice(0,4000);this.audio.observe(text);this.emit('diagnostic',text.slice(0,1000));});
@@ -252,7 +252,7 @@ class BrowserSession extends EventEmitter {
             this.pendingFrame={params:{data:last.data},ack:()=>{},epoch:last.epoch,view:last.view};
             this.pumpFrames();return;
         }
-        if(!this.pendingFrame||!this.frameTimer||!this.waitingForFrontend)return;
+        if(!this.pendingFrame||!this.waitingForFrontend)return;
         clearTimeout(this.frameTimer);this.frameTimer=null;this.pumpFrames();
     }
     setPhoneDisplay(enabled){
@@ -278,10 +278,10 @@ class BrowserSession extends EventEmitter {
         // Chromium need not produce another frame after the socket drains.
         this.waitingForFrontend=!!(!this.phoneDisplay&&this.options.frameReady&&!this.options.frameReady());
         if(this.waitingForFrontend){
-            // An explicit hold has an IPC resume signal. Leave a slow
-            // watchdog for lost drains instead of polling at 30 Hz.
+            // Explicit holds wake on the IPC resume or a phone connection.
+            // Only transient socket pressure needs a timed fallback.
             const held=this.options.frameHeld&&this.options.frameHeld();
-            this.frameTimer=setTimeout(()=>{this.frameTimer=null;this.pumpFrames();},held?500:this.frameInterval);
+            if(!held)this.frameTimer=setTimeout(()=>{this.frameTimer=null;this.pumpFrames();},this.frameInterval);
             return;
         }
         const current=monotonic(),wait=this.lastDecodeStart+this.frameInterval-current;
@@ -304,7 +304,7 @@ class BrowserSession extends EventEmitter {
                 this.performance.reused++;
                 return previous.frame;
             }
-            const cached=same&&previous.preview&&previous.encoded;
+            const cached=same&&previous.encoded;
             const encoded=cached||Buffer.from(p.params.data,'base64');
             if(!cached)this.performance.encodedBytes+=encoded.length;
             // The phone remote control uses this same encoded picture.
@@ -316,7 +316,7 @@ class BrowserSession extends EventEmitter {
             if(JPEG&&epoch===this.epoch&&view===this.pageGeneration&&this.gate.check().allowed&&
                 this.options.videoOutput&&this.options.videoOutput(encoded)){
                 this.performance.videoFrames=(this.performance.videoFrames||0)+1;
-                this.lastScreencast={epoch,view,data:p.params.data,video:true};
+                this.lastScreencast={epoch,view,data:p.params.data,video:true,encoded};
                 return null;
             }
             return Promise.resolve(JPEG?JPEG.decode(encoded):PNG.decode(encoded)).then(frame=>{
@@ -469,6 +469,7 @@ class BrowserSession extends EventEmitter {
     }
     discardRetainedProfile(){if(this.shutdownFault)throw this.shutdownFault;if(this.recoveryProfile){removeProfile(this.recoveryProfile,this.options.profileRoot);this.recoveryProfile=null;}}
     stop(reason) {
+        clearInterval(this.watch);clearInterval(this.mediaWatch);this.watch=this.mediaWatch=null;
         require('./browser_viewport').cancelReapply.call(this);
         this.resetFindState();
         this.clearAuth();
@@ -508,7 +509,7 @@ class BrowserSession extends EventEmitter {
         if(pipe&&!child)pipe.close(new Error(reason||'Browser geschlossen'));
         if(!child)this.closing=Promise.all([this.closing,audioClosing]).then(()=>{});
     }
-    destroy() {clearInterval(this.watch);clearInterval(this.mediaWatch);this.stop('App geschlossen');}
+    destroy() {this.stop('App geschlossen');}
 }
 Object.assign(BrowserSession.prototype,require('./browser_pages'));
 Object.assign(BrowserSession.prototype,require('./browser_tab_state'));
