@@ -78,11 +78,11 @@ async function run(rate,standalone,id8=false){
             ms.onsourceopen=async()=>{
                 const buf=ms.addSourceBuffer('video/mp4; codecs="avc1.42C01E"');
                 const bytes=Uint8Array.from(atob('${clip}'),c=>c.charCodeAt(0));
-                for(const t of [0,3.18,6.18,9.18,12.18]){
+                for(const t of [0,3.18,6.36,9.36,12.36]){
                     buf.timestampOffset=t;
                     await new Promise(r=>{buf.onupdateend=r;buf.appendBuffer(bytes);});
                 }
-                ms.duration=15.18;
+                ms.duration=15.36;
                 window.bufferedGap=v.buffered.start(1)-v.buffered.end(0);
             };
         </script>`:'<video loop muted controls src="data:video/mp4;base64,'+clip+'"></video>';
@@ -129,7 +129,7 @@ async function run(rate,standalone,id8=false){
                 assert(changes>before&&center>previousCenter&&!failed,'Both outputs must keep advancing throughout playback');
                 assert(!services.holds.includes(0),'Navigation should not take over during continuous playback');
             }
-        }else await delay(4000);
+        }else await delay(fragmented?7200:4000);
         const seconds=(performance.now()-start)/1000;
         sampling=false;
         console.log({rate,lag,standalone,id8,codec:browser.performance.codec,received,changes,
@@ -137,7 +137,7 @@ async function run(rate,standalone,id8=false){
         assert(changes>0&&center>0&&!failed);
         if(fragmented){
             const time=await browser.send('Runtime.evaluate',{expression:'document.querySelector("video").currentTime'});
-            assert(time.result.value>3.18&&!services.holds.includes(0),'Cross the buffered gap without dropping the Maps hold');
+            assert(time.result.value>6.36&&!services.holds.includes(0),'Cross both buffered gaps without dropping the Maps hold');
         }
         const layer=services.messages.find(message=>message.op==='layer');
         assert.equal(layer.target,id8?'map':'panel');

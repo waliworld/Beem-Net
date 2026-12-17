@@ -140,7 +140,11 @@ const press=async key=>{const t=frame.targets.find(t=>t.key===key);assert(t,'Mis
         await press('map-back');assert.equal(display.focusKey,'tgt:home-maps');
         display.gpuStats={fps:52,avgUs:4400,maxUs:9500};
         await press('home-media');
-        assert(frame.textCalls.some(t=>t.label.includes('52 fps')));
+        assert(frame.textCalls.some(t=>/Center UI at open|Menü beim Öffnen/.test(t.label)&&t.label.includes('52 fps')));
+        clusterVideo.sentRate=()=>29;tick();
+        assert(frame.textCalls.some(t=>/Sent to cluster|Zum Kombi gesendet/.test(t.label)&&t.label.includes('29 fps')));
+        assert(!frame.textCalls.some(t=>t.label.includes('52 fps')));
+        delete clusterVideo.sentRate;tick();
         assert.equal(frame.targets.some(t=>t.key==='audio-file-test'),browser.dynamic,'The packaged file test is available only on iDrive 8');
         const yes=browser.locale.toLowerCase().startsWith('de')?'Ja':'Yes';
         assert(frame.textCalls.some(t=>t.label==='H.264: '+yes+'   VP9: '+yes),'Codec support follows the active language');

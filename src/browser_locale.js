@@ -190,6 +190,7 @@ Object.assign(en,{
  'Der Kombi-Renderer hat das Video zum Schutz gestoppt.':'The cluster renderer stopped video for safety.',
  'Warte auf ein Kartenfenster im Kombiinstrument.':'Waiting for a cluster map window.',
  'Warte auf die Freigabe von Maps on Cluster.':'Waiting for Maps on Cluster to hand over the display.',
+ 'Verbindung zu MGU Maps wird wiederhergestellt …':'Reconnecting to MGU Maps…',
  'Warte auf ein Videobild.':'Waiting for a video frame.',
  'Es kommen keine neuen Videobilder an.':'Video frames stopped arriving.',
  'Das Kartenlayout wurde geändert.':'The map layout changed.',

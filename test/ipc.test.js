@@ -14,6 +14,19 @@ test('IPC erhält große Pixelframes über viele Teile und den nächsten JSON-Be
     assert(frame.equals(pixels));assert.equal(message.ready,true);assert.equal(c.body,null);
 });
 
+test('Cluster conversion reuses a buffer only after the socket finishes its write',()=>{
+    const channel=new Channel(new PassThrough()),writes=[];
+    channel.sendParts=(type,parts,done)=>{assert.equal(type,3);writes.push({pixels:parts[1],done});};
+    const reply=n=>channel.clusterReply({id:n,binary:true},{atlas:Buffer.alloc(86400,n).toString('base64')});
+    reply(1);reply(2);
+    assert.notEqual(writes[0].pixels,writes[1].pixels);
+    assert.equal(writes[0].pixels[0],1);
+    writes[0].done();reply(3);
+    assert.equal(writes[0].pixels,writes[2].pixels);
+    assert.equal(writes[2].pixels[0],3);
+    assert.equal(writes[1].pixels[0],2);
+});
+
 test('Cluster replies use a fixed-size binary payload only when the frontend asks',()=>{
     const {ATLAS_BYTES}=require('../src/cluster_video_source');
     const socket=new PassThrough(),channel=new Channel(socket,ATLAS_BYTES);

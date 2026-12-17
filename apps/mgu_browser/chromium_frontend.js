@@ -81,6 +81,7 @@ mgu.run({async start(ctx){
         'renderer-quarantine':'Der Kombi-Renderer hat das Video zum Schutz gestoppt.',
         'waiting-window':'Warte auf ein Kartenfenster im Kombiinstrument.',
         'waiting-hold':'Warte auf die Freigabe von Maps on Cluster.',
+        reconnecting:'Verbindung zu MGU Maps wird wiederhergestellt …',
         'waiting-frame':'Warte auf ein Videobild.',
         'frame-lost':'Es kommen keine neuen Videobilder an.',
         'layout-changed':'Das Kartenlayout wurde geändert.',
@@ -198,7 +199,10 @@ mgu.run({async start(ctx){
         clusterPin=null;
         if(!background&&browser.child)browser.request('releaseClusterSource').catch(()=>{});
     }
-    function returnToMaps(reason){endPreview();releasePin();clusterSource='maps';clusterVideo.stop(reason);}
+    function returnToMaps(reason){
+        endPreview();releasePin();clusterSource='maps';
+        if(reason)clusterVideo.stop(reason);else clusterVideo.reset();
+    }
     async function quickCluster(){
         if(clusterStarting)return;
         if(clusterPin||clusterSource!=='maps'&&(media.fullscreen||playbackIssues[media.issue])){returnToMaps();showMedia();return;}
@@ -1516,6 +1520,7 @@ mgu.run({async start(ctx){
         button(c,1288,bottom-52,246,42,'Zurueck',()=>{panel='network';activity();},'wifi-list-back');
     }
     function clusterStatus(){
+        if(clusterVideo.retries&&!clusterVideo.layer)return clusterVideo.status();
         if(clusterVideo.lastStop)return clusterVideo.lastStop;
         if(clusterSource==='maps')return {reason:'navigation'};
         if(!clusterAllowed())return {reason:'park-required'};
@@ -1527,8 +1532,9 @@ mgu.run({async start(ctx){
     function drawStreaming(c,bottom){
         c.text('Medien & Streaming',64,114,34,C.text);
         const cluster=clusterStatus();
-        const label=clusterVideo.lastStop?'Letzter Video-Stopp: ':'Kombi: ';
-        c.text(fit(c,ascii(label)+ascii(clusterReasonText(cluster.reason)),18,716),820,114,18,clusterVideo.lastStop?C.warning:C.muted,{literal:true});
+        const stopped=cluster===clusterVideo.lastStop;
+        const label=stopped?'Letzter Video-Stopp: ':'Kombi: ';
+        c.text(fit(c,ascii(label)+ascii(clusterReasonText(cluster.reason)),18,716),820,114,18,stopped?C.warning:C.muted,{literal:true});
         c.fillRect(64,130,1470,1,C.line);
         c.text('Vollbild zeigt das ganze Video ohne Beschnitt. Drehen und Drücken bleiben aktiv.',65,164,20,C.text);
         if(mediaCaps){
@@ -1543,9 +1549,12 @@ mgu.run({async start(ctx){
             const drmDetail=drm.configured?([drm.version,drm.error].filter(Boolean).join(' · ')):'';
             c.text(fit(c,ascii(drmLabel)+(drmDetail?' · '+drmDetail:''),20,1470),65,235,20,C.muted,{literal:true});
             c.text('H.264: '+ascii(mediaCaps.h264?'Ja':'Nein')+'   VP9: '+ascii(mediaCaps.vp9?'Ja':'Nein'),65,265,18,C.muted,{literal:true});
-            const g=rendererSnapshot;
-            if(g&&[g.fps,g.avgUs,g.maxUs].every(Number.isFinite)){
-                const label=locale.language.startsWith('de')?'Renderer beim Öffnen':'Renderer at open';
+            const g=rendererSnapshot,rate=clusterVideo.sentRate();
+            if(rate!==null){
+                const label=locale.language.startsWith('de')?'Zum Kombi gesendet':'Sent to cluster';
+                c.text(label+'  '+rate+' fps',670,265,18,C.accent,{literal:true});
+            }else if(g&&[g.fps,g.avgUs,g.maxUs].every(Number.isFinite)){
+                const label=locale.language.startsWith('de')?'Menü beim Öffnen':'Center UI at open';
                 c.text(label+'  '+g.fps+' fps   ·   '+(g.avgUs/1000).toFixed(1)+' ms avg   ·   '+(g.maxUs/1000).toFixed(1)+' ms max',670,265,18,C.accent,{literal:true});
             }
             c.text(audioLabel(mediaCaps.audio),65,295,18,C.muted);
@@ -1596,8 +1605,9 @@ mgu.run({async start(ctx){
             if(source!=='maps'&&!clusterPin&&sourceBack!=='admin')note('YouTube im Vollbild starten.');
         },'source-'+source,{enabled:source==='maps'||clusterAllowed(),primary:source===clusterSource}));
         const status=clusterStatus();
-        c.text(clusterVideo.lastStop?'Letzter Stopp des Kombi-Videos':'Status des Kombi-Videos',934,181,18,C.accent);
-        c.text(fit(c,ascii(clusterReasonText(status.reason)),20,602),934,214,20,clusterVideo.lastStop?C.warning:C.text,{literal:true});
+        const stopped=status===clusterVideo.lastStop;
+        c.text(stopped?'Letzter Stopp des Kombi-Videos':'Status des Kombi-Videos',934,181,18,C.accent);
+        c.text(fit(c,ascii(clusterReasonText(status.reason)),20,602),934,214,20,stopped?C.warning:C.text,{literal:true});
         if(status.detail)c.text(fit(c,status.detail,18,602),934,246,18,C.muted,{literal:true});
         c.text('In Maps zuerst Beem-Net Video wählen.',934,306,20,C.muted);
         c.text('YouTube im Vollbild starten.',934,341,20,C.muted);

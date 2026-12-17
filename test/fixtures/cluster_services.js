@@ -30,7 +30,7 @@ async function clusterServices(onFrame,initialMapStatus,rendererHello) {
     const messages = [];
     const holds = [];
     const peers = new Set();
-    let rendererPeer, controlPeer;
+    let rendererPeer, controlPeer, busyUntil=0, attempts=0;
     let acknowledge = true;
     let mapStatus=Object.assign({ev:'status',map_held:0},initialMapStatus);
     function sendMapStatus(peer,held) {
@@ -47,6 +47,11 @@ async function clusterServices(onFrame,initialMapStatus,rendererHello) {
 
     const control = net.createServer(peer => {
         remember(peer);
+        attempts++;
+        if(Date.now()<busyUntil){
+            peer.end(JSON.stringify({ev:'status',state:'error',reason:'busy'})+'\n');
+            return;
+        }
         controlPeer = peer;
         let held=0;
         sendMapStatus(peer,held);
@@ -115,6 +120,8 @@ async function clusterServices(onFrame,initialMapStatus,rendererHello) {
         socketPath, controlPath, messages, holds, close,
         get rendererPeer() { return rendererPeer; },
         get controlPeer() { return controlPeer; },
+        get attempts() { return attempts; },
+        busyFor(ms) { busyUntil=Date.now()+ms; },
         setAck(enabled) { acknowledge = enabled; },
         acknowledgeHold() {
             acknowledge = true;

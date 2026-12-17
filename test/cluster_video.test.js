@@ -245,6 +245,28 @@ test('Cluster waits through a brief seek or rebuffer but never sends an old pict
     }
 });
 
+test('A delayed compositor reuses its queued callback and reads only new, non-dropped pictures',async()=>{
+    const page=videoContext();
+    let present,timeout,count=8,dropped=1,requests=0;
+    page.document.addEventListener=page.document.removeEventListener=()=>{};
+    page.video.requestVideoFrameCallback=fn=>{present=fn;return ++requests;};
+    page.video.cancelVideoFrameCallback=()=>{};
+    page.video.getVideoPlaybackQuality=()=>({totalVideoFrames:count,droppedVideoFrames:dropped});
+    const ctx=vm.createContext(Object.assign(page,{setTimeout:fn=>{timeout=fn;},clearTimeout(){}}));
+    const first=vm.runInContext(captureScript,ctx);
+    present();assert(await first);
+    assert.equal(requests,2);
+    const next=vm.runInContext(pinnedCall,ctx);
+    assert.equal(requests,2,'Do not cancel the next presentation when the socket is fast');
+    count++;timeout();assert.equal(Buffer.from(await next,'base64').length,ATLAS_BYTES);
+    const late=vm.runInContext(pinnedCall,ctx);
+    count++;dropped++;timeout();assert.equal(await late,'waiting');
+    const resumed=vm.runInContext(pinnedCall,ctx);
+    present();assert(await resumed);
+    const protectedFrame=vm.runInContext(pinnedCall,ctx);
+    count++;page.video.mediaKeys={};timeout();assert.equal(await protectedFrame,null);
+});
+
 test('An eligible pinned video can resume after a missed callback without sending stale pixels',async()=>{
     const page=videoContext();
     let present,timeout;
@@ -272,6 +294,95 @@ async function waitForRenderer(predicate){
         await new Promise(resolve=>setTimeout(resolve,5));
     }
 }
+
+test('Maps settling, a lost control socket and a fast return all require a fresh handoff',{timeout:7000},async t=>{
+    const services=await clusterServices(null,{cluster:1,target:'map',map_window:{x:0,y:0,w:1088,h:480}});
+    const pixels=Buffer.alloc(ATLAS_BYTES),failures=[];
+    let active=true;
+    const video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,
+        followMaps:()=>true,allowed:()=>active,capture:()=>pixels,failed:reason=>{failures.push(reason);active=false;}});
+    const timer=setInterval(()=>video.update(),30);
+    t.after(()=>{clearInterval(timer);video.stop();return services.close();});
+    services.busyFor(800);
+    video.update();
+    await waitForRenderer(()=>services.frameCount()>0||failures.length);
+    assert.deepEqual(failures,[]);
+    assert(services.attempts>1&&services.attempts<=5);
+    const attempts=services.attempts;
+    await waitForRenderer(()=>!video.retries);
+    assert(video.sentRate()>0,'Report the rate of pictures sent to the cluster');
+    services.setAck(false);
+    services.controlPeer.destroy();
+    await waitForRenderer(()=>services.attempts>attempts&&video.hold&&video.hold.sentAt!==null);
+    const frames=services.frameCount();
+    assert(!video.layer&&services.messages.some(m=>m.op==='drop'));
+    await new Promise(resolve=>setTimeout(resolve,80));
+    assert.equal(services.frameCount(),frames,'No video until Maps grants the window again');
+    services.acknowledgeHold();
+    await waitForRenderer(()=>services.frameCount()>frames);
+    assert.deepEqual(failures,[]);
+    active=false;video.stop();
+    assert.equal(video.sentRate(),null);
+    await waitForRenderer(()=>services.holds.includes(0));
+    active=true;video.reset();video.update();
+    await waitForRenderer(()=>services.frameCount()>frames+2);
+    services.mapStatus({cluster:0},0);
+    await waitForRenderer(()=>!active);
+    assert.deepEqual(failures,['disabled']);
+});
+
+test('A renderer restart releases Maps and waits for a fresh grant before resuming',{timeout:5000},async t=>{
+    const services=await clusterServices(null,{cluster:1,target:'map',map_window:{x:0,y:0,w:1088,h:480}});
+    let active=true,captures=0;
+    const pixels=Buffer.alloc(ATLAS_BYTES),failures=[];
+    const video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,
+        followMaps:()=>true,allowed:()=>active,capture:()=>{captures++;return pixels;},failed:r=>{failures.push(r);active=false;}});
+    const timer=setInterval(()=>video.update(),30);
+    t.after(()=>{clearInterval(timer);video.stop();return services.close();});
+    services.setAck(false);
+    video.update();
+    await waitForRenderer(()=>services.holds.includes(1));
+    assert.equal(captures,1,'Use the fresh probe to request the hold without a redundant capture');
+    services.acknowledgeHold();
+    await waitForRenderer(()=>services.frameCount()>0);
+    services.setAck(false);
+    services.rendererPeer.destroy();
+    await waitForRenderer(()=>services.holds.includes(0));
+    await waitForRenderer(()=>services.attempts===2&&video.hold&&video.hold.sentAt!==null);
+    assert.equal(video.status().reason,'reconnecting');
+    assert(!video.layer);
+    services.acknowledgeHold();
+    await waitForRenderer(()=>video.layer);
+    assert.equal(services.messages.filter(m=>m.op==='layer').length,2);
+    assert.deepEqual(failures,[]);
+    // Maps revoking the grant is definitive, unlike an interrupted socket.
+    services.mapStatus({},0);
+    await waitForRenderer(()=>!active);
+    assert.deepEqual(failures,['unavailable']);
+    assert.equal(services.attempts,2);
+});
+
+test('A busy Maps retry is bounded and cancelled immediately on deselection',{timeout:6000},async t=>{
+    const services=await clusterServices(null,{cluster:1,target:'map',map_window:{x:0,y:0,w:1088,h:480}});
+    const failures=[],pixels=Buffer.alloc(ATLAS_BYTES);
+    let active=true;
+    const video=new ClusterVideo({socketPath:services.socketPath,controlPath:services.controlPath,
+        followMaps:()=>true,allowed:()=>active,capture:()=>pixels,failed:reason=>{failures.push(reason);active=false;}});
+    const timer=setInterval(()=>video.update(),30);
+    t.after(()=>{clearInterval(timer);video.stop();return services.close();});
+    services.busyFor(8000);
+    video.update();
+    await waitForRenderer(()=>services.attempts>0);
+    active=false;video.stop();
+    await new Promise(resolve=>setTimeout(resolve,450));
+    assert.equal(services.attempts,1);
+    active=true;video.reset();video.update();
+    await waitForRenderer(()=>failures.length);
+    assert.deepEqual(failures,['busy']);
+    assert(services.attempts>2&&services.attempts<=6);
+    assert.deepEqual(services.holds,[]);
+    assert(!video.socket&&!video.timer);
+});
 
 test('A short wait after the Maps grant can resume but a continued stall releases the slot',{timeout:5000},async t=>{
     const services=await clusterServices();

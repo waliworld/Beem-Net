@@ -6,8 +6,13 @@ module.exports=function playbackIssue(video,playerMode,watchPage){
     function bridgeGap(state,now,immediate){
         // Only seek across a discontinuity with playable data on the far
         // side. Never try to fix an empty network buffer with repeated seeks.
-        if(now<state.retryAfter||video.readyState>=3||video.mediaKeys||!Number.isFinite(video.duration))return;
+        if(video.readyState>=3||video.mediaKeys||!Number.isFinite(video.duration))return;
         const time=video.currentTime,ranges=video.buffered;
+        // A single failed seek must not loop. A later trusted waiting event
+        // can be a different gap in the same stream. Require progress in
+        // both clocks and a fresh media sample beyond the previous seek.
+        if(now<state.retryAfter&&(!immediate||now-state.bridgedAt<2000||
+            !(time>=state.bridgedTo+2&&state.time>state.bridgedTo)))return;
         for(let i=1;i<ranges.length;i++){
             const start=ranges.start(i),end=ranges.end(i-1),target=start+0.01;
             if(Math.abs(time-end)>(immediate?0.04:0.1)||start<=time||target-time>(immediate?0.25:0.5)||
@@ -15,7 +20,7 @@ module.exports=function playbackIssue(video,playerMode,watchPage){
             const seekable=video.seekable;
             for(let j=0;j<seekable.length;j++){
                 if(seekable.start(j)>target||target>=seekable.end(j))continue;
-                state.retryAfter=now+30000;
+                state.retryAfter=now+30000;state.bridgedAt=now;state.bridgedTo=target;
                 video.currentTime=target;
                 return true;
             }
@@ -78,7 +83,8 @@ module.exports=function playbackIssue(video,playerMode,watchPage){
                 video.preload='auto';
             const same=previous&&previous.source===video.currentSrc;
             const state={source:video.currentSrc,time,since:now,checked:now,direct,
-                retryAfter:same?previous.retryAfter:0,reconnected:!!(same&&previous.reconnected)};
+                retryAfter:same?previous.retryAfter:0,bridgedAt:same?previous.bridgedAt:0,
+                bridgedTo:same?previous.bridgedTo:0,reconnected:!!(same&&previous.reconnected)};
             timers.set(video,state);
             // Chromium already reports the exact moment it runs out of
             // playable data. Act only on a recently observed, active player.

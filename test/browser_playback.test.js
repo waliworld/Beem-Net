@@ -53,6 +53,16 @@ test('A real waiting event at a small buffered gap can recover before the cluste
     document.hidden=true;tick();
     assert(!events.has('waiting'));
 });
+test('A second distinct buffered gap after real playback can recover within 30 seconds',()=>{
+    const events=new Map();
+    const {video,tick}=player({isConnected:true,addEventListener:(t,f)=>events.set(t,f),removeEventListener:t=>events.delete(t)});
+    tick();events.get('waiting')({isTrusted:true});
+    assert.equal(video.currentTime,12.19);
+    video.buffered=ranges([[0,12],[12.18,17],[17.15,30]]);
+    for(let i=13;i<=17;i++){video.currentTime=i;tick();}
+    events.get('waiting')({isTrusted:true});
+    assert(Math.abs(video.currentTime-17.16)<0.001);
+});
 test('Waiting cannot skip a user pause, DRM, ads, hidden pages or ordinary network buffering',()=>{
     for(const change of [{paused:true},{ended:true},{seeking:true},{mediaKeys:{}},{srcObject:{}},
         {currentSrc:'blob:replacement'},{duration:Infinity},{readyState:4},{isConnected:false},

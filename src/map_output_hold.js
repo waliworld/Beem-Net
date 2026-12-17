@@ -14,17 +14,17 @@ class MapOutputHold {
         this.sentAt=null;
         this.closed=false;
         let input='';
-        const fail=reason=>{
+        const fail=(reason,transient)=>{
             if(this.closed||this.failed)return;
             this.failed=true;
             clearTimeout(this.timeout);
-            onLost(typeof reason==='string'?reason:'unavailable');
+            onLost(typeof reason==='string'?reason:'unavailable',transient===true);
         };
         this.fail=fail;
         this.timeout=setTimeout(()=>fail(this.status?'no-window':'unavailable'),3000);
         this.socket.setEncoding('utf8');
-        this.socket.on('error',fail);
-        this.socket.on('close',fail);
+        this.socket.on('error',e=>fail('unavailable',['ENOENT','ECONNREFUSED','ECONNRESET','EPIPE'].includes(e.code)));
+        this.socket.on('close',()=>fail('unavailable',true));
         this.socket.on('data',chunk=>{
             if(this.closed||this.failed)return;
             input+=chunk;
@@ -35,7 +35,7 @@ class MapOutputHold {
                 try{status=JSON.parse(input.slice(0,end));}catch(error){fail();return;}
                 input=input.slice(end+1);
                 if(!status||status.ev!=='status')continue;
-                if(status.reason==='busy'){fail('busy');return;}
+                if(status.reason==='busy'){fail('busy',this.sentAt===null);return;}
                 if(status.map_held!==0&&status.map_held!==1){fail('unsupported');return;}
                 if(status.cluster===0){fail('disabled');return;}
                 if(status.map_held===1){
@@ -76,7 +76,7 @@ class MapOutputHold {
         this.closed=true;this.held=false;clearTimeout(this.timeout);
         // Owner disconnect also releases the hold if the explicit command is lost.
         if(this.socket.destroyed||this.sentAt===null)this.socket.destroy();
-        else this.socket.end('{"cmd":"hold-map","on":0}\n');
+        else this.socket.end('{"cmd":"hold-map","on":0}\n',()=>this.socket.destroy());
     }
 }
 module.exports=MapOutputHold;

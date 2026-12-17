@@ -6,6 +6,9 @@ const {WIDTH,HEIGHT,FPS,ATLAS_BYTES}=require('./cluster_video_source');
 const SOCKET='/dev/shm/cluster-render/render.sock';
 const JSON_TYPE=0x4a,FRAME_TYPE=0x46,REF=1;
 const MAX_MESSAGE=65536;
+// MGU Maps waits 800 ms after hiding its last page before releasing ctl.sock.
+// Retry only an explicit handoff, never claim priority over the Maps owner.
+const HANDOFF_DELAYS=[180,340,460];
 const nowMs=()=>process.uptime()*1000;
 
 function jsonMessage(value){
@@ -106,7 +109,8 @@ class ClusterVideo {
         this.inFlight=false;
         this.hold=null;this.retiring=null;this.frameAt=0;
         this.nextFrame=0;this.timer=null;this.fps=FPS;
-        this.retryAt=0;
+        this.retryAt=0;this.retries=0;this.liveSince=0;
+        this.probeAt=0;this.sampleAt=0;this.sampleFrames=0;this.sentFps=null;
         this.sequence=0;
         this.lastStop=null;
         this.previousStatus=null;
@@ -126,6 +130,7 @@ class ClusterVideo {
         this.socket.write(jsonMessage({op:'video_zoom',ref:REF,zoom:this.zoom}));
     }
     status(){
+        if(this.retries&&!this.layer)return {reason:'reconnecting'};
         if(this.lastStop)return this.lastStop;
         if(!this.socket&&this.previousStatus)return this.previousStatus;
         if(!this.targets)return {reason:'renderer-connecting'};
@@ -136,9 +141,21 @@ class ClusterVideo {
     reset(){
         this.stop();this.lastStop=this.previousStatus=null;
     }
+    sentRate(){
+        return this.layer&&nowMs()-this.frameAt<500?this.sentFps:null;
+    }
     fail(reason,detail){
         this.stop(reason,detail);
         this.options.failed(reason);
+    }
+    retryControl(reason){
+        const attempt=this.retries;
+        if(attempt>=HANDOFF_DELAYS.length||!this.options.allowed())return this.fail(reason);
+        // Clear the old renderer first. The regular visibility tick will
+        // probe a new picture and re-read placement before requesting a hold.
+        this.stop();
+        this.retries=attempt+1;
+        this.retryAt=nowMs()+HANDOFF_DELAYS[attempt];
     }
     finishRelease(socket){
         const release=this.retiring;
@@ -164,6 +181,11 @@ class ClusterVideo {
             clearTimeout(timeout);
             this.finishRelease(socket);
             if(this.socket!==socket)return;
+            // A two-second sleep would outlive a minimized player's pin.
+            // The 500 ms stale-frame limit and Maps grant still apply.
+            if(this.followMaps&&(this.targets||this.retries)&&closeReason!=='renderer-protocol'){
+                this.retryControl(closeReason||'renderer-disconnected');return;
+            }
             this.stop(closeReason||(this.targets?'renderer-disconnected':'renderer-timeout'));this.retryAt=nowMs()+2000;
         });
         socket.on('data',chunk=>{
@@ -256,8 +278,9 @@ class ClusterVideo {
         this.placement=next;
     }
     openMapControl(socket){
-        this.hold=new MapOutputHold(this.options.controlPath,reason=>{
+        this.hold=new MapOutputHold(this.options.controlPath,(reason,transient)=>{
             if(this.socket!==socket)return;
+            if(transient&&this.followMaps)return this.retryControl(reason);
             this.fail(reason);
         },status=>{
             if(this.socket!==socket)return;
@@ -277,6 +300,8 @@ class ClusterVideo {
             this.lastStop={reason,detail:text};
         }else if(this.socket)this.previousStatus=this.status();
         clearTimeout(this.timer);this.timer=null;
+        this.retryAt=this.retries=this.liveSince=0;
+        this.probeAt=this.sampleAt=this.sampleFrames=0;this.sentFps=null;
         this.frameAt=this.nextFrame=0;this.fps=FPS;
         this.blocked=false;this.canZoom=false;this.zoom=100;
         const socket=this.socket,hold=this.hold,hadLayer=this.layer;
@@ -304,6 +329,13 @@ class ClusterVideo {
         if(!this.targets||this.inFlight||this.timer||
             (needMapWindow?this.hold:!placement)||
             (this.hold&&(!this.hold.status||this.hold.sentAt!==null&&!this.hold.held)))return;
+        // Use the initial eligibility probe for an immediately available
+        // Maps window. Do not convert another picture just to throw it away.
+        // The renderer still needs a fresh capture *after* the grant.
+        if(this.hold&&this.hold.sentAt===null&&this.probeAt&&now-this.probeAt<120){
+            this.probeAt=0;this.nextFrame=0;
+            this.hold.request();return;
+        }
         const cap=this.options.frameLimit&&this.options.frameLimit();
         const interval=1000/(cap?Math.min(cap,this.fps):this.fps);
         // Drain wakes us as soon as the transport catches up. Keep the
@@ -330,7 +362,7 @@ class ClusterVideo {
                 else this.nextFrame=nowMs()+100;
                 return;
             }
-            if(!this.hold)this.openMapControl(socket);
+            if(!this.hold){this.probeAt=now;this.openMapControl(socket);}
             if(!placement||!this.hold.request()||!this.hold.ready())return;
             if(!this.layer){
                 const hosted=this.followMaps?placement.hosted:placement.target==='map'?'':'map';
@@ -345,6 +377,17 @@ class ClusterVideo {
             // A presentation callback can spend most of the frame budget
             // waiting for the decoder. Age the layer from the actual send.
             this.frameAt=nowMs();
+            if(!this.liveSince)this.sampleAt=this.liveSince=this.frameAt;
+            else{
+                this.sampleFrames++;
+                const elapsed=this.frameAt-this.sampleAt;
+                if(elapsed>=1000){
+                    this.sentFps=Math.round(this.sampleFrames*1000/elapsed);
+                    this.sampleAt=this.frameAt;this.sampleFrames=0;
+                }
+            }
+            // One lucky picture between failures must not restart the budget.
+            if(this.retries&&this.frameAt-this.liveSince>=1000)this.retries=0;
             this.lastStop=null;
         }).catch(()=>{
             if(socket===this.socket)this.stop('capture-error');

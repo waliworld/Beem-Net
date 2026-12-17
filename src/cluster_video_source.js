@@ -44,9 +44,13 @@ const captureCall='globalThis.__beemClusterCapture()';
 const pinnedCall='globalThis.__beemClusterCapture(true)';
 const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemClusterCapture=(()=>{
     const width=${WIDTH},height=${HEIGHT},pack=${videoAtlas.toString()};
-    let ctx=null,atlas=null,source=null,watch='',lastHiddenFrame=-1;
+    let ctx=null,atlas=null,source=null,watch='',lastHiddenFrame=-1,watchURL='';
     const eligible=(waiting,pinned)=>{
-        if(!(${youtubeVideoURL.toString()})(location.href,pinned?watch:undefined))return null;
+        const href=location.href;
+        if(!pinned||href!==watchURL){
+            if(!(${youtubeVideoURL.toString()})(href,pinned?watch:undefined))return null;
+            if(pinned)watchURL=href;
+        }
         const fullscreen=document.fullscreenElement;
         // Only an already captured element can follow the user out of
         // fullscreen. Never search the rest of the page for a replacement.
@@ -77,7 +81,8 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
             pack(pixels,width,height,atlas);
             if(source!==video){
                 source=video;
-                watch=new URL(location.href).searchParams.get('v');
+                watchURL=location.href;
+                watch=new URL(watchURL).searchParams.get('v');
             }
             if(atlas.toBase64)return atlas.toBase64();
             let bytes='';
@@ -90,15 +95,21 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
         }
     }
     // Observe one presentation while the previous reply crosses both sockets.
-    // Only a timestamp is retained. No pixels are read until the next request
+    // Only metadata is retained. No pixels are read until the next request
     // revalidates the same video. Never queue frames or run an idle capture loop.
     let marker=null;
+    function presented(video){
+        if(!video.getVideoPlaybackQuality)return -1;
+        const q=video.getVideoPlaybackQuality();
+        return q.totalVideoFrames-(q.droppedVideoFrames||0);
+    }
     function captureAndArm(video){
         const result=capture(video);
         if(result&&!document.hidden&&video.cancelVideoFrameCallback){
-            const token=marker={video,at:0};
+            const token=marker={video,at:0,frame:presented(video),deliver:null};
             token.id=video.requestVideoFrameCallback(()=>{
-                if(marker===token)token.at=Date.now();
+                if(token.deliver)token.deliver();
+                else if(marker===token)token.at=Date.now();
             });
         }
         return result;
@@ -111,15 +122,16 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
         // Never read or repeat the previous picture while waiting.
         const signal=marker;
         marker=null;
-        if(signal&&!signal.at)signal.video.cancelVideoFrameCallback(signal.id);
         if(!pinned)source=null;
         const video=eligible(true,pinned);
+        const armed=signal&&!signal.at&&pinned&&signal.video===video&&!document.hidden;
+        if(signal&&!signal.at&&!armed)signal.video.cancelVideoFrameCallback(signal.id);
         if(!video)return null;
         // Chromium can suspend presentation callbacks in a background tab.
         // Poll only the bound video while the renderer is requesting frames.
         if(pinned&&document.hidden){
             if(video.seeking||video.readyState<2)return 'waiting';
-            const frame=video.getVideoPlaybackQuality?video.getVideoPlaybackQuality().totalVideoFrames:video.currentTime;
+            const frame=video.getVideoPlaybackQuality?presented(video):video.currentTime;
             if(frame===lastHiddenFrame)return 'waiting';
             lastHiddenFrame=frame;
             return capture(video);
@@ -138,6 +150,7 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
             };
             const finish=result=>{
                 clearTimeout(timer);
+                if(armed)signal.deliver=null;
                 if(pinned)document.removeEventListener('visibilitychange',switched);
                 resolve(result);
             };
@@ -149,13 +162,23 @@ const captureScript=`(globalThis.__beemClusterCapture||(globalThis.__beemCluster
                 }
                 finish(eligible(false,pinned)===video?captureAndArm(video):null);
             };
-            let id=video.requestVideoFrameCallback(present);
+            // A new request often arrives just before the next presentation.
+            // Reuse the callback already in Chromium's queue instead of
+            // cancelling it and waiting for a later compositor tick.
+            let id;
+            if(armed){id=signal.id;signal.deliver=present;}
+            else id=video.requestVideoFrameCallback(present);
             // Leave room for another request before the renderer expires.
             // A timeout is recoverable only for the exact same eligible pin.
             const timer=setTimeout(()=>{
                 video.cancelVideoFrameCallback(id);
-                finish(pinned&&eligible(true,true)===video?'waiting':null);
-            },pinned?200:420);
+                if(!pinned||eligible(true,true)!==video)return finish(null);
+                // A busy compositor can omit callbacks even though the
+                // player advanced. Never count dropped pictures as progress.
+                if(armed&&signal.frame>=0&&!video.seeking&&video.readyState>=2&&presented(video)>signal.frame)
+                    return finish(captureAndArm(video));
+                finish('waiting');
+            },pinned?100:420);
             if(pinned)document.addEventListener('visibilitychange',switched);
         });
     };
