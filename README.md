@@ -10,7 +10,7 @@ app supports touch, the iDrive controller and a phone remote.
 
 **[Install from MGU Store](#install)** · Add `waliworld/Beem-Net` and select **Releases** for a complete install.
 
-**Minimize and Exit (test build)** · Update **Beem-Net** and **Beem-Net service** together.
+**1.6.11 · Minimize and Exit** · Update **Beem-Net** and **Beem-Net service** together.
 The two buttons are at the right end of the browser toolbar.
 
 - **− Minimize** hides the page, disconnects the phone remote and stops center-screen
@@ -21,8 +21,7 @@ The two buttons are at the right end of the browser toolbar.
   downloads and closes Chromium. The service shuts down after saving the session.
   Use this option to stop background activity.
 
-**1.6.10** · Refresh MGU Store and update **Beem-Net** and **Beem-Net service**
-together. Playback can recover from short gaps between buffered video segments.
+**1.6.10** · Playback can recover from short gaps between buffered video segments.
 Repeated frame-rate messages and brief decoder stalls no longer interrupt a
 healthy cluster feed. A covered center display does less work, and idle
 sessions skip unnecessary checks. See the [playback test guide](docs/cluster-media-handoff.md#playback-interruptions).
@@ -67,7 +66,7 @@ and pauses center display updates when a menu covers the page or the renderer fa
 Cluster playback and phone control keep their own connections.
 
 **1.2.25** · Once the video appears on the cluster, you can leave fullscreen,
-go Home, switch tabs, or close the Beem-Net window while parked. Reopen Beem-Net and tap
+go Home, switch tabs, or minimize Beem-Net while parked. Reopen Beem-Net and tap
 **Back to maps** to end cluster playback. Closing the original video tab also ends the feed.
 
 **1.2.24** · Tap **Play on cluster** beside the tabs on a YouTube watch page
@@ -199,7 +198,7 @@ New in Beta 3:
   reduced motion where the website supports it.
 - **Quiet when busy.** A slow answer from the engine is said once a minute as "The page is busy ...", not as a
   timeout message each time.
-- **Fullscreen on iDrive 7**: Beem-Net uses the entire center display in the native layout, including the top edge. Use **Close** in the toolbar or the physical BMW **MENU** button to return to iDrive. On iDrive 8 the app fills the area between BMW's status and climate bars.
+- **Fullscreen on iDrive 7** fills the entire center display in the native layout, including the top edge. Use **− Minimize** to keep the session running or **× Exit** to end it. On iDrive 8 the app fills the area between BMW's status and climate bars.
 - **Page zoom below 100 %**: 50, 67, 75, 90, 100, 125, 150 %.
 - **English throughout the head-unit interface** when the car language is set to English.
 - A logo, a start page and a calmer dark design.
@@ -236,12 +235,12 @@ cluster preview. Center-screen browsing and playback run independently.
 While parked, enable the phone map in MGU Maps, choose the layout and select **Beem-Net Video**.
 Open an unprotected YouTube video in Beem-Net and tap **Play on cluster** beside the tabs.
 Beem-Net opens fullscreen and uses the Maps layout. Wait until the picture appears on the
-cluster. Then you can leave fullscreen, switch apps or close the Beem-Net window. Beem-Net
+cluster. Then you can leave fullscreen, switch apps or select **− Minimize**. Beem-Net
 keeps the video tab and browser service running while the cluster uses them. The center display
 stops receiving frames and the phone remote disconnects when the window is hidden.
 
 Reopen Beem-Net and tap **Back to maps** to return the cluster to navigation. In fullscreen,
-tap the video to reveal the button. Close the window after returning to maps to shut down playback.
+tap the video to reveal the button. To end playback and return to Maps in one step, select **× Exit**.
 Other placements and connection details remain under **Settings → Media & Streaming → Cluster**.
 
 Beem-Net waits for the map service to release its outputs before sending video. The iDrive 7 renderer supports

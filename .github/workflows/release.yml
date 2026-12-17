@@ -123,7 +123,16 @@ jobs:
           version="$(python3 -c "import json;print(json.load(open('apps/mgu_browser/app.json'))['version'])")"
           title="Beem-Net $version for iDrive 7 and iDrive 8 - Beta 4 (MGU Store catalog)"
           cat > "$RUNNER_TEMP/beem-release-notes.md" <<'NOTES'
-          - **1.6.10** improves playback through short gaps between buffered video segments. The cluster feed tolerates repeated frame-rate messages and brief decoder stalls. The browser skips unnecessary checks and center display work while covered. Refresh MGU Store and update **Beem-Net** and **Beem-Net service** together. Tested with Chromium and simulated displays. Vehicle testing is still needed.
+          **1.6.11** adds two buttons at the right end of the toolbar. Refresh MGU Store and update **Beem-Net** and **Beem-Net service** together.
+
+          - **− Minimize** keeps your page, existing audio and downloads running. It stops center-screen updates and disconnects the phone remote. An active cluster video can continue while parked. Reopen Beem-Net to return to the same page.
+          - **× Exit** stops playback on both displays, releases audio and interrupts active downloads. Beem-Net stops polling and shuts down the browser service after saving the session.
+
+          Tested with Chromium and simulated iDrive 7 and 8 displays. Vehicle testing is still needed.
+
+          **Earlier updates**
+
+          - 1.6.10 improves playback through short gaps between buffered video segments. The cluster feed tolerates repeated frame-rate messages and brief decoder stalls. The browser skips unnecessary checks and center display work while covered.
           - 1.2.33 restored the 1.2.31 app and service after a reported startup crash in 1.2.32.
           - 1.2.31 adds a parked desktop tab preview under **Control with phone → PC tab**. [Download the computer helper](https://github.com/waliworld/Beem-Net/releases/download/catalog/beem-tab-preview.zip) and read the [setup guide](https://github.com/waliworld/Beem-Net/blob/main/docs/tab-preview.md). The preview shares pictures only. Waze, GPS in WasmDroid and physical cluster playback are unverified.
           - 1.2.30 adds **Maps & traffic** to the start page and phone remote. Choose an area before opening a web map or starting a phone route. Police alerts remain in Waze where supported. There is no independent police widget. **Media & Streaming** shows available renderer statistics. The browser skips redundant fullscreen conversions and hidden center image uploads during phone control.
@@ -131,7 +140,7 @@ jobs:
           - 1.2.28 sends compatible fullscreen web video to the native display layer and falls back to regular browser rendering when needed. YouTube controller focus can prepare the watch page. A plain MP4 stream can recover once from a network error. Netflix and Widevine stay on the regular browser path.
           - 1.2.27 removes an unused Chromium page at startup, skips unchanged menu redraws and reduces memory allocations during video playback. Small animations send less data to the display. Widevine, downloads, phone control and cluster playback are included.
           - 1.2.26 fixes delayed input after changing pages and missed scroll gestures. Beem-Net reuses the toolbar between pictures and pauses unnecessary center display updates while menus are open or the renderer is busy.
-          - 1.2.25 keeps an established YouTube cluster video playing while parked when you exit fullscreen, switch tabs, or close the Beem-Net window. Reopen Beem-Net and tap **Back to maps** to end the feed. The original video tab needs to stay open.
+          - 1.2.25 keeps an established YouTube cluster video playing while parked when you exit fullscreen, switch tabs, or minimize Beem-Net. Reopen Beem-Net and tap **Back to maps** to end the feed. The original video tab needs to stay open.
           - 1.2.24 adds **Play on cluster** and **Back to maps** directly on YouTube watch pages while parked. Choose **Beem-Net Video** in MGU Maps first. Brief video transitions now have time to finish before the cluster gives up its window. **Retry video** can reopen YouTube at the last known position after a playback error.
           - 1.2.23 fixes a small, off-center picture in YouTube fullscreen on iDrive 7 and 8. The video now follows the display size while preserving its aspect ratio. Fullscreen hides the search bar and dismisses Media & Streaming after a successful request.
           - 1.2.22 adds **Settings → Admin mode** with live BMW gear and speed readings and separate stationary cluster and passenger tests. A five-minute test session can diagnose a missing Park message. Movement or lost signals cancel active tests. The saved passenger setting stays unchanged.
